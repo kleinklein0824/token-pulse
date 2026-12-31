@@ -1,0 +1,19 @@
+// TokenPulse iOS identifiers — reference values for the WidgetKit extension.
+//
+// Keep these in sync with:
+//   lib/core/constants/app_constants.dart   (appGroupId, widgetKind)
+//   lib/services/widget_bridge.dart         (widget snapshot keys)
+//   ios/Runner/Runner.entitlements
+//   ios/TokenPulseWidget/TokenPulseWidget.entitlements
+//   ios/TokenPulseWidget/TokenPulseWidget.swift (WidgetConstants)
+//   ios/Runner.xcodeproj/project.pbxproj    (PRODUCT_BUNDLE_IDENTIFIER, deployment target)
+//
+// This file is NOT wired into the default Flutter build (the template uses
+// literal values in entitlements / Swift / project.pbxproj). Include it from
+// your own xcconfig or copy the values if you prefer build-setting driven IDs.
+
+TOKENPULSE_IOS_DEPLOYMENT_TARGET = 16.0
+TOKENPULSE_APP_BUNDLE_ID = com.example.tokenpulse
+TOKENPULSE_WIDGET_BUNDLE_ID = com.example.tokenpulse.TokenPulseWidget
+TOKENPULSE_APP_GROUP_ID = group.com.example.tokenpulse
+TOKENPULSE_WIDGET_KIND = TokenPulseWidget

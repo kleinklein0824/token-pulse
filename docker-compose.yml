@@ -1,0 +1,39 @@
+# TokenPulse docker compose (single-node SQLite WAL deployment).
+# Usage: copy .env.example to .env, set TOKEN_PULSE_ADMIN_KEY, then `docker compose up -d --build`.
+services:
+  token-pulse-server:
+    build:
+      context: .
+      dockerfile: packages/server/Dockerfile
+    image: token-pulse-server:local
+    container_name: token-pulse-server
+    restart: unless-stopped
+    init: true
+    ports:
+      # Bind to loopback by default; put Nginx/Caddy/宝塔 reverse proxy in front for TLS.
+      - "${TOKEN_PULSE_BIND:-127.0.0.1}:${TOKEN_PULSE_PORT:-8787}:8787"
+    environment:
+      NODE_ENV: production
+      PORT: "8787"
+      HOST: 0.0.0.0
+      DATABASE_PATH: /data/tokenpulse.sqlite
+      TOKEN_PULSE_ADMIN_KEY: "${TOKEN_PULSE_ADMIN_KEY:?set TOKEN_PULSE_ADMIN_KEY in .env}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-}"
+      INGEST_RENORMALIZE: "${INGEST_RENORMALIZE:-on}"
+    volumes:
+      - token-pulse-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  token-pulse-data:
+    driver: local
+

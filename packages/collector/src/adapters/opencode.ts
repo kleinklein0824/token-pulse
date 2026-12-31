@@ -1,0 +1,191 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { BaseAdapter, asRecord, toIsoTimestamp } from './base.js';
+import { num, resolveScanTargets, safeJsonParse, statStamp, str } from './fsutil.js';
+import type {
+  AdapterBinding,
+  DetectContext,
+  DetectResult,
+  FileCursor,
+  RawUsageRecord,
+  ScanContext,
+  ScanResult,
+} from './types.js';
+
+const CURSOR_KV_KEY = 'opencode.cursor';
+
+interface OpenCodeCursor {
+  timeCreated: number;
+  id: string;
+}
+
+function readCursor(ctx: ScanContext): OpenCodeCursor | null {
+  const raw = ctx.kv.get(CURSOR_KV_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed) && parsed.length >= 2) {
+      const timeCreated = Number(parsed[0]);
+      if (Number.isFinite(timeCreated)) return { timeCreated, id: String(parsed[1]) };
+    }
+  } catch {
+    /* corrupted cursor → full scan */
+  }
+  return null;
+}
+
+function defaultCandidates(homeDir: string, env: NodeJS.ProcessEnv): string[] {
+  const out: string[] = [];
+  const xdg = typeof env.XDG_DATA_HOME === 'string' ? env.XDG_DATA_HOME.trim() : '';
+  if (xdg) out.push(path.join(xdg, 'opencode', 'opencode.db'));
+  out.push(path.join(homeDir, '.local', 'share', 'opencode', 'opencode.db'));
+  out.push(path.join(homeDir, 'Library', 'Application Support', 'opencode', 'opencode.db'));
+  return out;
+}
+
+export class OpenCodeAdapter extends BaseAdapter {
+  override readonly baseAdapter = 'opencode';
+  override readonly parserVersion = 1;
+
+  constructor(binding: AdapterBinding) {
+    super(binding);
+  }
+
+  override async detect(ctx: DetectContext): Promise<DetectResult> {
+    const targets = resolveScanTargets({
+      scanPaths: ctx.scanPaths,
+      scanRoot: ctx.scanRoot,
+      defaults: defaultCandidates(ctx.homeDir, ctx.env),
+      homeDir: ctx.homeDir,
+    });
+    const candidates: string[] = [];
+    for (const literal of targets.literalPaths) {
+      if (!existsSync(literal)) continue;
+      const stamp = statStamp(literal);
+      if (stamp) {
+        candidates.push(literal);
+      } else {
+        candidates.push(path.join(literal, 'opencode.db'));
+      }
+    }
+    for (const file of targets.globFiles) candidates.push(file);
+    const files = [];
+    for (const candidate of candidates) {
+      if (!existsSync(candidate)) continue;
+      const stamp = statStamp(candidate);
+      if (!stamp) continue;
+      files.push({ path: candidate, kind: 'sqlite' as const, ...stamp });
+    }
+    return {
+      status: files.length > 0 ? 'available' : 'not_found',
+      files,
+      roots: targets.display,
+      warnings: [],
+    };
+  }
+
+  override async scanIncremental(cursor: FileCursor | null, ctx: ScanContext): Promise<ScanResult> {
+    const db = new DatabaseSync(ctx.file.path, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 2000');
+      const tables = new Set(
+        (db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all() as Array<Record<string, unknown>>).map((r) => str(r.name)),
+      );
+      if (!tables.has('message')) {
+        return { records: [], nextByteOffset: ctx.file.size, nextLineOffset: 0, warnings: ['opencode schema mismatch'], degraded: true };
+      }
+      const hasSession = tables.has('session');
+      const saved = readCursor(ctx);
+      const lookbackMs = ctx.initialLookbackDays.opencode * 24 * 60 * 60 * 1000;
+      const since = ctx.nowMs - lookbackMs;
+
+      const selectCols = hasSession
+        ? 'm.id AS id, m.session_id AS session_id, m.time_created AS time_created, m.data AS data, s.version AS version, s.project_id AS project_id'
+        : 'm.id AS id, m.session_id AS session_id, m.time_created AS time_created, m.data AS data, NULL AS version, NULL AS project_id';
+      const fromJoin = hasSession ? 'FROM message m LEFT JOIN session s ON s.id = m.session_id' : 'FROM message m';
+
+      let rows: Array<Record<string, unknown>>;
+      if (saved) {
+        rows = db
+          .prepare(
+            `SELECT ${selectCols} ${fromJoin} WHERE (m.time_created > ? OR (m.time_created = ? AND m.id > ?)) ORDER BY m.time_created ASC, m.id ASC`,
+          )
+          .all(saved.timeCreated, saved.timeCreated, saved.id) as Array<Record<string, unknown>>;
+      } else {
+        rows = db
+          .prepare(`SELECT ${selectCols} ${fromJoin} WHERE m.time_created >= ? ORDER BY m.time_created ASC, m.id ASC`)
+          .all(since) as Array<Record<string, unknown>>;
+      }
+
+      const records: RawUsageRecord[] = [];
+      let parseErrors = 0;
+      let maxTime: number | null = saved ? saved.timeCreated : null;
+      let maxId: string | null = saved ? saved.id : null;
+      for (const row of rows) {
+        const timeCreated = Number(row.time_created);
+        const id = String(row.id);
+        if (maxTime === null || timeCreated > maxTime || (timeCreated === maxTime && id > (maxId ?? ''))) {
+          maxTime = timeCreated;
+          maxId = id;
+        }
+        const data = asRecord(safeJsonParse(str(row.data)));
+        if (!data) {
+          parseErrors += 1;
+          continue;
+        }
+        if (data.role !== 'assistant') continue;
+        const tokens = asRecord(data.tokens);
+        if (!tokens) continue;
+        const cache = asRecord(tokens.cache);
+        const input = num(tokens.input);
+        const outputRaw = num(tokens.output);
+        const reasoning = num(tokens.reasoning);
+        const cacheRead = num(cache?.read);
+        const cacheWrite = num(cache?.write);
+        if (input + outputRaw + reasoning + cacheRead + cacheWrite <= 0) continue;
+        const timestamp = toIsoTimestamp(timeCreated);
+        if (!timestamp) {
+          parseErrors += 1;
+          continue;
+        }
+        const model = str(data.modelID) || 'unknown';
+        const providerId = str(data.providerID);
+        const sessionId = str(row.session_id);
+        const projectId = row.project_id === null || row.project_id === undefined ? '' : String(row.project_id);
+        const record: RawUsageRecord = {
+          source_key: id,
+          timestamp_utc: timestamp,
+          model_raw: model,
+          input_tokens: input,
+          output_tokens: outputRaw + reasoning,
+          cache_read_tokens: cacheRead,
+          cache_write_tokens: cacheWrite,
+          reasoning_tokens: reasoning,
+          is_unclassified_breakdown: false,
+          model_prefix: model,
+        };
+        if (sessionId) record.session_raw = sessionId;
+        if (projectId) record.project_raw = projectId;
+        record.harness_version = str(row.version) || 'unknown';
+        if (providerId) record.vendor_hint = providerId;
+        records.push(record);
+      }
+      const kvUpdates: Record<string, string> = {};
+      if (maxTime !== null && maxId !== null) kvUpdates[CURSOR_KV_KEY] = JSON.stringify([maxTime, maxId]);
+      return {
+        records,
+        nextByteOffset: ctx.file.size,
+        nextLineOffset: 0,
+        parseErrors,
+        kvUpdates,
+      };
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}

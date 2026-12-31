@@ -1,0 +1,21 @@
+# Docker build context exclusions (build context = repository root)
+.git
+.github
+.tmp-e2e
+.tmp-*
+**/node_modules
+**/dist
+**/.dart_tool
+**/build
+apps
+docs
+idea.md
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+data
+coverage
+*.log

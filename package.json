@@ -1,0 +1,28 @@
+{
+  "name": "token-pulse",
+  "private": true,
+  "version": "0.1.0",
+  "description": "TokenPulse — cross-device AI token metering: local collector, cloud aggregator, Flutter iOS app",
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter @token-pulse/shared build && pnpm --filter @token-pulse/collector build && pnpm --filter @token-pulse/server build",
+    "test": "pnpm --filter @token-pulse/shared test && pnpm --filter @token-pulse/collector test && pnpm --filter @token-pulse/server test",
+    "typecheck": "pnpm --filter @token-pulse/shared typecheck && pnpm --filter @token-pulse/collector typecheck && pnpm --filter @token-pulse/server typecheck",
+    "build:shared": "pnpm --filter @token-pulse/shared build",
+    "test:shared": "pnpm --filter @token-pulse/shared test",
+    "typecheck:shared": "pnpm --filter @token-pulse/shared typecheck",
+    "build:collector": "pnpm --filter @token-pulse/collector build",
+    "test:collector": "pnpm --filter @token-pulse/collector test",
+    "build:server": "pnpm --filter @token-pulse/server build",
+    "test:server": "pnpm --filter @token-pulse/server test",
+    "dev:server": "pnpm --filter @token-pulse/server dev",
+    "seed:mock": "pnpm --filter @token-pulse/server seed-mock --"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,353 @@
+# TokenPulse
+
+跨端 AI Token 计量与多维分析系统：**本地计量插件（Collector） + 自托管云端聚合服务（Server） + Flutter iOS 客户端 + WidgetKit 小组件**。
+
+三条核心原则：
+
+1. **以 Harness 为准（Harness-First）**：只从各 AI 编程 Harness 的本地会话日志 / SQLite / Hook 采集计量，不抓厂商账单、不调用厂商 Billing API；每条事件强绑定 `harness_id`，保留 input / output / cache read / cache write / reasoning 及未分类总值。
+2. **同一模型 × 多厂商矩阵**：内置可热更新的归一化规则把不同厂商命名映射到同一个 `canonical_model`，并按 Endpoint 归因 `provider_vendor` / `provider_type`（不涉及任何密钥），横向对比 Token 占比、Cache 命中率与等效成本。
+3. **Zero-OAuth 与零隐私泄露**：不读系统钥匙串，不采集 API Key / OAuth Token / Cookie / 邮箱 / Prompt / 回复 / 代码片段 / 项目路径；会话、项目、设备标识均在本地用**每设备独立 Salt** 做 SHA-256 单向哈希后入库与上报；Collector 只与用户自己的云端服务器通信。
+
+完整架构、数据契约、归一化规则、定价表与安全清单见 [`docs/DESIGN.md`](docs/DESIGN.md)。
+
+## 架构总览
+
+```text
+Dev machine (Windows / macOS / Linux)                     Self-hosted cloud (Docker, SQLite WAL)
+┌──────────────────────────────────────────────┐       ┌────────────────────────────────────────────┐
+│ Harness local logs / SQLite / generic hook   │       │  Hono REST + SSE  :8787                     │
+│        │ incremental scan (offsets/inode)     │       │   POST /api/v1/ingest/batch  (idempotent)   │
+│        ▼                                     │ gzip  │   GET  /api/v1/summary / matrix/* / heatmap │
+│ token-pulse collector                        │──────▶│   GET/PUT /api/v1/config/catalog            │
+│  adapters + salted SHA-256 + vendor mapping   │ HTTPS │   GET  /api/v1/devices + heartbeat          │
+│  collector-state.sqlite: cursors + outbox     │       │   GET  /api/v1/stream/live (SSE)            │
+└──────────────────────────────────────────────┘       │   SQLite WAL volume /data/tokenpulse.sqlite │
+                                                       └───────────────────┬────────────────────────┘
+                                                                           │ REST + SSE (Read Token)
+                                                                           ▼
+                                                       ┌────────────────────────────────────────────┐
+                                                       │ Flutter iOS app (Riverpod / GoRouter / Dio) │
+                                                       │ Overview · Harnesses · Models×Vendors ·     │
+                                                       │ Settings & Devices · WidgetKit Small/Medium │
+                                                       └────────────────────────────────────────────┘
+```
+
+## 仓库结构
+
+```text
+token-pulse/
+├── docs/DESIGN.md                # 架构、协议、采集器调研、安全清单（Phase 0 契约基线）
+├── packages/
+│   ├── shared/                   # 共享 TS 类型、Zod Schema、归一化/定价引擎与默认表
+│   ├── collector/                # 本地计量插件：适配器、游标、离线队列、CLI/daemon、SKILL.md
+│   └── server/                   # 云端服务：Hono + Drizzle + SQLite WAL、REST/SSE、seed-mock、Dockerfile
+├── apps/
+│   └── ios_flutter/              # Flutter iOS 应用（4 Tab + 详情/矩阵页 + home_widget + WidgetKit 模板）
+├── .github/workflows/ios-ipa.yml # GitHub Actions：macOS runner 免费打无签名 IPA
+├── docker-compose.yml            # 一键部署（SQLite WAL 命名卷 + healthcheck）
+├── .env.example                  # 环境变量样例（无任何真实密钥）
+├── package.json / pnpm-workspace.yaml / tsconfig.base.json
+└── README.md
+```
+
+## 环境要求
+
+- Node.js **>= 22.15**（开发使用 Node 26，`node:sqlite` 在 Collector 中用于本地状态库；Server 使用 better-sqlite3）
+- pnpm **>= 10**（开发使用 pnpm 11）
+- Flutter **3.x**（开发使用 3.44+ / Dart 3.12+）与 Xcode（仅 iOS 真机/模拟器构建需要，macOS）
+- Docker / Docker Compose（仅云端部署需要）
+
+## 快速开始：本地一键联调
+
+以下命令在仓库根目录执行（Windows PowerShell 与 bash 均可）。
+
+### 1. 安装依赖并构建共享包
+
+```bash
+pnpm install
+pnpm --filter @token-pulse/shared build
+```
+
+### 2. 启动云端服务器（本地）
+
+生成一个仅用于本地开发的 Admin Key 并启动服务（默认 `http://127.0.0.1:8787`，数据库 `packages/server/data/tokenpulse.sqlite`）：
+
+```bash
+# bash / zsh
+export TOKEN_PULSE_ADMIN_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+pnpm --filter @token-pulse/server dev
+```
+
+```powershell
+# PowerShell
+$env:TOKEN_PULSE_ADMIN_KEY = (node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+pnpm --filter @token-pulse/server dev
+```
+
+验证：`curl http://127.0.0.1:8787/health` 返回 `{"ok":true,...}`。也可用 `pnpm --filter @token-pulse/server build` 后执行 `pnpm --filter @token-pulse/server start`。
+
+### 3. 注入 30 天仿真数据（seed-mock）
+
+另开一个终端（确保 `TOKEN_PULSE_ADMIN_KEY` 仍在环境中）：
+
+```bash
+pnpm --filter @token-pulse/server seed-mock -- --server http://127.0.0.1:8787 --days 30 --seed 42
+```
+
+脚本通过真实 HTTP API 生成 **4 Harness × 3 canonical 模型 × 4 厂商 × 30 天 = 1440** 条事件（约 5% 为未分类 Token），包含 2 台设备（Workstation-Win / MacBook-Pro）、心跳、gzip 批量上报，并打印新签发的 device token 与 read token（只显示一次，请妥善保存）。
+
+### 4. 运行本地 Collector 采集本机真实用量
+
+```bash
+pnpm --filter @token-pulse/collector build
+# 1) 初始化：云端地址、设备 Token、设备别名（生成本机独立 salt 与 device_id，写入 ~/.token-pulse/config.json）
+node packages/collector/dist/cli.js init --server-url http://127.0.0.1:8787 --device-token <DEVICE_TOKEN> --device-name <DEVICE_NAME>
+# 2) 探测本机已安装的 Harness、日志路径权限与厂商映射
+node packages/collector/dist/cli.js doctor
+# 3) 单次增量扫描并同步（--dry-run 只预览，不上报）
+node packages/collector/dist/cli.js scan --once
+# 4) 后台守护（默认每 30 秒增量扫描，断网自动暂存、恢复补传）
+node packages/collector/dist/cli.js daemon start
+node packages/collector/dist/cli.js status
+node packages/collector/dist/cli.js daemon stop
+```
+
+> 也可以 `cd packages/collector && npm link` 把 `token-pulse` 命令链接到全局，后续直接用 `token-pulse <command>`。
+> 自定义 Harness：`token-pulse harness add <id> --adapter <builtin|generic-hook> [--path <glob>]... [--name "显示名"]`；任意支持 command hook 的 Harness：`token-pulse ingest-hook --harness <id>`（stdin 传入单轮 JSON）。
+> 自定义中转厂商：`token-pulse vendor-map add --host api.my-relay.example --vendor relay-a --provider-type relay [--multiplier 1.0]`（只记录域名/别名，不涉及密钥）。
+> Agent Skill 封装位于 `packages/collector/skill/`（`SKILL.md` 与安装脚本），详见 [`packages/collector/README.md`](packages/collector/README.md)。
+
+### 5. 运行 Flutter iOS 应用
+
+```bash
+cd apps/ios_flutter
+flutter pub get
+flutter run
+```
+
+在应用 **Settings & Devices** 页填入云端 URL 与 **Read Token**（使用 `flutter_secure_storage` 保存）。模拟器中访问宿主机服务可用 `http://127.0.0.1:8787`（iOS 模拟器与宿主机共享网络）；Android 模拟器或真机请使用局域网/公网 HTTPS 地址。更多说明见 [`apps/ios_flutter/README.md`](apps/ios_flutter/README.md) 与 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
+
+## 云端部署（Docker Compose）
+
+```bash
+cp .env.example .env
+# 编辑 .env：必须设置 TOKEN_PULSE_ADMIN_KEY（建议 32 字节随机 hex）
+#   生成：node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+docker compose up -d --build
+docker compose ps
+curl http://127.0.0.1:8787/health
+```
+
+- 默认只监听宿主机 `127.0.0.1:8787`（`TOKEN_PULSE_BIND` / `TOKEN_PULSE_PORT` 可调），请通过 Nginx/Caddy 反代并启用 HTTPS 对外暴露。
+- 数据持久化在命名卷 `token-pulse-data` 的 `/data/tokenpulse.sqlite`（SQLite WAL 模式）。迁移脚本在容器启动时自动执行。
+- 服务端启动后先创建 Token 再接入 Collector：
+
+```bash
+# 设备 Token（写入，给 Collector；device_name 仅作初始设备名提示，不预绑定 device_id）
+curl -sS -X POST http://127.0.0.1:8787/api/v1/admin/tokens \
+  -H "X-Admin-Key: $TOKEN_PULSE_ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"kind":"device","device_name":"Workstation-Win","label":"collector"}'
+
+# 只读 Token（给 Flutter iOS App）
+curl -sS -X POST http://127.0.0.1:8787/api/v1/admin/tokens \
+  -H "X-Admin-Key: $TOKEN_PULSE_ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"kind":"read","label":"iPhone"}'
+
+# 查看 / 吊销
+curl -sS http://127.0.0.1:8787/api/v1/admin/tokens -H "X-Admin-Key: $TOKEN_PULSE_ADMIN_KEY"
+curl -sS -X DELETE http://127.0.0.1:8787/api/v1/admin/tokens/<token-id> -H "X-Admin-Key: $TOKEN_PULSE_ADMIN_KEY"
+```
+
+Token 明文只在创建响应中出现一次（服务端仅保存 SHA-256 哈希）。`Authorization: Bearer <token>` 用于 REST；SSE 支持同一 Header 或 `?token=<read_token>`（仅 `/api/v1/stream/live`）。
+> 设备归属：设备 Token 签发时 `token_info.device_id` 为 `null`；Collector 用本机 Salt 派生的 `device_id` 在首次心跳 / 上报时通过 `X-Device-Id` 自动绑定该 Token（绑定后不可更换，其他设备 ID 的请求返回 403）。`device_name` 优先级：心跳上报的 `device_name`（Collector 每次心跳都会带上）> 设备已有显示名 > 签发 Token 时的 `device_name` 提示。
+
+### 数据备份
+
+SQLite WAL 的 `-wal` / `-shm` 文件需与主库一起备份。最稳妥的方式是短暂停止写入后复制卷内容：
+
+```bash
+docker compose stop token-pulse-server
+docker run --rm -v token-pulse-data:/data -v "$PWD:/backup" alpine sh -c "cp /data/tokenpulse.sqlite* /backup/"
+docker compose start token-pulse-server
+```
+
+### 阿里云 + 宝塔面板部署（HTTPS 反代 + SSE）
+
+1. **安全组/防火墙**：只放行 `80` 与 `443`；`8787` 只绑定 `127.0.0.1`，不要对公网开放。
+2. **安装 Docker**：宝塔面板安装 Docker 管理器；或按官方文档安装 Docker Engine + Compose 插件。
+3. **部署代码**：把仓库放到例如 `/www/wwwroot/token-pulse`，创建 `.env` 并填写 `TOKEN_PULSE_ADMIN_KEY`，在该目录执行 `docker compose up -d --build`。
+4. **建站与反代**：宝塔新建站点 `pulse.example.com`（换成你的域名），申请 Let's Encrypt 证书并开启强制 HTTPS；在站点设置的「配置文件」中加入下面的反代配置（或使用「反向代理」功能后按此修改 SSE 段）：
+
+```nginx
+location /api/v1/stream/live {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_cache off;
+    gzip off;
+    chunked_transfer_encoding on;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    access_log off;  # 避免把 ?token=... 写进访问日志
+}
+location / {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 8m;
+    proxy_read_timeout 120s;
+}
+```
+
+5. **验证**：
+
+```bash
+curl https://pulse.example.com/health
+curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"   # 应看到 retry 与 event: hello
+```
+
+6. **接入实时数据**：`token-pulse init --server-url https://pulse.example.com --device-token <DEVICE_TOKEN> --device-name <DEVICE_NAME>` 后启动 daemon。Collector 每 30 秒增量扫描并批量 gzip 上报；iOS App 前台通过 SSE 实时刷新，下拉/定时刷新兜底。`CORS_ORIGIN` 仅在浏览器跨域访问时需要，iOS 原生客户端不需要。
+
+## Collector 开机自启
+
+先完成 `token-pulse init` 与 `pnpm --filter @token-pulse/collector build`，并确保 `token-pulse daemon stop` 已停止手动启动的守护进程；下列配置直接以**前台 `daemon run`** 方式交给系统托管（PID 文件与日志仍写入数据目录）。请把 `<user>`、`<repo>`、Node 路径替换为实际值。
+
+### Windows（任务计划程序）
+
+以管理员 PowerShell 执行（登录时自动启动）：
+
+```powershell
+$node = (Get-Command node).Source
+$cli = "<repo>\packages\collector\dist\cli.js"
+$cfg = "$env:USERPROFILE\.token-pulse\config.json"
+$action = New-ScheduledTaskAction -Execute $node -Argument "`"$cli`" --config `"$cfg`" daemon run"
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+$settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "TokenPulse Collector" -Action $action -Trigger $trigger -Settings $settings -Description "TokenPulse local token collector daemon"
+```
+
+或图形界面：任务计划程序 → 创建任务 → 触发器「登录时」 → 操作「启动程序」：程序 `node.exe`，参数 `"<repo>\packages\collector\dist\cli.js" --config "C:\Users\<user>\.token-pulse\config.json" daemon run`，起始于 `<repo>`。
+
+### macOS（launchd）
+
+创建 `~/Library/LaunchAgents/com.tokenpulse.collector.plist`：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.tokenpulse.collector</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/node</string>
+    <string>/Users/<user>/<repo>/packages/collector/dist/cli.js</string>
+    <string>--config</string>
+    <string>/Users/<user>/.token-pulse/config.json</string>
+    <string>daemon</string>
+    <string>run</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Users/<user>/.token-pulse/daemon.log</string>
+  <key>StandardErrorPath</key><string>/Users/<user>/.token-pulse/daemon.log</string>
+</dict>
+</plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tokenpulse.collector.plist
+launchctl print gui/$(id -u)/com.tokenpulse.collector | head
+```
+
+### Linux（systemd）
+
+`/etc/systemd/system/token-pulse-collector.service`：
+
+```ini
+[Unit]
+Description=TokenPulse Collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=<user>
+Environment=HOME=/home/<user>
+ExecStart=/usr/bin/node /home/<user>/<repo>/packages/collector/dist/cli.js --config /home/<user>/.token-pulse/config.json daemon run
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now token-pulse-collector
+systemctl status token-pulse-collector
+journalctl -u token-pulse-collector -f
+```
+
+## Flutter iOS 真机调试与 WidgetKit
+
+- UI 设计：采用「精密脉冲仪表 × iOS 玻璃」方向的双主题设计（浅色 Porcelain Frost / 深色 Obsidian Glass），包含自绘 `PulseTrace` 脉动趋势线、`GaugeRing` 仪表环、厂商占比丝带与分段控件等签名组件；动效尊重系统「减弱动态效果」，大数字统一等宽数字并支持动态字号。
+- 本地预览：`apps/ios_flutter` 已包含 `windows/` 桌面目标，在 Windows 上可直接运行 `flutter run -d windows`（VSCode 中选择 Windows (desktop)）验证界面与交互；正式目标仍为 iOS，详见 [`apps/ios_flutter/README.md`](apps/ios_flutter/README.md)。
+- 真机调试：用 Xcode 打开 `apps/ios_flutter/ios/Runner.xcworkspace`，在 Runner target 的 Signing & Capabilities 选择自己的 Team 并修改唯一 Bundle ID（如 `com.example.tokenpulse`），连接 iPhone 后 `flutter run --release`。
+- 桌面小组件：Flutter 层在每次刷新数据后通过 `home_widget` 写入 App Group 共享快照（今日总 Token、今日费用、Top 1 Harness、Top 1 Model）；`ios/TokenPulseWidget/` 提供 SwiftUI WidgetKit Small & Medium 模板。
+- 主 App 与 Widget Extension 需使用**同一个 App Group ID**，在 Xcode 的 Signing & Capabilities 中为两个 target 添加 App Groups；详细步骤见 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
+- 云端为自签名/内网 HTTP（非 localhost）时，iOS ATS 默认会拦截明文 HTTP，请为生产环境配置 HTTPS；本地调试请参考应用 README 中的说明。
+
+## GitHub Actions 免费打无签名 IPA
+
+工作流：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)
+
+- 触发方式：推送到 `main` 且改动 `apps/ios_flutter/**`，或在 GitHub 仓库 **Actions → iOS unsigned IPA → Run workflow** 手动触发。
+- 流程：`flutter pub get` → `flutter analyze` → `flutter test` → `flutter build ios --release --no-codesign` → 将 `Runner.app` 打成 `Payload/` 结构的 `TokenPulse-unsigned.ipa` → 作为 artifact `TokenPulse-unsigned-ipa` 上传（保留 30 天）。
+- 下载后在 Actions 运行页的 Artifacts 区域获取；这是**未签名** IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号有效期 7 天，需重新签名），有 TrollStore 等环境的设备可直接安装；也可用你自己的开发者证书重签。
+- 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费（Free 账号每月 2000 分钟 ≈ 200 分钟 macOS 构建，足够本项目多次打包）。
+
+## 安全与隐私边界
+
+- 绝不读取系统 Keychain / Credential Manager；不采集或上传 API Key、OAuth Token、Cookie、邮箱。
+- 不采集 Prompt、模型回复、代码片段、项目绝对路径；`session_hash` / `project_hash` / `device_id` 均由每设备独立 Salt（`~/.token-pulse/config.json`，永不上报）做 SHA-256 后使用。
+- Collector 不向任何 AI 厂商发起 HTTP 请求，只访问用户配置的自有云端 `server_url`。
+- 服务端仅保存 Token 的 SHA-256 哈希；Admin Key 只存在于环境变量；仓库不包含任何真实域名、密钥或个人路径。
+- 自动化测试覆盖：向测试日志注入模拟 `sk-ant-...` Key、Prompt 文本与敏感路径，断言 Collector 产生的待上报 Payload 与本地状态中**绝不包含**上述敏感串（`packages/collector/test`）。
+
+## 常用验证命令
+
+```bash
+pnpm --filter @token-pulse/shared test && pnpm --filter @token-pulse/shared typecheck
+pnpm --filter @token-pulse/collector test && pnpm --filter @token-pulse/collector typecheck
+pnpm --filter @token-pulse/server test && pnpm --filter @token-pulse/server typecheck
+cd apps/ios_flutter && flutter analyze && flutter test
+```
+
+## 已知限制
+
+- `vendor_map.multiplier` 只影响 Collector 本地参考成本估算；服务端按 catalog 定价表**权威重算**成本（multiplier 固定为 1）。需要体现某中转站倍率时，请在定价表 `pricing.<canonical_model>.vendors.<vendor>` 配置专属费率（或通过 `PUT /api/v1/config/catalog` 热更新）。
+- 默认定价表为内置示例费率（34 个 canonical 模型），并非实时报价；请按自己的实际账单在 Settings 或 catalog API 中调整。部分国内/新模型（如 `deepseek-v4.1-flash`）为占位示例价，等待你确认或自行修改。
+- 非内置（`planned`）Harness 可通过 `harness add --adapter <builtin> --path <glob>` 复用内置解析器，或通过 `ingest-hook` 实时推送；若其日志格式与任何内置适配器都不兼容，需要新增适配器。
+- 归一化规则的默认 patterns 区分大小写（`cleanModelName` 会先转小写）；自定义规则如匹配原始大小写文本请显式加 `flags: "i"`。
+- 本机未安装 Docker CLI，Docker Compose 镜像构建未在本机实跑；Node 侧构建与所有 API 集成测试、SSE 实测均已通过。
+- 无签名 IPA 需自行重签安装；WidgetKit 真机运行需要在 Xcode 中配置你自己的 Team、Bundle ID 与 App Group。
+
+## 上传到 GitHub（待你确认）
+
+仓库尚未执行任何 `git init` / push 操作。建议：
+
+- **仓库名**：`token-pulse`（备选：`tokenpulse`、`token-pulse-metering`）
+- **英文描述（About）**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS dashboard with widgets.`
+- **中文简介**：`TokenPulse：本地采集多 Harness 用量 + 自托管云端聚合 + Flutter iOS 看板与小组件的 AI Token 计量系统。`
+- **Topics**：`ai-usage`, `token-metering`, `claude-code`, `codex`, `deepseek-harness`, `flutter`, `ios`, `widgetkit`, `hono`, `sqlite`
+- **可见性建议**：`Private`（个人设备与用量配置建议不公开；公开仓库同样可免费使用 macOS runner）。
+
+告诉我你的 GitHub 用户名、仓库名与可见性（或直接说按建议创建），我再执行初始化、推送并触发第一次 Actions 构建；在此之前不会向任何远程仓库上传代码。
