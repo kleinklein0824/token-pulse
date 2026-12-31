@@ -36,7 +36,7 @@
 
 ### 16.4 历史数据重刷（升级后必须执行一次）
 
-1. 更新并重启 Server。启动时自动把旧默认 catalog 升级为新默认目录（API 改过的 catalog 保留）；如希望强制重置为内置目录，用 `bash deploy/baota/repair-history.sh`（默认会重置 catalog 并删除所有设备的 `usage_events`；`--device <device_id>` 仅删某设备事件；`--keep-catalog` 保留当前 catalog 只删事件）。脚本先备份后执行，设备/Token/审计日志保留。
+1. 更新并重启 Server。启动时自动把旧默认 catalog 升级为新默认目录（API 改过的 catalog 保留）；如希望强制重置为内置目录，在部署包根目录用 `bash repair-history.sh`（仓库内为 `bash deploy/baota/repair-history.sh`；默认会重置 catalog 并删除所有设备的 `usage_events`；`--device <device_id>` 仅删某设备事件；`--keep-catalog` 保留当前 catalog 只删事件）。脚本先备份后执行，设备/Token/审计日志保留。
 2. 在每台装了 Collector 的电脑上更新代码并构建后执行 `token-pulse rescan --json`（等价：`daemon stop` → 删除 `~/.token-pulse/collector-state.sqlite*` → `scan --once` → `daemon start`），全量重读本机日志并按新归因与官方定价重新上传。重扫完成前看板为空属正常。
 3. Server 端 `PUT /api/v1/config/catalog` 只影响之后入库事件的成本计算；旧事件的 `provider_vendor / canonical_model / estimated_cost_usd` 不会自动重算，因此推荐按上述步骤重刷。
 

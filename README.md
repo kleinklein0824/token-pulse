@@ -396,10 +396,11 @@ cd apps/ios_flutter && flutter analyze && flutter test
 **宝塔 / Docker 部署：**
 
 ```bash
-# 在云服务器 /www/wwwroot/token-pulse-server 解压新部署包后（重建并启动新镜像）
-bash deploy/baota/repair-history.sh                 # 重置内置 catalog + 删除所有设备的 usage_events（保留设备、Token、审计日志）
-# 只处理某台设备：bash deploy/baota/repair-history.sh --device <device_id>
-# 保留当前 catalog，只删事件重扫：bash deploy/baota/repair-history.sh --keep-catalog
+# 在云服务器 /www/wwwroot/token-pulse-server 解压新部署包并 bash deploy.sh 重建启动后
+bash repair-history.sh                 # 重置内置 catalog + 删除所有设备的 usage_events（保留设备、Token、审计日志）
+# 只处理某台设备：bash repair-history.sh --device <device_id>
+# 保留当前 catalog，只删事件重扫：bash repair-history.sh --keep-catalog
+# 若在 git 仓库根目录执行，脚本路径为 deploy/baota/repair-history.sh
 ```
 
 命令会输出每个设备删除的事件数；随后在**每台采集端**执行：

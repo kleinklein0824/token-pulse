@@ -210,10 +210,12 @@ docker compose restart token-pulse-server
 
 ```bash
 cd /www/wwwroot/token-pulse-server
-bash deploy/baota/repair-history.sh          # 先备份再执行；重置为内置 catalog，并删除所有设备的 usage_events
-# 只针对一台设备：bash deploy/baota/repair-history.sh --device <device_id>
-# 保留当前 catalog 只删事件：bash deploy/baota/repair-history.sh --keep-catalog
+bash repair-history.sh          # 先备份再执行；重置为内置 catalog，并删除所有设备的 usage_events
+# 只针对一台设备：bash repair-history.sh --device <device_id>
+# 保留当前 catalog 只删事件：bash repair-history.sh --keep-catalog
 ```
+
+脚本位于部署包根目录（`/www/wwwroot/token-pulse-server/repair-history.sh`）；如果在 git 仓库里执行则路径是 `deploy/baota/repair-history.sh`。**必须先把新版 zip 上传并解压覆盖、再执行 `bash deploy.sh` 重建镜像**，否则 `repair-history.sh` 或容器内的 `dist/repair.js` 尚未存在。
 
 脚本在容器内通过 `X-Admin-Key` 调用本机 Server（密钥不出现在命令行和日志），输出 `{catalog, devices, next_steps}`；设备、Token、审计日志都会保留，只删除 `usage_events`。**此操作不可恢复，建议先按上一节备份数据卷。**
 

@@ -45,6 +45,33 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Delete a file, retrying transient lock errors (EBUSY / EPERM / EACCES).
+ * On Windows a just-terminated daemon or an antivirus scan can keep the SQLite
+ * file handle briefly alive after the process is gone; retrying avoids a hard
+ * failure in the middle of `rescan`.
+ */
+export async function unlinkFileWithRetry(
+  filePath: string,
+  unlink: (target: string) => void = unlinkSync,
+  delay: (ms: number) => Promise<void> = sleep,
+  options: { attempts?: number; delayMs?: number } = {},
+): Promise<void> {
+  const attempts = Math.max(1, options.attempts ?? 50);
+  const delayMs = Math.max(0, options.delayMs ?? 100);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      unlink(filePath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const retryable = code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+      if (!retryable || attempt >= attempts) throw error;
+      await delay(delayMs);
+    }
+  }
+}
+
 function writePid(paths: ResolvedPaths, pid: number): void {
   mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
   writeFileSync(paths.pidPath, `${pid}\n`, { encoding: 'utf8', mode: 0o600 });

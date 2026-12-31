@@ -1,4 +1,4 @@
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,7 @@ import {
   saveConfig,
 } from './config.js';
 import type { CollectorConfig, ResolvedPaths } from './config.js';
-import { daemonStatus, runDaemonLoop, startDaemon, stopDaemon } from './daemon.js';
+import { daemonStatus, runDaemonLoop, startDaemon, stopDaemon, unlinkFileWithRetry } from './daemon.js';
 import { Engine, EngineError } from './engine.js';
 import type { DoctorReport, RoundResult, ScanReport, StatusReport } from './engine.js';
 import { HookValidationError, ingestHook } from './hook.js';
@@ -567,7 +567,15 @@ async function cmdRescan(ctx: CliContext): Promise<number> {
   try {
     for (const candidate of [paths.statePath, `${paths.statePath}-wal`, `${paths.statePath}-shm`, `${paths.statePath}-journal`]) {
       if (existsSync(candidate)) {
-        unlinkSync(candidate);
+        try {
+          await unlinkFileWithRetry(candidate);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
+            throw new Error(`could not remove ${candidate}: file is locked (${code}); close other collector processes or run \`daemon stop\` and retry`);
+          }
+          throw error;
+        }
         removedStateFiles.push(path.basename(candidate));
       }
     }
