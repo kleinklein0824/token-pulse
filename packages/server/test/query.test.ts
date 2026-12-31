@@ -176,14 +176,74 @@ describe('summary ranges, trends, filters and timezone handling', () => {
 
     const utc = await h.json<SummaryResponse>('/api/v1/summary?range=today&tz_offset_minutes=0', { headers: h.adminHeaders });
     expect(utc.body.range.from_date).toBe('2026-06-15');
-    expect(utc.body.totals.total_tokens).toBe(0);
-    expect(utc.body.trend.hourly.every((p) => p.total_tokens === 0)).toBe(true);
+    // The event happened at 17:30 UTC on the 15th, so a UTC viewer's "today"
+    // includes it even though the collector wrote local_date=2026-06-16 (+08).
+    expect(utc.body.totals.total_tokens).toBe(1600);
+    expect(utc.body.trend.hourly.find((p) => p.key === '2026-06-15T17')?.total_tokens).toBe(1600);
 
     const week = await h.json<SummaryResponse>('/api/v1/summary?range=7d&tz_offset_minutes=480', { headers: h.adminHeaders });
     expect(week.body.range.from_date).toBe('2026-06-10');
     expect(week.body.trend.daily).toHaveLength(7);
     expect(week.body.trend.daily[6]?.key).toBe('2026-06-16');
     expect(week.body.trend.daily[6]?.total_tokens).toBe(1600);
+  });
+
+  it('ignores collector local_date and buckets every endpoint by absolute timestamp in the viewer timezone', async () => {
+    const h = newHarness({ now: new Date('2026-06-16T00:00:00.000Z') });
+    await ingestAdmin(h, [
+      makeEvent({
+        sourceKey: 'cross-tz-1',
+        harnessId: 'deepseek-harness',
+        rawModel: 'deepseek-chat',
+        vendor: { provider_vendor: 'deepseek', provider_type: 'official' },
+        timestamp: '2026-06-15T23:30:00.000Z',
+        // Deliberately wrong/stale collector date: only timestamp_utc matters.
+        localDate: '2020-01-01',
+        tokens: { input: 1000, output: 200, cacheRead: 300, cacheWrite: 100 },
+      }),
+    ]);
+    const base = '/api/v1/summary?range=custom&from=2026-06-15&to=2026-06-15&tz_offset_minutes=0';
+    const utc = await h.json<SummaryResponse>(base, { headers: h.adminHeaders });
+    expect(utc.body.totals.total_tokens).toBe(1600);
+    expect(utc.body.trend.daily[0]).toMatchObject({ key: '2026-06-15', total_tokens: 1600 });
+    expect(utc.body.trend.hourly.find((p) => p.key === '2026-06-15T23')?.total_tokens).toBe(1600);
+    const plus8 = await h.json<SummaryResponse>(
+      '/api/v1/summary?range=custom&from=2026-06-16&to=2026-06-16&tz_offset_minutes=480',
+      { headers: h.adminHeaders },
+    );
+    expect(plus8.body.totals.total_tokens).toBe(1600);
+    expect(plus8.body.trend.daily[0]).toMatchObject({ key: '2026-06-16', total_tokens: 1600 });
+    expect(plus8.body.trend.hourly.find((p) => p.key === '2026-06-16T07')?.total_tokens).toBe(1600);
+
+    // Matrix endpoints use the same UTC window as summary.
+    const hv = await h.json<HeatmapResponse>('/api/v1/heatmap?year=2026&tz_offset_minutes=0', { headers: h.adminHeaders });
+    expect(hv.body.days.find((d) => d.date === '2026-06-15')?.total_tokens).toBe(1600);
+    expect(hv.body.days.find((d) => d.date === '2026-06-16')?.total_tokens).toBe(0);
+    const hv8 = await h.json<HeatmapResponse>('/api/v1/heatmap?year=2026&tz_offset_minutes=480', { headers: h.adminHeaders });
+    expect(hv8.body.days.find((d) => d.date === '2026-06-16')?.total_tokens).toBe(1600);
+    const badHz = await h.json('/api/v1/heatmap?year=2026&tz_offset_minutes=999', { headers: h.adminHeaders });
+    expect(badHz.status).toBe(422);
+
+    const endpoints = [
+      '/api/v1/matrix/model-vendors?canonical_model=deepseek-chat',
+      '/api/v1/matrix/harness-overview',
+      '/api/v1/matrix/model-overview',
+      '/api/v1/matrix/vendor-overview',
+    ];
+    for (const ep of endpoints) {
+      const sep = ep.includes('?') ? '&' : '?';
+      const utcDay = await h.json<{ overall: { total_tokens: number } }>(
+        ep + sep + 'range=custom&from=2026-06-15&to=2026-06-15&tz_offset_minutes=0',
+        { headers: h.adminHeaders },
+      );
+      expect(utcDay.status, ep).toBe(200);
+      expect(utcDay.body.overall.total_tokens, ep).toBe(1600);
+      const plusDay = await h.json<{ overall: { total_tokens: number } }>(
+        ep + sep + 'range=custom&from=2026-06-16&to=2026-06-16&tz_offset_minutes=480',
+        { headers: h.adminHeaders },
+      );
+      expect(plusDay.body.overall.total_tokens, ep).toBe(1600);
+    }
   });
 });
 

@@ -155,16 +155,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
     await tester.pump();
+    // Returning to the foreground refreshes dashboard providers with the current timezone.
+    final afterResume = repo.summaryRanges.length;
+    expect(afterResume, summaryBefore + 1);
     await emit(tester, controller, const LiveEvent(LiveEventKind.hello));
     expect(container.read(liveRefreshProvider).connected, isTrue);
     await emit(tester, controller, const LiveEvent(LiveEventKind.usage, usage: LiveUsageEvent(inserted: 7, harnessIds: ['codex'])));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(repo.summaryRanges.length, summaryBefore);
+    expect(repo.summaryRanges.length, afterResume);
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
     await tester.pump();
-    expect(repo.summaryRanges.length, summaryBefore + 1);
-    expect(repo.overviewRanges.length, overviewBefore + 1);
+    expect(repo.summaryRanges.length, afterResume + 1);
+    expect(repo.overviewRanges.length, overviewBefore + 2);
   });
 
   testWidgets('live events are not consumed when no server is configured', (tester) async {

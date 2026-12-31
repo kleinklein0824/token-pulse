@@ -223,6 +223,8 @@ export interface HarnessOverviewResponse {
 /** Query parameters accepted by GET /api/v1/heatmap. */
 export interface HeatmapQuery {
   year: number;
+  /** Viewer's UTC offset in minutes; shifts date buckets to the viewer's natural days. */
+  tz_offset_minutes?: number;
   harness?: string;
   model?: string;
   vendor?: string;

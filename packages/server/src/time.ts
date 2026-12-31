@@ -48,6 +48,34 @@ export function parseTzOffset(raw: string | undefined): number {
   return tz;
 }
 
+/** SQLite strftime modifier for shifting UTC timestamps into a fixed local offset. */
+export function tzModifier(tzOffsetMinutes: number): string {
+  return (tzOffsetMinutes >= 0 ? '+' : '') + String(tzOffsetMinutes) + ' minutes';
+}
+
+export interface UtcBounds {
+  /** Inclusive lower bound as canonical ISO UTC text. */
+  fromUtc: string;
+  /** Exclusive upper bound as canonical ISO UTC text. */
+  toUtcExclusive: string;
+}
+
+/**
+ * Convert inclusive local calendar dates (at a fixed UTC offset) into the
+ * half-open UTC instant window [fromUtc, toUtcExclusive). All aggregation
+ * filters use absolute timestamps so changing the viewer's timezone re-buckets
+ * history without ever dropping or double counting records.
+ */
+export function localDateBoundsUtc(from: string, to: string, tzOffsetMinutes = 0): UtcBounds {
+  const offsetMs = tzOffsetMinutes * 60_000;
+  const fromMs = parseDateUTC(from).getTime() - offsetMs;
+  const toMs = parseDateUTC(to).getTime() + DAY_MS - offsetMs;
+  return {
+    fromUtc: new Date(fromMs).toISOString(),
+    toUtcExclusive: new Date(toMs).toISOString(),
+  };
+}
+
 export interface ParsedRange {
   range: RangeInfo;
   /** True when the window covers exactly one local date (hourly trend applies). */
@@ -143,9 +171,10 @@ export interface SqlFilter {
   params: unknown[];
 }
 
-export function buildFilterSql(filters: QueryFilters, from: string, to: string): SqlFilter {
-  const parts: string[] = ['local_date >= ?', 'local_date <= ?'];
-  const params: unknown[] = [from, to];
+export function buildFilterSql(filters: QueryFilters, from: string, to: string, tzOffsetMinutes = 0): SqlFilter {
+  const bounds = localDateBoundsUtc(from, to, tzOffsetMinutes);
+  const parts: string[] = ['timestamp_utc >= ?', 'timestamp_utc < ?'];
+  const params: unknown[] = [bounds.fromUtc, bounds.toUtcExclusive];
   const addIn = (column: string, values: string[] | undefined): void => {
     if (!values || values.length === 0) return;
     parts.push(`${column} IN (${values.map(() => '?').join(',')})`);

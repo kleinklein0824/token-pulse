@@ -158,14 +158,54 @@ void main() {
       expect(result.data.vendors[1].effectiveCostPerMtok, isNull);
     });
 
-    test('fetchHeatmap sends year only (no range / tz_offset_minutes)', () async {
+    test('fetchHeatmap sends year and the viewer tz offset (no range)', () async {
       final h = await _buildHarness(responder: (options, body) async => _json(heatmapJson(year: 2026)));
       final result = await h.repository.fetchHeatmap(year: 2026);
       final request = h.last.options;
       expect(request.path, '/heatmap');
-      expect(request.uri.queryParameters.keys, unorderedEquals(<String>['year']));
+      expect(request.uri.queryParameters.keys, unorderedEquals(<String>['year', 'tz_offset_minutes']));
       expect(request.uri.queryParameters['year'], '2026');
+      expect(request.uri.queryParameters['tz_offset_minutes'], isNotNull);
       expect(result.data.days, hasLength(5));
+    });
+
+    test('timezone-bucketed snapshots are isolated per offset so stale data never crosses timezones', () async {
+      final h = await _buildHarness();
+      await h.repository.fetchSummary(range: 'today');
+      final shifted = Repository(
+        client: ApiClient(dio: Dio()..httpClientAdapter = h.adapter),
+        configStore: h.store,
+        cache: h.cache,
+        clock: () => DateTime(2026, 3, 15, 10, 0),
+        timezoneOffsetMinutes: () => 480,
+      );
+      final result = await shifted.fetchSummary(range: 'today');
+      expect(result.stale, isFalse);
+      expect(h.last.options.uri.queryParameters['tz_offset_minutes'], '480');
+      expect(h.cache.entryCount, 2, reason: 'one snapshot per timezone offset');
+
+      // Offline at +08:00 must only use the +08:00 snapshot, not the -07/-08 one.
+      h.adapter.responder = (options, body) async => throw DioException.connectionError(
+            requestOptions: options,
+            reason: 'offline',
+          );
+      final offlineShifted = Repository(
+        client: ApiClient(dio: Dio()..httpClientAdapter = h.adapter),
+        configStore: h.store,
+        cache: h.cache,
+        clock: () => DateTime(2026, 3, 15, 10, 0),
+        timezoneOffsetMinutes: () => 480,
+      );
+      final cached = await offlineShifted.fetchSummary(range: 'today');
+      expect(cached.stale, isTrue);
+      final offlineUnknown = Repository(
+        client: ApiClient(dio: Dio()..httpClientAdapter = h.adapter),
+        configStore: h.store,
+        cache: h.cache,
+        clock: () => DateTime(2026, 3, 15, 10, 0),
+        timezoneOffsetMinutes: () => 60,
+      );
+      await expectLater(offlineUnknown.fetchSummary(range: 'today'), throwsA(isA<ApiException>()));
     });
 
     test('fetchModelOverview sends range, tz offset and filters to /matrix/model-overview', () async {

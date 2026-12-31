@@ -25,11 +25,23 @@ final snapshotCacheProvider = Provider<SnapshotCache>((ref) => SnapshotCache(ref
 
 final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
 
+/// Injectable clock used for request timestamps and timezone detection.
+final nowProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+/// Resolves the viewer's UTC offset in minutes for a given instant.
+final timezoneOffsetResolverProvider = Provider<int Function(DateTime)>(
+  (ref) => (DateTime instant) => instant.timeZoneOffset.inMinutes,
+);
+
 final repositoryProvider = Provider<Repository>((ref) {
+  final now = ref.watch(nowProvider);
+  final offsetResolver = ref.watch(timezoneOffsetResolverProvider);
   return Repository(
     client: ref.watch(apiClientProvider),
     configStore: ref.watch(configStoreProvider),
     cache: ref.watch(snapshotCacheProvider),
+    clock: now,
+    timezoneOffsetMinutes: () => offsetResolver(now()),
   );
 });
 

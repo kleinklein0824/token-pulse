@@ -58,11 +58,17 @@
 - 两接口均支持 `range`、`tz_offset_minutes` 与 `harness/model/vendor/device` 过滤，分组 Token 与成本合计恒等于同条件 `/summary`；同一个「模型 × 厂商」组合在 overview、`/matrix/model-vendors` 与 `/summary` 之间口径一致。
 - 口径示例：`claude-sonnet-4` 经 Claude Code（anthropic）用 50K、经 Codex（openrouter）用 24K，按模型统一统计为 74K / 2 家厂商；按厂商统计则 anthropic 75000 中包含该模型的 50K，openrouter 24000 包含该模型的 24K。不会把同一 Harness 下其他模型的厂商算到该模型头上。
 
-### 4. 网络出口与成本口径
+### 4. 看板新增面板与跨时区口径
+
+- **现有样式不改，仅追加面板**：概览页新增「用量四指标」（总输入 / 总输出 / Cache 读取 / Cache 写入，带 ⓘ 口径说明与四项合计对账）、每小时/每日 Cache 命中率柱状图（点选查看读取/提示侧）、模型用量排行 Top 5；Harnesses 页新增「Harness 用量构成」；Models × Vendors 两视角分别新增「模型用量构成」/「厂商用量构成」。
+- **指标口径**：`input_tokens` 不含缓存；`output_tokens` 含 reasoning；`total_tokens = input + output + cache_read + cache_write`（未分类事件按 Harness 总量保留，单列 `unclassified_tokens`）；提示侧（含缓存读写）= `input + cache_read + cache_write`；Cache 命中率 = `cache_read / (input + cache_read + cache_write)`。
+- **跨时区 / VPN 切换**：所有事件按绝对 `timestamp_utc` 存储与聚合，查看端自然日边界按当前 `tz_offset_minutes` 动态换算（服务端 `/summary`、`/matrix/*` 与 `/heatmap` 均支持，不再按采集端 `local_date` 过滤）。App 恢复前台或收到 SSE 事件时检查时区偏移，变化则自动失效缓存并按新偏移重拉；所有记录保留，总量按 UTC 不变，仅自然日分桶变化。
+
+### 5. 网络出口与成本口径
 - **网络出口唯一**：Collector 唯一的 HTTP 目标是 `config.server_url`（用户自己的云端），不访问任何厂商域名，不调用 Billing API，不读密钥，无 OAuth；`docs/DESIGN.md` 的安全验收项明确要求这一点，测试用 mock fetch 断言全部请求都以 `server_url` 为前缀。
 - **成本是估算**：看板上的 `estimated_cost_usd` 是按内置/可热更新的定价表算出的等效成本，不是厂商账单金额；无费率记 0。`seed-mock` 生成的是 4 Harness × 3 canonical 模型 × 4 厂商 × 30 天的仿真数据，仅用于 UI 联调，不代表真实用量。
 
-### 5. 由此带来的两个限制
+### 6. 由此带来的两个限制
 
 - 私人中转若日志里没有暴露上游（无 provider hint、非环回 host、无可识别前缀），会归到 `relay-custom`；用 `token-pulse vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 补映射即可修正。
 - Harness 没记录到的用量（例如它没有写 usage 的请求），TokenPulse 看不到，也不会去厂商补数据。

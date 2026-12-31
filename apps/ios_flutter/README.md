@@ -8,9 +8,9 @@ TokenPulse 的 iOS 客户端：一个面向个人开发者的 AI Token 计量仪
 
 | Tab | 内容 |
 | --- | --- |
-| **概览 Overview** | 今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、活跃 Harness 胶囊、GitHub 风格年度热力图。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停。 |
-| **Harnesses** | 调用 `/matrix/harness-overview` 展示各 Harness 消耗排行（Token 占比、成本、Cache 命中、Top 模型/厂商）；点击进入 `/harnesses/:id` 详情：`/summary?harness=` 趋势与缓存、该 Harness 的 models/vendors 分布，以及用 `/matrix/model-vendors` 交叉展示的跨厂商对比。 |
-| **Models × Vendors** | 默认「按模型统一统计」：调用 `/matrix/model-overview` 展示每个 canonical_model 的总 Token、成本、家族、实际厂商数/Harness 数，并在模型卡片内精确列出该模型用过的各厂商 Token 与占该模型比例；点击模型进入 `/models/:canonicalModel` 跨厂商对比矩阵（`/matrix/model-vendors?canonical_model=&range=`：厂商份额带、堆叠柱状图、Token 占比、Cache 命中率、等效每百万 Token 成本、来源 Harness、`provider_type` 徽标）。切换「按厂商统计」调用 `/matrix/vendor-overview`，展示各厂商总 Token/成本/占比、模型数与 Harness 数，并精确拆出该厂商下各模型的 Token 与占该厂商比例（点模型同样进入矩阵页）。两视角均随 `RangeSelector` 刷新、离线回退缓存快照。 |
+| **概览 Overview** | 今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、**用量四指标**（总输入 / 总输出 / Cache 读取 / Cache 写入，带 ⓘ 口径说明与四项合计对账）、**每小时 / 每日 Cache 命中率柱状图**（点选查看读取 / 提示侧）、**模型用量排行 Top 5**、活跃 Harness 胶囊、GitHub 风格年度热力图。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停；恢复前台或收到 SSE 事件时检查时区偏移并自动按新偏移刷新。 |
+| **Harnesses** | 调用 `/matrix/harness-overview` 展示总览与 **Harness 用量构成**（堆叠占比条 + 图例），以及各 Harness 消耗排行（Token 占比、成本、Cache 命中、Top 模型/厂商）；点击进入 `/harnesses/:id` 详情：`/summary?harness=` 趋势与缓存、该 Harness 的 models/vendors 分布，以及用 `/matrix/model-vendors` 交叉展示的跨厂商对比。 |
+| **Models × Vendors** | 默认「按模型统一统计」：调用 `/matrix/model-overview`，先显示 **模型用量构成**（归一化模型占比）再展示每个 canonical_model 的总 Token、成本、家族、实际厂商数/Harness 数，并在模型卡片内精确列出该模型用过的各厂商 Token 与占该模型比例；点击模型进入 `/models/:canonicalModel` 跨厂商对比矩阵（`/matrix/model-vendors?canonical_model=&range=`：厂商份额带、堆叠柱状图、Token 占比、Cache 命中率、等效每百万 Token 成本、来源 Harness、`provider_type` 徽标）。切换「按厂商统计」调用 `/matrix/vendor-overview`，先显示 **厂商用量构成** 再展示各厂商总 Token/成本/占比、模型数与 Harness 数，并精确拆出该厂商下各模型的 Token 与占该厂商比例（点模型同样进入矩阵页）。两视角均随 `RangeSelector` 刷新、离线回退缓存快照。 |
 | **设置与设备 Settings & Devices** | 配置云端 URL 与 Read Token（`flutter_secure_storage`，保存前用 `/devices` 校验，可清除/切换）；选择时间范围（today / 7d / 30d）；查看设备在线状态、最后同步/心跳时间、平台、collector 版本、已启用 Harness、30 天事件数；在线编辑 Catalog（`GET/PUT /config/catalog`：exact 别名增删改、新增 canonical_model 定价、编辑默认费率与厂商价格覆盖，保存确认与 409 版本冲突处理，PUT 请求体严格为 `{normalization, pricing}` 并带 `If-Match` 版本号）；手动触发同步与清理本地缓存。 |
 
 ## 环境要求
@@ -124,11 +124,11 @@ apps/ios_flutter/
 │  │  ├─ models/                        Summary / ModelVendors / ModelOverview / VendorOverview / HarnessOverview / Heatmap / Devices / Catalog 等 fromJson/toJson
 │  │  ├─ cache/snapshot_cache.dart      SharedPreferences 快照缓存（含 fetched_at；不含 Token）
 │  │  └─ repository.dart                调用各端点、成功写缓存、网络失败离线回退并标记 stale、Catalog PUT、配置校验
-│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据（含 modelOverviewProvider / vendorOverviewProvider）、SSE 实时刷新控制、theme_provider（主题状态与 tp_ui_theme 持久化）
+│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据（含 modelOverviewProvider / vendorOverviewProvider）、SSE 实时刷新控制、timezone_provider（检测系统时区偏移变化并触发刷新）、theme_provider（主题状态与 tp_ui_theme 持久化）
 │  ├─ services/widget_bridge.dart       WidgetSnapshot 构建 + home_widget 写入（App Group）
 │  ├─ router/app_router.dart            GoRouter：StatefulShellRoute 4 Tab + /harnesses/:id + /models/:canonicalModel + /settings/catalog
-│  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card）、harnesses、models（models_page 双视角 + model_vendor_matrix_page）、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
-│  └─ widgets/                          GlassCard（hero/standard/inset 三档）、TabularNumber、PulseTrace、GaugeRing、ShareBar/StackedShareBar/VendorShareRibbon、StatusPill/PulseDot、GlassSegmentedControl、ThemeButton、DetailHeader、图表与状态视图
+│  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card / overview_metrics_panel / overview_cache_rate_card / overview_top_models_card）、harnesses、models（models_page 双视角 + model_vendor_matrix_page）、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
+│  └─ widgets/                          GlassCard（hero/standard/inset 三档）、TabularNumber、PulseTrace、GaugeRing、ShareBar/StackedShareBar/VendorShareRibbon/ShareDistributionCard、StatusPill/PulseDot、GlassSegmentedControl、ThemeButton、DetailHeader、图表（含 CacheHitBars）与状态视图
 ├─ ios/                                 Flutter iOS 模板 + Runner.entitlements + TokenPulseWidget/ 模板 + WIDGET_SETUP.md
 ├─ web/                                 index.html（品牌启动遮罩、PWA meta）、manifest.json、favicon 与 icons/（由 tool 生成）
 ├─ tool/generate_brand_icons.py         品牌图标生成脚本（Pillow + numpy）；brand_icon_preview.png 为 512 预览图
@@ -145,6 +145,7 @@ apps/ios_flutter/
 - **离线回退**：网络错误、超时或 5xx 时，若存在缓存则返回缓存并把结果标记为 `stale`，页面顶部显示「离线快照 · 更新于 …」横幅与“缓存快照”胶囊；401/403/404/409 等非回退错误直接展示错误状态与重试按钮。
 - **离线秒开**：启动时先读安全存储中的配置，再并行请求各端点；请求失败时立即回退到最近一次缓存。
 - **SSE**：`LiveStreamClient` 解析 `event:` / `data:` 流，支持 `hello`、`usage`、`heartbeat`、`reconnecting`、`unauthorized`、`error`，未知事件被忽略；断线按 1s → 2s → … → 30s 退避重连；App 进入后台（非 resumed）时暂停，回到前台后恢复；`usage` 事件到达后 700ms 防抖刷新概览相关数据。
+- **时区 / VPN 切换**：所有日期相关请求（`/summary`、`/matrix/*`、`/heatmap`）都携带设备当前 `tz_offset_minutes`，服务端按 `timestamp_utc` 动态换算查看端自然日；本地缓存键包含时区偏移（`key@tz<offset>`），不同时区的快照互不混用。App 恢复前台以及收到 SSE `hello` / `heartbeat` / `usage` 时检查 UTC 偏移，变化才失效并重拉各数据 provider；记录不会丢失，总量按 UTC 不变，仅“今日/某日”的归属随本地日历变化。
 - **Catalog 编辑**：`PUT /api/v1/config/catalog` 的请求体严格为 `{normalization, pricing}`，携带 `If-Match: "<version>"`；版本不匹配返回 409 时弹出冲突提示，可重新加载云端最新版本。
 
 ## WidgetKit 小组件
@@ -177,6 +178,7 @@ dart analyze lib test                                 # 静态检查
 - `test/data/repository_test.dart`、`snapshot_cache_test.dart`：Dio + 自定义 `HttpClientAdapter` 验证请求路径、查询参数、`Authorization: Bearer` 头、15s 超时配置；成功写缓存；网络/5xx 离线回退并返回 `stale` 与最后同步时间；401/500/超时错误映射；Catalog PUT 的 `If-Match` 与 409 不回退；缓存不含 Token。
 - `test/core/network/sse_test.dart`、`test/core/formatters_test.dart`、`test/services/widget_bridge_test.dart`、`test/providers/live_stream_provider_test.dart`：SSE 解析与重连退避（跨平台 SSE 核心、IO/Web 客户端、Web 401 错误映射）、格式化、Widget 快照键与 home_widget 调用、SSE 防抖刷新与后台暂停。
 - `test/widget/*`：GlassCard/TabularNumber 等宽数字、状态视图、Overview 主要区块与离线/错误/SSE、Harness 排行与详情、Models 列表与厂商矩阵、Settings 与 Catalog 编辑（含 409 冲突）、底部 Tab 导航与详情路由、浅/深色主题 token、PulseTrace/GaugeRing 语义与 1.3× 动态字号无溢出。
+- `test/widget/metrics_and_vibebar_panels_test.dart`、`test/providers/timezone_provider_test.dart`、`test/data/repository_test.dart`：用量四指标与口径对账弹窗、Cache 命中率柱状图点选、模型 Top 5 排行、Harness / 模型 / 厂商构成卡与空态；时区偏移变化检测、恢复前台/SSE 刷新、缓存键按偏移隔离。
 - `test/theme_presets_test.dart`、`test/widget/theme_workbench_test.dart`：Obsidian Neon 调色板断言、颜色工具与对比度、ThemeSpec JSON 容错与调色板派生、ThemeState 编解码与持久化、预设切换与主题按钮入口、自定义调色盘 HSV 选择器/HEX 校验/色块/取消、设置页外观卡与详情页入口、1.3× 字号无溢出。
 
 ## 已知限制

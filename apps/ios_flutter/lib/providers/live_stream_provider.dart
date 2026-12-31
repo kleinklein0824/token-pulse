@@ -8,6 +8,21 @@ import '../core/errors/api_exception.dart';
 import '../core/network/sse.dart';
 import 'core_providers.dart';
 import 'data_providers.dart';
+import 'timezone_provider.dart';
+
+/// Invalidates every dashboard provider whose values are bucketed by the
+/// viewer's timezone or by a relative date window.
+void refreshDashboardData(Ref ref) {
+  ref.invalidate(todaySummaryProvider);
+  ref.invalidate(summaryRangeProvider);
+  ref.invalidate(harnessOverviewProvider);
+  ref.invalidate(modelOverviewProvider);
+  ref.invalidate(vendorOverviewProvider);
+  ref.invalidate(modelVendorsProvider);
+  ref.invalidate(harnessSummaryProvider);
+  ref.invalidate(todayHeatmapProvider);
+  ref.invalidate(devicesProvider);
+}
 
 /// Tracks whether the app is in the foreground so the SSE stream can pause
 /// while the app is backgrounded or inactive.
@@ -23,6 +38,12 @@ class AppLifecycleNotifier extends Notifier<AppLifecycleState> with WidgetsBindi
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     this.state = state;
+    if (state == AppLifecycleState.resumed) {
+      // Returning from background (or switching VPN/timezone) refreshes all
+      // time-bucketed views with the current offset.
+      ref.read(timezoneOffsetProvider.notifier).checkNow();
+      refreshDashboardData(ref);
+    }
   }
 }
 
@@ -83,8 +104,10 @@ class LiveRefreshController extends Notifier<LiveStatus> {
       switch (event.kind) {
         case LiveEventKind.hello:
         case LiveEventKind.heartbeat:
+          ref.read(timezoneOffsetProvider.notifier).checkNow();
           state = state.copyWith(connected: true, clearMessage: true);
         case LiveEventKind.usage:
+          ref.read(timezoneOffsetProvider.notifier).checkNow();
           state = state.copyWith(connected: true, clearMessage: true, lastEventAt: DateTime.now());
           _scheduleRefresh();
         case LiveEventKind.reconnecting:
@@ -102,13 +125,8 @@ class LiveRefreshController extends Notifier<LiveStatus> {
   void _scheduleRefresh() {
     _debounce?.cancel();
     _debounce = Timer(AppConstants.sseDebounce, () {
-      ref.invalidate(todaySummaryProvider);
-      ref.invalidate(summaryRangeProvider);
-      ref.invalidate(harnessOverviewProvider);
-      ref.invalidate(modelOverviewProvider);
-      ref.invalidate(vendorOverviewProvider);
-      ref.invalidate(todayHeatmapProvider);
-      ref.invalidate(devicesProvider);
+      ref.read(timezoneOffsetProvider.notifier).checkNow();
+      refreshDashboardData(ref);
     });
   }
 }

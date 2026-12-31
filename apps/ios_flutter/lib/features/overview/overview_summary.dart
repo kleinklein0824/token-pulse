@@ -11,6 +11,7 @@ import '../../widgets/pulse_trace.dart';
 import '../../widgets/share_bar.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
+import 'overview_metrics_panel.dart';
 
 /// Hero + instrument cluster of the Overview tab: today's pulse (tokens,
 /// animated PulseTrace, equivalent cost / events / priced events), the cache
@@ -173,6 +174,8 @@ class OverviewSummarySections extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _CompositionCard(totals: totals),
+        const SizedBox(height: 12),
+        OverviewMetricQuartetCard(totals: totals),
       ],
     );
   }

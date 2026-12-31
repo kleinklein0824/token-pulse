@@ -232,8 +232,8 @@ describe('SSE live stream', () => {
 
     const utcUsage = await utcClient.waitFor<LiveUsageEvent>((e) => e.event === 'usage');
     expect(utcUsage.data.date).toBe('2026-06-15');
-    expect(utcUsage.data.summary.today_total_tokens).toBe(0);
-    expect(utcUsage.data.summary.today_event_count).toBe(0);
+    expect(utcUsage.data.summary.today_total_tokens).toBe(1600);
+    expect(utcUsage.data.summary.today_event_count).toBe(1);
 
     const plus8Usage = await plus8Client.waitFor<LiveUsageEvent>((e) => e.event === 'usage');
     expect(plus8Usage.data.date).toBe('2026-06-16');

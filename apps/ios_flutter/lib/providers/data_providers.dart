@@ -12,6 +12,7 @@ import '../data/models/model_vendors.dart';
 import '../data/models/summary.dart';
 import '../data/repository.dart';
 import 'core_providers.dart';
+import 'timezone_provider.dart';
 import 'ui_state_providers.dart';
 
 const ApiException _notConfigured = ApiException(
@@ -38,6 +39,7 @@ AppConfig requireConfig(Ref ref) {
 /// Today totals + 24h hourly trend for the Overview tab.
 final todaySummaryProvider = FutureProvider<RepositoryResult<SummaryResponse>>((ref) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchSummary(
@@ -54,6 +56,7 @@ final todaySummaryProvider = FutureProvider<RepositoryResult<SummaryResponse>>((
 /// [todaySummaryProvider] so the hero and the live stream share one request.
 final summaryRangeProvider = FutureProvider.family<RepositoryResult<SummaryResponse>, String>((ref, range) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchSummary(
@@ -68,10 +71,12 @@ final summaryRangeProvider = FutureProvider.family<RepositoryResult<SummaryRespo
 /// Current-year GitHub-style activity heatmap.
 final todayHeatmapProvider = FutureProvider<RepositoryResult<HeatmapResponse>>((ref) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
+  final year = ref.watch(nowProvider)().year;
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchHeatmap(
-    year: DateTime.now().year,
+    year: year,
     harness: filters.harness,
     model: filters.model,
     vendor: filters.vendor,
@@ -82,6 +87,7 @@ final todayHeatmapProvider = FutureProvider<RepositoryResult<HeatmapResponse>>((
 /// Harness ranking for the selected global range.
 final harnessOverviewProvider = FutureProvider<RepositoryResult<HarnessOverviewResponse>>((ref) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final range = ref.watch(rangeProvider);
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
@@ -92,6 +98,7 @@ final harnessOverviewProvider = FutureProvider<RepositoryResult<HarnessOverviewR
 /// Exact per-model overview with each model's real vendor split.
 final modelOverviewProvider = FutureProvider<RepositoryResult<ModelOverviewResponse>>((ref) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final range = ref.watch(rangeProvider);
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
@@ -107,6 +114,7 @@ final modelOverviewProvider = FutureProvider<RepositoryResult<ModelOverviewRespo
 /// Exact per-vendor overview with each vendor's model split.
 final vendorOverviewProvider = FutureProvider<RepositoryResult<VendorOverviewResponse>>((ref) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final range = ref.watch(rangeProvider);
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
@@ -151,6 +159,7 @@ class ModelVendorsQuery {
 /// Cross-vendor matrix for one canonical model.
 final modelVendorsProvider = FutureProvider.family<RepositoryResult<ModelVendorsResponse>, ModelVendorsQuery>((ref, query) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchModelVendors(canonicalModel: query.canonicalModel, range: query.range, harness: query.harness);
 });
@@ -172,6 +181,7 @@ class HarnessSummaryQuery {
 /// Per-harness summary + trend used by the harness detail page.
 final harnessSummaryProvider = FutureProvider.family<RepositoryResult<SummaryResponse>, HarnessSummaryQuery>((ref, query) async {
   requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchSummary(range: query.range, harness: query.harnessId);
 });

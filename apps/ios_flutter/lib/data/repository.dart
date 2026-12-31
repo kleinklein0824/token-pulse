@@ -37,16 +37,24 @@ class Repository {
     required this._configStore,
     required this._cache,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+    int Function()? timezoneOffsetMinutes,
+  })  : _clock = clock ?? DateTime.now,
+        _tzOverride = timezoneOffsetMinutes;
 
   final ApiClient _client;
   final ConfigStore _configStore;
   final SnapshotCache _cache;
   final DateTime Function() _clock;
+  final int Function()? _tzOverride;
 
   SnapshotCache get cache => _cache;
 
-  int get _tzOffsetMinutes => _clock().timeZoneOffset.inMinutes;
+  int get _tzOffsetMinutes => _tzOverride?.call() ?? _clock().timeZoneOffset.inMinutes;
+
+  /// Time-bucketed responses depend on the viewer's timezone; keep separate
+  /// snapshots per offset so a timezone/VPN switch never falls back to data
+  /// grouped by the previous offset.
+  String _tzKey(String key) => '$key@tz$_tzOffsetMinutes';
 
   Future<RepositoryResult<SummaryResponse>> fetchSummary({
     String range = 'today',
@@ -56,7 +64,7 @@ class Repository {
     String? device,
   }) {
     return _load<SummaryResponse>(
-      cacheKey: CacheKeys.summary(range, harness: harness, model: model, vendor: vendor, device: device),
+      cacheKey: _tzKey(CacheKeys.summary(range, harness: harness, model: model, vendor: vendor, device: device)),
       path: '/summary',
       query: <String, dynamic>{
         'range': range,
@@ -75,7 +83,7 @@ class Repository {
     String? device,
   }) {
     return _load<HarnessOverviewResponse>(
-      cacheKey: CacheKeys.harnessOverview(range, device: device),
+      cacheKey: _tzKey(CacheKeys.harnessOverview(range, device: device)),
       path: '/matrix/harness-overview',
       query: <String, dynamic>{
         'range': range,
@@ -93,7 +101,7 @@ class Repository {
     String? device,
   }) {
     return _load<ModelVendorsResponse>(
-      cacheKey: CacheKeys.modelVendors(canonicalModel, range, harness: harness, device: device),
+      cacheKey: _tzKey(CacheKeys.modelVendors(canonicalModel, range, harness: harness, device: device)),
       path: '/matrix/model-vendors',
       query: <String, dynamic>{
         'canonical_model': canonicalModel,
@@ -114,7 +122,7 @@ class Repository {
     String? device,
   }) {
     return _load<ModelOverviewResponse>(
-      cacheKey: CacheKeys.modelOverview(range, harness: harness, model: model, vendor: vendor, device: device),
+      cacheKey: _tzKey(CacheKeys.modelOverview(range, harness: harness, model: model, vendor: vendor, device: device)),
       path: '/matrix/model-overview',
       query: <String, dynamic>{
         'range': range,
@@ -136,7 +144,7 @@ class Repository {
     String? device,
   }) {
     return _load<VendorOverviewResponse>(
-      cacheKey: CacheKeys.vendorOverview(range, harness: harness, model: model, vendor: vendor, device: device),
+      cacheKey: _tzKey(CacheKeys.vendorOverview(range, harness: harness, model: model, vendor: vendor, device: device)),
       path: '/matrix/vendor-overview',
       query: <String, dynamic>{
         'range': range,
@@ -150,7 +158,7 @@ class Repository {
     );
   }
 
-  /// `/heatmap` deliberately carries no `tz_offset_minutes` / `range` params.
+  /// `/heatmap` is bucketed by the viewer's timezone and carries no `range` param.
   Future<RepositoryResult<HeatmapResponse>> fetchHeatmap({
     required int year,
     String? harness,
@@ -159,10 +167,11 @@ class Repository {
     String? device,
   }) {
     return _load<HeatmapResponse>(
-      cacheKey: CacheKeys.heatmap(year, harness: harness, model: model, vendor: vendor, device: device),
+      cacheKey: _tzKey(CacheKeys.heatmap(year, harness: harness, model: model, vendor: vendor, device: device)),
       path: '/heatmap',
       query: <String, dynamic>{
         'year': year,
+        'tz_offset_minutes': _tzOffsetMinutes,
         if (harness != null && harness.isNotEmpty) 'harness': harness,
         if (model != null && model.isNotEmpty) 'model': model,
         if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,

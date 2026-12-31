@@ -15,6 +15,7 @@ import '../../widgets/provider_badge.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/share_bar.dart';
+import '../../widgets/share_distribution_card.dart';
 import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
@@ -111,6 +112,22 @@ class _HarnessRanking extends StatelessWidget {
             ],
           ),
         ),
+        if (items.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 12),
+          ShareDistributionCard(
+            cardKey: 'harnesses-share-card',
+            title: 'Harness 用量构成',
+            subtitle: '按所选范围 Token 占比 · 展示前 ${items.length} 个',
+            items: <ShareDistributionItem>[
+              for (var i = 0; i < items.length; i++)
+                ShareDistributionItem(
+                  label: harnessDisplayName(items[i].harnessId),
+                  value: items[i].totalTokens,
+                  color: palette.vendorColors[i % palette.vendorColors.length],
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 18),
         const SectionHeader(title: '消耗排行', subtitle: '按 Token 总量降序 · 点击查看详情'),
         if (items.isEmpty)

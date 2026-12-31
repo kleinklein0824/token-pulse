@@ -27,6 +27,8 @@ import '../../widgets/status_pill.dart';
 import '../../widgets/tabular_number.dart';
 import '../../widgets/theme_button.dart';
 import 'overview_summary.dart';
+import 'overview_cache_rate_card.dart';
+import 'overview_top_models_card.dart';
 import 'overview_trend_card.dart';
 
 /// Tab 1 — the "today pulse" dashboard: hero with the signature PulseTrace,
@@ -165,6 +167,10 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
             ),
             const SizedBox(height: 14),
             OverviewTrendCard(todayAsync: summaryAsync),
+            const SizedBox(height: 14),
+            OverviewCacheHitRateCard(todayAsync: summaryAsync),
+            const SizedBox(height: 14),
+            const OverviewTopModelsCard(),
             const SizedBox(height: 18),
             const SectionHeader(title: '活跃 Harness', subtitle: '设备上报状态与今日消耗概览'),
             if (pills.isEmpty)

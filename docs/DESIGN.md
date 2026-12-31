@@ -1092,13 +1092,13 @@ Drizzle schema 与上述表一一对应（`usageEvents`、`devices`、`apiTokens
 
 #### 9.5.5 `GET /api/v1/heatmap`（Read Token）→ `HeatmapResponse`
 
-查询：`HeatmapQuery`（`year` 必填整数年份；`harness、model、vendor、device` 可选；**不支持** `tz_offset_minutes` / `range` / `from` / `to`，传了多余参数应忽略或 422，不改变口径）。
+查询：`HeatmapQuery`（`year` 必填整数年份；`harness、model、vendor、device` 可选；`tz_offset_minutes` 可选，范围 -720..840，缺省 0 即 UTC；不支持 `range` / `from` / `to`）。
 
 ```json
 { "year": 2026, "max_tokens": 4567890, "days": [ { "date": "2026-12-31", "total_tokens": 25050, "estimated_cost_usd": 0.0412, "event_count": 3 }, { "date": "2026-12-30", "total_tokens": 0, "estimated_cost_usd": 0, "event_count": 0 } ] }
 ```
 
-- 返回该年**全部**日期（1 月 1 日至 12 月 31 日，含 0 值日），按事件自带的 `local_date` 聚合、按日期升序；`max_tokens` 为全年最大单日 `total_tokens`（空年 0）；成本按当前 catalog 重算；`days[].date` 即 `local_date`（无需时区换算）。
+- 返回该年**全部**日期（1 月 1 日至 12 月 31 日，含 0 值日），按 `timestamp_utc` 换算到查看端时区日期聚合（`strftime('%Y-%m-%d', datetime(timestamp_utc, ?))`），按日期升序；`max_tokens` 为全年最大单日 `total_tokens`（空年 0）；成本按当前 catalog 重算；`days[].date` 为查看端本地日期。切换时区/VPN 只改变自然日分桶，所有记录仍保留，UTC 总量不变。
 
 #### 9.5.6 `GET /api/v1/config/catalog` 与 `PUT /api/v1/config/catalog`
 
@@ -1549,7 +1549,9 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 - **鉴权存储**：`flutter_secure_storage` 存 `server_url` 与 `read_token`（iOS Keychain，由系统管理；应用代码不打印）；`shared_preferences` 存非敏感 UI 状态与最近快照。
 - **离线快照**：每次成功拉取 `/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/heatmap` 后把 JSON 及 `fetched_at` 写入本地缓存；启动时先渲染缓存并显示「最后同步时间」，再后台刷新；网络错误显示离线横幅而不清空数据。
 - **离线快照**：每次成功拉取 `/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/matrix/model-overview`、`/matrix/vendor-overview`、`/heatmap` 后把 JSON 及 `fetched_at` 写入本地缓存；启动时先渲染缓存并显示「最后同步时间」，再后台刷新；网络错误显示离线横幅而不清空数据。
-- **API 客户端**：Dio 实例 baseUrl 可配置、`Authorization: Bearer <read_token>`、超时 15s、错误映射到统一 `ApiException`（解析 `{error:{code,message}}`）；`/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/matrix/model-overview`、`/matrix/vendor-overview` 请求带设备时区 `tz_offset_minutes`（日桶按事件自带 `local_date` 聚合）；`/heatmap` **不接受** `tz_offset_minutes`/`range`，仅传 `year` + 可选过滤。
+- **API 客户端**：Dio 实例 baseUrl 可配置、`Authorization: Bearer <read_token>`、超时 15s、错误映射到统一 `ApiException`（解析 `{error:{code,message}}`）；所有日期相关请求（`/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/matrix/model-overview`、`/matrix/vendor-overview`、`/heatmap`）带查看端时区 `tz_offset_minutes`，日桶由服务端按 `timestamp_utc` 动态换算到查看端时区；本地缓存键按 `tz_offset_minutes` 隔离，避免不同时区快照混用。
+- **时区变化自动刷新**：App 恢复前台（`AppLifecycleState.resumed`）以及 SSE `hello` / `heartbeat` / `usage` 事件到达时检查当前 UTC 偏移；偏移变化则失效各数据 provider 并按新偏移重新拉取，所有记录保留、仅自然日分桶变化，总量不变。
+- **看板新增面板（不改现有样式，仅追加）**：概览「用量四指标」（总输入 / 总输出 / Cache 读取 / Cache 写入，附口径 ⓘ 说明与四项合计对账）、每小时/每日 Cache 命中率柱状图（可点选查看读取/提示侧）、模型用量排行 Top 5；Harnesses 页「Harness 用量构成」、Models 与 Vendors 两视角的「模型用量构成」/「厂商用量构成」。
 - **Models × Vendors 双视角**：页面默认「按模型统一统计」（`/matrix/model-overview`）展示每个 canonical_model 的总 Token/成本/厂商数/Harness 数，并在卡片内列出**该模型真实出现过的厂商**（Token 与占该模型比例）；切换「按厂商统计」（`/matrix/vendor-overview`）展示各厂商总 Token/成本/占比/模型数/Harness 数及其精确的模型拆分行，点模型可进入跨厂商矩阵页。旧版把 `harness-overview` 的 Harness 厂商并集套到同 Harness 每个模型上的上界口径已移除。
 - **数字排版**：大数字统一 `FontFeature.tabularFigures()`；支持浅色/深色（`ThemeMode.system`）与毛玻璃卡片（`BackdropFilter`）。
 - **路由**：`GoRouter`：`/`（Shell 4 Tab：总览 / Harness / 模型×厂商 / 设置）→ `/harness/:id`、`/model/:canonicalModel`（跨厂商对比矩阵页）、`/settings/catalog`；Widget 深链 `tokenpulse://harness/<id>`、`tokenpulse://model/<name>`。
@@ -1602,7 +1604,7 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 | 3 | 厂商识别策略 | **已更新（2026-12-31）**：实际顺序见 §6.4：`vendor_map`（host → prefix → hint）> `magpie` 网关特殊处理（模型路由前缀优先于 host，再回落 `magpie/local`）> 其他 `providerHint` 内置别名 > 非环回 endpoint host > 非环回模型路由前缀内置别名 > 环回规则 > `relay-custom` > `unknown`；适配器默认官方 `providerHint`（Claude→`anthropic`、Codex→`openai`、Gemini CLI→`google`、dsh→`deepseek` 等） | 已实现。日志未暴露上游的私人中转仍会归 `relay-custom`，请在电脑上用 `vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 手动补一次 |
 | 4 | 默认定价表 | **已更新（2026-12-31）**：7.3 共 **85** 个 canonical_model，默认目录按各厂商官方公开价同步（USD / 1M tokens；CNY 按 CFETS 2026-12-31 中间价 6.6988 折算）；DeepSeek `deepseek-flash` / `deepseek-v4-pro` 含 UTC 峰谷 `time_tiers`（含 62 个中国法定节假日）；旧占位 `deepseek-v4.1-flash` 已删除并归一化为 `deepseek-flash` | 已实现；`PUT /config/catalog` 后聚合按当前 catalog 与入库记录的 `pricing_tier` 重算成本；历史事件的厂商/模型归属需按 §16.4 清事件 + `token-pulse rescan` 重刷。未建模的 Batch/Flex/Priority、阶梯价与订阅额度见 §16.5 |
 | 5 | 模型归一化规则与 family | **已更新（2026-12-31）**：`packages/shared/src/catalog.ts`（由 `scripts/update_catalog.mjs` 生成）为最终实现：95 条正则规则 + 4 条 exact；Claude 5.x → `claude-5`，DeepSeek `deepseek-flash` / `deepseek-v4-pro` / `deepseek-v4.1-flash*` → `deepseek-flash` / `deepseek-v4-pro` 且 family `deepseek-v4`，Gemini 4 系列、Kimi K3/K2.7/K2.6、Qwen4 / Qwen3.8 / Qwen3.7、GLM-5.4 / 5.3-flash、MiniMax M4 / M3.1-flash 等均有规则；family 表见 7.3 | 已实现；私有/中转模型名可在手机 Catalog 编辑器加 exact 别名或正则规则；未命中规则回退为清洗后的模型名（`pricing_matched=false`） |
-| 6 | 时区口径 | Server 缺省 `tz_offset_minutes=0`（UTC）；Flutter 端发送设备时区偏移；日桶用采集端 `local_date` | 是否接受；或希望日桶也按服务端/客户端时区重算 |
+| 6 | 时区口径 | **已实现（2026-12-31）**：Server 缺省 `tz_offset_minutes=0`（UTC），所有日期相关端点（含 `/heatmap`）按查看端 `tz_offset_minutes` 从 `timestamp_utc` 动态分桶，不再按采集端 `local_date` 过滤；Flutter 端发送设备时区偏移、缓存键按偏移隔离，恢复前台或收到 SSE 事件时检测时区变化并自动刷新；所有记录保留，UTC 总量不变 | 已实现；如希望增加固定时区显示（而非跟随设备），可在设置中后续扩展 |
 | 7 | 未分类事件成本 | 按 `input` 费率 × `total_tokens` 估算，并单列 `unclassified_tokens` | 是否接受该近似，或希望标记为 `estimated_cost_usd=0` 并 `pricing_matched=false` |
 | 8 | GitHub 仓库名与描述、是否公开 | 见 14.3 建议；默认私有 | 确认仓库名、描述、公开/私有后再上传；IPA 是否走无签名工作流 |
 | 9 | iOS Bundle ID 与 App Group | 占位 `com.example.tokenpulse` / `group.com.example.tokenpulse` | 你希望使用的 Bundle ID 前缀与 App Group ID（真实签名与真机安装时必需） |

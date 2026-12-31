@@ -13,6 +13,7 @@ import '../../widgets/provider_badge.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/segmented_control.dart';
+import '../../widgets/share_distribution_card.dart';
 import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
@@ -126,6 +127,22 @@ class _ModelsPageState extends ConsumerState<ModelsPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             if (result.stale) OfflineBanner(lastSyncedAt: result.fetchedAt),
+            if (models.isNotEmpty) ...<Widget>[
+              ShareDistributionCard(
+                cardKey: 'models-share-card',
+                title: '模型用量构成',
+                subtitle: '按归一化模型 Token 占比',
+                items: <ShareDistributionItem>[
+                  for (var i = 0; i < models.length; i++)
+                    ShareDistributionItem(
+                      label: models[i].canonicalModel,
+                      value: models[i].totalTokens,
+                      color: palette.vendorColors[i % palette.vendorColors.length],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             SectionHeader(
               title: '归一化模型',
               subtitle: '${models.length} 个 canonical_model · 汇总 ${formatCompact(data.overall.totalTokens)} tokens',
@@ -175,6 +192,22 @@ class _ModelsPageState extends ConsumerState<ModelsPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             if (result.stale) OfflineBanner(lastSyncedAt: result.fetchedAt),
+            if (vendors.isNotEmpty) ...<Widget>[
+              ShareDistributionCard(
+                cardKey: 'vendors-share-card',
+                title: '厂商用量构成',
+                subtitle: '按厂商 Token 占比',
+                items: <ShareDistributionItem>[
+                  for (var i = 0; i < vendors.length; i++)
+                    ShareDistributionItem(
+                      label: vendors[i].providerVendor,
+                      value: vendors[i].totalTokens,
+                      color: palette.vendorColors[i % palette.vendorColors.length],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             SectionHeader(
               title: '厂商分布',
               subtitle: '${vendors.length} 家厂商 · 汇总 ${formatCompact(data.overall.totalTokens)} tokens',

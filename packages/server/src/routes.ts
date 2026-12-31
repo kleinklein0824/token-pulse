@@ -69,9 +69,11 @@ import {
   buildFilterSql,
   formatDateUTC,
   listDates,
+  localDateBoundsUtc,
   parseFilters,
   parseRange,
   parseTzOffset,
+  tzModifier,
 } from './time.js';
 
 export interface RouteDeps {
@@ -466,9 +468,10 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       const harnessIds = Array.from(new Set(changedEvents.map((e) => resolveHarnessId(e.harness_id))));
       deps.hub.broadcastWith<LiveUsageEvent>('usage', (conn) => {
         const localDate = formatDateUTC(new Date(now.getTime() + conn.tzOffsetMinutes * 60_000));
-        const todayAgg = aggregateForWhere(deps.sqlite, catalog, 'local_date >= ? AND local_date <= ?', [
-          localDate,
-          localDate,
+        const bounds = localDateBoundsUtc(localDate, localDate, conn.tzOffsetMinutes);
+        const todayAgg = aggregateForWhere(deps.sqlite, catalog, 'timestamp_utc >= ? AND timestamp_utc < ?', [
+          bounds.fromUtc,
+          bounds.toUtcExclusive,
         ]);
         return {
           type: 'usage',
@@ -498,20 +501,21 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const query = c.req.query();
     const parsed = parseRange(query, now);
     const filters = parseFilters(query);
-    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date);
+    const tz = parsed.range.tz_offset_minutes;
+    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date, tz);
     const catalog = loadCatalog(deps.sqlite);
     const totals: Aggregates = aggregateForWhere(deps.sqlite, catalog, where.clause, where.params);
     const dailyGroups = queryGroups(deps.sqlite, {
-      selectExtra: 'local_date AS bucket',
+      selectExtra: "strftime('%Y-%m-%d', datetime(timestamp_utc, ?)) AS bucket",
+      selectParams: [tzModifier(tz)],
       whereClause: where.clause,
       whereParams: where.params,
-      groupBy: 'local_date, canonical_model, provider_vendor, pricing_tier',
+      groupBy: 'bucket, canonical_model, provider_vendor, pricing_tier',
     });
     const daily = trendsFromGroups(dailyGroups, catalog, parsed.dates);
     let hourly: TrendPoint[] = [];
     if (parsed.singleDay) {
-      const tz = parsed.range.tz_offset_minutes;
-      const modifier = (tz >= 0 ? '+' : '') + String(tz) + ' minutes';
+      const modifier = tzModifier(tz);
       const hourlyGroups = queryGroups(deps.sqlite, {
         selectExtra: "strftime('%Y-%m-%dT%H', datetime(timestamp_utc, ?)) AS bucket",
         selectParams: [modifier],
@@ -550,6 +554,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       { harness: filters.harness, device: filters.device },
       parsed.range.from_date,
       parsed.range.to_date,
+      parsed.range.tz_offset_minutes,
     );
     const clause = base.clause + ' AND canonical_model = ?';
     const params = [...base.params, canonicalModel];
@@ -584,7 +589,12 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const query = c.req.query();
     const parsed = parseRange(query, now);
     const filters = parseFilters(query);
-    const where = buildFilterSql({ device: filters.device }, parsed.range.from_date, parsed.range.to_date);
+    const where = buildFilterSql(
+      { device: filters.device },
+      parsed.range.from_date,
+      parsed.range.to_date,
+      parsed.range.tz_offset_minutes,
+    );
     const catalog = loadCatalog(deps.sqlite);
     const rows = queryGroups(deps.sqlite, {
       selectExtra: 'harness_id AS harness_id',
@@ -608,7 +618,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const query = c.req.query();
     const parsed = parseRange(query, now);
     const filters = parseFilters(query);
-    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date);
+    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date, parsed.range.tz_offset_minutes);
     const catalog = loadCatalog(deps.sqlite);
     const rows = queryGroups(deps.sqlite, {
       whereClause: where.clause,
@@ -638,7 +648,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const query = c.req.query();
     const parsed = parseRange(query, now);
     const filters = parseFilters(query);
-    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date);
+    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date, parsed.range.tz_offset_minutes);
     const catalog = loadCatalog(deps.sqlite);
     const rows = queryGroups(deps.sqlite, {
       whereClause: where.clause,
@@ -678,15 +688,17 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       ]);
     }
     const filters = parseFilters(query);
+    const tz = parseTzOffset(query.tz_offset_minutes);
     const catalog = loadCatalog(deps.sqlite);
     const from = yearRaw + '-01-01';
     const to = yearRaw + '-12-31';
-    const where = buildFilterSql(filters, from, to);
+    const where = buildFilterSql(filters, from, to, tz);
     const rows = queryGroups(deps.sqlite, {
-      selectExtra: 'local_date AS bucket',
+      selectExtra: "strftime('%Y-%m-%d', datetime(timestamp_utc, ?)) AS bucket",
+      selectParams: [tzModifier(tz)],
       whereClause: where.clause,
       whereParams: where.params,
-      groupBy: 'local_date, canonical_model, provider_vendor, pricing_tier',
+      groupBy: 'bucket, canonical_model, provider_vendor, pricing_tier',
     });
     const points = trendsFromGroups(rows, catalog, listDates(from, to));
     const days: HeatmapDay[] = points.map((p) => ({
@@ -735,7 +747,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const now = deps.now();
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
-    const cutoff = addDays(formatDateUTC(now), -29);
+    const cutoff = new Date(nowMs - 30 * 86_400_000).toISOString();
     const deviceRows = deps.sqlite.prepare('SELECT * FROM devices').all() as Array<{
       device_id: string;
       device_name: string;
@@ -747,10 +759,10 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       created_at: string;
     }>;
     const harnessRows = deps.sqlite
-      .prepare('SELECT device_id, harness_id FROM usage_events WHERE local_date >= ? GROUP BY device_id, harness_id ORDER BY harness_id')
+      .prepare('SELECT device_id, harness_id FROM usage_events WHERE timestamp_utc >= ? GROUP BY device_id, harness_id ORDER BY harness_id')
       .all(cutoff) as Array<{ device_id: string; harness_id: string }>;
     const countRows = deps.sqlite
-      .prepare('SELECT device_id, COUNT(*) AS event_count FROM usage_events WHERE local_date >= ? GROUP BY device_id')
+      .prepare('SELECT device_id, COUNT(*) AS event_count FROM usage_events WHERE timestamp_utc >= ? GROUP BY device_id')
       .all(cutoff) as Array<{ device_id: string; event_count: number }>;
     const harnessMap = new Map<string, string[]>();
     for (const row of harnessRows) {
