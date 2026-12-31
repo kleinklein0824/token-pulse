@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
+
+import 'io_errors.dart';
 
 /// High-level failure category used by the UI and the cache fallback policy.
 enum ApiErrorKind { network, timeout, http, parse, configuration, cancelled, unknown }
@@ -91,7 +92,7 @@ class ApiException implements Exception {
       case DioExceptionType.badResponse:
         return _fromResponse(error.response);
       case DioExceptionType.unknown:
-        if (inner is SocketException || inner is HttpException) {
+        if (isNetworkIoError(inner)) {
           return const ApiException(code: 'network_error', message: 'Connection failed', kind: ApiErrorKind.network);
         }
         if (inner is TimeoutException) {

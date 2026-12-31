@@ -11,12 +11,15 @@ import '../../data/models/catalog.dart';
 import '../../data/models/devices.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/theme_provider.dart';
 import '../../providers/ui_state_providers.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
+import '../../widgets/theme_button.dart';
+import '../theme/theme_workbench.dart';
 import 'settings_cards.dart';
 
 /// Tab 4 — connection settings, global range, devices and maintenance actions.
@@ -174,6 +177,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final connection = ref.watch(connectionStatusProvider);
     final range = ref.watch(rangeProvider);
     final catalogAsync = ref.watch(catalogProvider);
+    final themeState = ref.watch(themeProvider);
 
     return SafeArea(
       bottom: false,
@@ -181,12 +185,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         key: const ValueKey<String>('settings-list'),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 116),
         children: <Widget>[
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              Text('设置与设备', style: context.texts.headlineSmall?.copyWith(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
-              const SizedBox(height: 2),
-              Text('云端连接、时间范围、开发机与 Catalog 定价', style: context.texts.labelSmall?.copyWith(color: palette.onMuted)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('设置与设备', style: context.texts.headlineSmall?.copyWith(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
+                    const SizedBox(height: 2),
+                    Text('云端连接、时间范围、开发机与 Catalog 定价', style: context.texts.labelSmall?.copyWith(color: palette.onMuted)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const ThemeButton(key: ValueKey<String>('theme-button-settings')),
             ],
           ),
           const SizedBox(height: 14),
@@ -289,6 +302,65 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
                 const SizedBox(width: 8),
                 const RangeSelector(),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          GlassCard(
+            key: const ValueKey<String>('settings-theme-card'),
+            tier: GlassTier.inset,
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Icon(Icons.palette_outlined, size: 15, color: palette.accent),
+                              const SizedBox(width: 6),
+                              Text('外观与主题', style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text('当前：${themeStateLabel(themeState, Theme.of(context).brightness)} · 预设与自定义调色盘', style: context.texts.labelSmall?.copyWith(color: palette.onMuted)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey<String>('settings-open-theme'),
+                      onPressed: () => showThemeWorkbench(context),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(44, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                        foregroundColor: palette.accent,
+                        side: BorderSide(color: palette.accent.withValues(alpha: 0.40)),
+                      ),
+                      icon: const Icon(Icons.palette_rounded, size: 16),
+                      label: const Text('主题'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ExcludeSemantics(
+                  child: Row(
+                    children: <Widget>[
+                      for (final color in <Color>[palette.backgroundGradient.first, palette.surface, palette.accent, palette.accentSecondary, palette.chartSeries[2]])
+                        Expanded(
+                          child: Container(
+                            height: 7,
+                            margin: const EdgeInsets.only(right: 5),
+                            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4), border: Border.all(color: palette.hairline, width: 0.5)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

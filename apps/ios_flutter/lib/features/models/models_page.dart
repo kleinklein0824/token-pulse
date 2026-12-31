@@ -13,6 +13,7 @@ import '../../widgets/section_header.dart';
 import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
+import '../../widgets/theme_button.dart';
 
 /// Tab 3 — canonical models aggregated (deduplicated) from
 /// `/matrix/harness-overview`. The backend exposes no models list endpoint, so
@@ -58,9 +59,11 @@ class ModelsPage extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const RangeSelector(),
+                const ThemeButton(key: ValueKey<String>('theme-button-models')),
               ],
             ),
+            const SizedBox(height: 10),
+            const Align(alignment: Alignment.centerLeft, child: RangeSelector()),
             const SizedBox(height: 14),
             SnapshotView<HarnessOverviewResponse>(
               value: async,

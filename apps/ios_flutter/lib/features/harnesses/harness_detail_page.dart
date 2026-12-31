@@ -111,7 +111,7 @@ class _HarnessDetailPageState extends ConsumerState<HarnessDetailPage> {
                 DetailHeader(
                   title: harnessDisplayName(widget.harnessId),
                   subtitle: deviceName == null ? 'Harness 详情 · ${rangeLabel(range)}' : '在线设备：$deviceName',
-                  trailing: const RangeSelector(),
+                  below: const RangeSelector(),
                   fallbackLocation: '/harnesses',
                 ),
                 const SizedBox(height: 14),
@@ -418,4 +418,3 @@ class _KeyValue extends StatelessWidget {
     );
   }
 }
-

@@ -2,21 +2,39 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/theme/app_theme.dart';
+import 'theme_button.dart';
 
 /// Header for pushed detail pages: a circular glass back button, title,
-/// optional subtitle and trailing widget (e.g. the range selector).
+/// optional subtitle and trailing actions (e.g. a save button). The theme
+/// workbench button sits at the far right unless [showThemeButton] is false.
+/// Pass [below] for a secondary row (e.g. the range selector) so the title
+/// keeps enough width on narrow phones.
 class DetailHeader extends StatelessWidget {
-  const DetailHeader({super.key, required this.title, this.subtitle, this.trailing, this.fallbackLocation});
+  const DetailHeader({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.below,
+    this.fallbackLocation,
+    this.showThemeButton = true,
+  });
 
   final String title;
   final String? subtitle;
   final Widget? trailing;
+  final Widget? below;
   final String? fallbackLocation;
+  final bool showThemeButton;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Row(
+    final actions = <Widget>[
+      ?trailing,
+      if (showThemeButton) const ThemeButton(key: ValueKey<String>('theme-button-detail'), size: 38),
+    ];
+    final header = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
         IconButton(
@@ -54,7 +72,27 @@ class DetailHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (trailing != null) ...<Widget>[const SizedBox(width: 8), trailing!],
+        if (actions.isNotEmpty) ...<Widget>[
+          const SizedBox(width: 8),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (var i = 0; i < actions.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: 6),
+                actions[i],
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+    if (below == null) return header;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        header,
+        const SizedBox(height: 10),
+        Align(alignment: Alignment.centerRight, child: below),
       ],
     );
   }

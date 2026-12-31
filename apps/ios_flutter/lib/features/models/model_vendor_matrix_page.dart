@@ -54,7 +54,7 @@ class ModelVendorMatrixPage extends ConsumerWidget {
                 DetailHeader(
                   title: canonicalModel,
                   subtitle: '跨厂商对比矩阵 · ${rangeLabel(range)}',
-                  trailing: const RangeSelector(),
+                  below: const RangeSelector(),
                   fallbackLocation: '/models',
                 ),
                 const SizedBox(height: 14),

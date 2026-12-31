@@ -24,6 +24,8 @@ class AppConstants {
   // ---- Local cache / non-sensitive UI state keys (shared_preferences) ----
   static const String cacheKeyPrefix = 'tp_cache_v1_';
   static const String uiRangeKey = 'tp_ui_range';
+  /// Persisted JSON of the selected theme preset and optional custom palette.
+  static const String uiThemeKey = 'tp_ui_theme';
 
   // ---- Secure storage keys (Keychain via flutter_secure_storage) ----
   static const String serverUrlKey = 'server_url';

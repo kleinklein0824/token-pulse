@@ -18,6 +18,7 @@ import '../../widgets/share_bar.dart';
 import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
+import '../../widgets/theme_button.dart';
 
 /// Tab 2 — harness consumption ranking for the selected global range.
 class HarnessesPage extends ConsumerWidget {
@@ -61,9 +62,11 @@ class HarnessesPage extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const RangeSelector(),
+                const ThemeButton(key: ValueKey<String>('theme-button-harnesses')),
               ],
             ),
+            const SizedBox(height: 10),
+            const Align(alignment: Alignment.centerLeft, child: RangeSelector()),
             const SizedBox(height: 14),
             SnapshotView<HarnessOverviewResponse>(
               value: async,

@@ -273,7 +273,14 @@ class InfoChip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (icon != null) ...<Widget>[Icon(icon, size: dense ? 11 : 13, color: effective), const SizedBox(width: 4)],
-          Text(label, style: TextStyle(fontSize: dense ? 11 : 12, fontWeight: FontWeight.w600, color: effective, height: 1.25)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: dense ? 11 : 12, fontWeight: FontWeight.w600, color: effective, height: 1.25),
+            ),
+          ),
         ],
       ),
     );

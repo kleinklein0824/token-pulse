@@ -24,6 +24,7 @@ import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/status_pill.dart';
 import '../../widgets/tabular_number.dart';
+import '../../widgets/theme_button.dart';
 import 'overview_summary.dart';
 import 'overview_trend_card.dart';
 
@@ -226,6 +227,8 @@ class _OverviewHeader extends ConsumerWidget {
             breathe: live.connected,
             tooltip: live.message ?? (live.connected ? 'SSE /stream/live 已连接' : 'SSE 尚未收到事件'),
           ),
+        if (configured) const SizedBox(width: 8),
+        const ThemeButton(key: ValueKey<String>('theme-button-overview')),
       ],
     );
   }

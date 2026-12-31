@@ -29,12 +29,37 @@ flutter test                 # 单元测试 + Widget 测试
 dart analyze lib test        # 或 flutter analyze
 ```
 
-运行 App（需 macOS + Xcode，或连接 iOS 设备/模拟器）：
+运行 App：Web（Chrome / Edge）与 Windows 桌面在 Windows 上即可运行；iOS 需 macOS + Xcode 或连接 iOS 设备 / 模拟器：
 
 ```bash
-flutter run                  # 或 flutter run -d <device-id>
+flutter devices              # 列出可用设备（chrome / edge / windows / iPhone 模拟器 …）
+flutter run -d chrome        # Web（Chrome）；Edge 用 -d edge
+flutter run -d windows       # Windows 桌面本地预览（无需 macOS）
+flutter run -d <iphone-id>   # iOS 模拟器 / 真机
+flutter build web --release  # Web 生产构建，输出 build/web
 flutter build ios --no-codesign   # 仅验证 Dart 侧 iOS 构建，不含 Widget Extension
 ```
+
+### VSCode 规范启动
+
+仓库根目录与 `apps/ios_flutter/` 各有一份 `.vscode/launch.json`（`type: dart`）。在 VSCode 的 **运行和调试** 面板顶部下拉菜单中选择配置再按 F5，而不是直接按 F5 使用默认自动配置：
+
+| 配置 | 行为 |
+| --- | --- |
+| `TokenPulse · Chrome (Web)` | 固定端口 5273 启动 Chrome（`deviceId: chrome` + `toolArgs: ["--web-port", "5273"]`） |
+| `TokenPulse · Edge (Web)` | 固定端口 5273 启动 Edge |
+| `TokenPulse · Windows 桌面` | 启动 Windows 桌面本地预览 |
+| `TokenPulse · 设备选择器（iPhone 模拟器 / 其他浏览器）` | 不锁定设备，使用状态栏当前选中的设备 |
+
+根目录的配置带 `"cwd": "apps/ios_flutter"`，因此无需手动切换工作目录；若用 VSCode 直接打开 `apps/ios_flutter`，使用该目录下的配置即可。首次使用若看不到配置，请确认已安装 **Flutter / Dart-Code** 扩展并重新加载窗口。固定端口 5273 便于配置服务端 CORS。
+
+### Web 版（Chrome / Edge）
+
+- 首次在浏览器中打开后，进入 **设置与设备 → 云端连接**，云端地址填服务端地址（例如 `http://127.0.0.1:8787`，会自动补全 `/api/v1`），Read Token 粘贴只读 Token 并保存。Web 端配置存储使用 `flutter_secure_storage` 的 Web 实现（浏览器 WebCrypto / 本地存储）。
+- **服务端必须允许跨域**：启动服务端时设置 `CORS_ORIGIN`，例如本地开发用 `CORS_ORIGIN=http://localhost:5273,http://127.0.0.1:5273`（仅本机可临时用 `*`）；生产环境写明确的 HTTPS 来源并重启服务端。未配置时浏览器会拦截请求，界面提示网络错误。
+- Web 端 SSE 通过浏览器 `EventSource` 连接 `GET /api/v1/stream/live?token=<read_token>`；`EventSource` 不能自定义请求头且无法区分 401，鉴权失败会以连接错误呈现并自动退避重连。请通过 HTTPS 提供页面并避免代理日志记录查询串。
+- 界面可直接在 Chrome 设备工具栏切换到手机视口预览；桌面宽屏下内容自动居中。浏览器标签页标题、favicon 与 PWA manifest 使用 TokenPulse 品牌图标（黑曜底 + 霓虹粉脉冲折线），启动时显示品牌加载遮罩直至 Flutter 首帧绘制完成。
+- 品牌图标由 `tool/generate_brand_icons.py`（Pillow + numpy）生成，产出 `web/favicon.png`、`web/icons/*`、iOS `AppIcon.appiconset/Icon-App-*.png` 与 `windows/runner/resources/app_icon.ico`；重新生成后无需手改配置。
 
 ### Windows 本地预览（无需 iPhone / macOS）
 
@@ -46,9 +71,8 @@ flutter run -d windows
 ```
 
 - 需要 Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载；可用 `flutter doctor` 确认 Visual Studio 一项为 √。
-- 在 VSCode 中打开 `apps/ios_flutter` 后，在底部状态栏选择 **Windows (desktop)** 再按 F5；或直接运行已构建的 `build/windows/x64/runner/Debug/token_pulse.exe`。
+- 在 VSCode 中选择 `TokenPulse · Windows 桌面` 配置再按 F5；或直接运行已构建的 `build/windows/x64/runner/Debug/token_pulse.exe`。
 - 本地服务端监听 `http://127.0.0.1:8787` 时，App 设置页的云端地址填 `http://127.0.0.1:8787` 即可（Windows 桌面端不受 iOS ATS 与本地网络权限弹窗限制）。
-- 未启用 Web（Chrome/Edge）目标：SSE 与网络错误层使用 `dart:io`，Windows 桌面端足以完成本地预览。
 
 ## 连接 Phase 1 的 seed-mock 服务
 
@@ -86,23 +110,30 @@ apps/ios_flutter/
 │  ├─ main.dart / app.dart              入口、ProviderScope（注入 SharedPreferences）、MaterialApp.router
 │  ├─ core/
 │  │  ├─ constants/app_constants.dart   API 前缀、超时、存储键、Widget 快照键、Harness 显示名
-│  │  ├─ errors/api_exception.dart      统一错误模型与 Dio 错误映射（401/409/超时/网络/解析）
+│  │  ├─ errors/api_exception.dart      统一错误模型与 Dio 错误映射（401/409/超时/网络/解析；网络错误判定走 io_errors 条件导出，Web 安全）
+│  │  ├─ errors/io_errors.dart          平台网络错误判定（io: SocketException/HttpException；web: 恒为 false；条件导出）
 │  │  ├─ formatters/formatters.dart     formatInt/Compact/Usd/Percent/RatePerMtok/日期时间与相对时间
 │  │  ├─ network/api_client.dart        Dio 封装：baseUrl + Bearer Token + 15s 超时 + 查询参数压缩
-│  │  ├─ network/sse.dart               SSE 解析器（event:/data:/id/retry/注释，忽略未知事件）与重连客户端
+│  │  ├─ network/sse_core.dart          SSE 解析核心（event:/data:/id/retry/注释，忽略未知事件；纯 Dart 跨平台）
+│  │  ├─ network/sse.dart               SSE 条件导出（io/web）+ 事件、错误模型
+│  │  ├─ network/sse_client_io.dart     IO 平台 SSE 客户端（Bearer 头、退避重连、401 解析）
+│  │  ├─ network/sse_client_web.dart    Web 平台 SSE 客户端（EventSource + ?token=）
 │  │  ├─ storage/config_store.dart      AppConfig + SecureConfigStore（flutter_secure_storage）+ URL 规范化
-│  │  └─ theme/app_theme.dart           AppPalette（浅 Porcelain Frost / 深 Obsidian Glass）与 ThemeData
+│  │  └─ theme/                         app_theme.dart（AppPalette 浅 Porcelain Frost / 深 Obsidian Glass / 霓虹黑曜与 ThemeData）、theme_presets.dart（预设、ThemeSpec、调色板派生、JSON 编解码与对比度工具）
 │  ├─ data/                             纯 Dart 层（不 import Flutter）
 │  │  ├─ models/                        Summary / ModelVendors / HarnessOverview / Heatmap / Devices / Catalog 等 fromJson/toJson
 │  │  ├─ cache/snapshot_cache.dart      SharedPreferences 快照缓存（含 fetched_at；不含 Token）
 │  │  └─ repository.dart                调用各端点、成功写缓存、网络失败离线回退并标记 stale、Catalog PUT、配置校验
-│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据、模型聚合、SSE 实时刷新控制
+│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据、模型聚合、SSE 实时刷新控制、theme_provider（主题状态与 tp_ui_theme 持久化）
 │  ├─ services/widget_bridge.dart       WidgetSnapshot 构建 + home_widget 写入（App Group）
 │  ├─ router/app_router.dart            GoRouter：StatefulShellRoute 4 Tab + /harnesses/:id + /models/:canonicalModel + /settings/catalog
-│  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card）、harnesses、models、settings（含 catalog_rows / catalog_dialogs）、shell
-│  └─ widgets/                          GlassCard（hero/standard/inset 三档）、TabularNumber、PulseTrace、GaugeRing、ShareBar/StackedShareBar/VendorShareRibbon、StatusPill/PulseDot、GlassSegmentedControl、图表与状态视图
+│  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card）、harnesses、models、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
+│  └─ widgets/                          GlassCard（hero/standard/inset 三档）、TabularNumber、PulseTrace、GaugeRing、ShareBar/StackedShareBar/VendorShareRibbon、StatusPill/PulseDot、GlassSegmentedControl、ThemeButton、DetailHeader、图表与状态视图
 ├─ ios/                                 Flutter iOS 模板 + Runner.entitlements + TokenPulseWidget/ 模板 + WIDGET_SETUP.md
-└─ test/                                模型解析、缓存、Repository（Dio 自定义适配器）、SSE、Providers、WidgetBridge、页面与交互测试
+├─ web/                                 index.html（品牌启动遮罩、PWA meta）、manifest.json、favicon 与 icons/（由 tool 生成）
+├─ tool/generate_brand_icons.py         品牌图标生成脚本（Pillow + numpy）；brand_icon_preview.png 为 512 预览图
+├─ .vscode/launch.json                  VSCode 调试配置（Chrome/Edge/Windows/设备选择器）
+└─ test/                                模型解析、缓存、Repository（Dio 自定义适配器）、SSE、Providers、WidgetBridge、主题与组件、页面与交互测试
 ```
 
 分层方向：`core`（网络/存储/主题/格式化）→ `data`（模型/缓存/仓库，纯 Dart）→ `providers` → `features` / `widgets` → `services`。所有 HTTP 请求统一经过 `ApiClient`，鉴权头、超时、错误映射只在一处维护。
@@ -125,7 +156,8 @@ apps/ios_flutter/
 
 ## 视觉与设计系统
 
-- **主题**：`ThemeMode.system` 自适应；浅色 *Porcelain Frost*（冷调霜玻璃底 + 墨蓝文字 + 青绿主色 + 珊瑚强调），深色 *Obsidian Glass*（深墨玻璃底 + 浅青主色 + 珊瑚强调）。所有颜色集中在 `AppPalette`（ThemeExtension），无页面内散落硬编码颜色。
+- **主题**：提供 5 种外观：跟随系统（`ThemeMode.system` 自适应）、浅色 *Porcelain Frost*（冷调霜玻璃底 + 墨蓝文字 + 青绿主色 + 珊瑚强调）、深色 *Obsidian Glass*（深墨玻璃底 + 浅青主色 + 珊瑚强调）、深色 *Obsidian Neon*（黑曜石质感黑底 `#050509 → #0C0812 → #050408` + 霓虹粉主色 `#FF2E93` + 暖橙辅色 `#FF7A59` + 粉调文字 `#F8F1F5`，黑为主、霓虹粉脉冲为点缀），以及**自定义调色盘**（在默认黑曜霓虹或任一预设基础上，用 HSV 颜色选择器与色块调整核心 token 与明暗基底，保存时自动派生整套语义色与对比度前景）。所有颜色集中在 `AppPalette`（ThemeExtension），无页面内散落硬编码颜色（仅玻璃高光与始终深色背景的 tooltip 白字除外）。
+- **主题入口**：四个 Tab 页头（`theme-button-overview` / `theme-button-harnesses` / `theme-button-models` / `theme-button-settings`）、详情页头（`theme-button-detail`）与设置页「外观与主题」卡片（`settings-open-theme`）均可打开主题工作台；手机端为底部弹层，宽屏为居中对话框，包含实时预览卡、预设列表与自定义调色编辑器。保存后写入 `SharedPreferences` 的 `tp_ui_theme`，重启保持；「跟随系统」会同时提供浅色与深色两套 AppTheme，由平台亮度切换。
 - **材质层级**：`GlassCard` 提供 `hero`（BackdropFilter 毛玻璃 + 渐变高光，用于 Overview Hero 与底部胶囊 Tab Bar）、`standard`（半透明纯色 + 1px hairline + 轻阴影）与 `inset`（iOS inset grouped 行）三档；列表用 hairline 分隔的 inset 分组而非每项一张卡。
 - **脉冲与仪表**：`PulseTrace` 由真实趋势数据驱动连续脉冲线（Hero 一次性描边动画、SSE 在线端点呼吸光点，其他页面静态小版）；`GaugeRing` 为自绘刻度环仪表（非普通进度环），展示 Cache 命中率。
 - **数字排版**：系统字体（SF / 平台默认，无字体二进制资源）；所有数字经 `TabularNumber` 使用 `FontFeature.tabularFigures()` 等宽数字；等宽字体（Menlo）仅用于 Token 掩码、ID/版本号等技术文本。
@@ -143,8 +175,9 @@ dart analyze lib test                                 # 静态检查
 覆盖范围：
 - `test/data/models_test.dart`：全部响应模型的 `fromJson`/`toJson`（snake_case、null 处理、provider_type 解析等）。
 - `test/data/repository_test.dart`、`snapshot_cache_test.dart`：Dio + 自定义 `HttpClientAdapter` 验证请求路径、查询参数、`Authorization: Bearer` 头、15s 超时配置；成功写缓存；网络/5xx 离线回退并返回 `stale` 与最后同步时间；401/500/超时错误映射；Catalog PUT 的 `If-Match` 与 409 不回退；缓存不含 Token。
-- `test/core/network/sse_test.dart`、`test/core/formatters_test.dart`、`test/services/widget_bridge_test.dart`、`test/providers/live_stream_provider_test.dart`：SSE 解析与重连退避、格式化、Widget 快照键与 home_widget 调用、SSE 防抖刷新与后台暂停。
+- `test/core/network/sse_test.dart`、`test/core/formatters_test.dart`、`test/services/widget_bridge_test.dart`、`test/providers/live_stream_provider_test.dart`：SSE 解析与重连退避（跨平台 SSE 核心、IO/Web 客户端、Web 401 错误映射）、格式化、Widget 快照键与 home_widget 调用、SSE 防抖刷新与后台暂停。
 - `test/widget/*`：GlassCard/TabularNumber 等宽数字、状态视图、Overview 主要区块与离线/错误/SSE、Harness 排行与详情、Models 列表与厂商矩阵、Settings 与 Catalog 编辑（含 409 冲突）、底部 Tab 导航与详情路由、浅/深色主题 token、PulseTrace/GaugeRing 语义与 1.3× 动态字号无溢出。
+- `test/theme_presets_test.dart`、`test/widget/theme_workbench_test.dart`：Obsidian Neon 调色板断言、颜色工具与对比度、ThemeSpec JSON 容错与调色板派生、ThemeState 编解码与持久化、预设切换与主题按钮入口、自定义调色盘 HSV 选择器/HEX 校验/色块/取消、设置页外观卡与详情页入口、1.3× 字号无溢出。
 
 ## 已知限制
 
@@ -152,5 +185,6 @@ dart analyze lib test                                 # 静态检查
 - Widget Extension target 不在 `project.pbxproj` 中（跨平台生成无法创建 target），需在 macOS 的 Xcode 中按文档添加一次。
 - UI 仅暴露 `today` / `7d` / `30d` 时间范围（API 支持 custom，但未在移动端提供自定义日期选择）。
 - Catalog 编辑器支持 exact 别名增删改、canonical_model 默认费率与厂商覆盖的新增/编辑/删除；`normalization.rules` 正则规则为只读展示。
-- 不包含字体或图片二进制资源；全部使用系统字体与矢量绘制。
+- 不包含字体二进制资源，界面图标全部为矢量/自绘；品牌图标（Web favicon / PWA icons、iOS AppIcon 各尺寸、Windows `app_icon.ico`）为 `tool/generate_brand_icons.py` 生成的 PNG/ICO 位图，风格与 Obsidian Neon 一致（黑曜底 + 霓虹粉脉冲折线）。
+- Web 端已通过 `flutter build web --release` 编译与跨平台单测；浏览器运行时需按上文设置服务端 `CORS_ORIGIN`。Web 端 SSE 基于 `EventSource`，无法区分 401，鉴权失败表现为连接错误并自动重连；Web 端安全存储由浏览器提供，不等同于 iOS Keychain。
 - 客户端只读访问服务端；不提供写入用量或管理 Token 的能力。

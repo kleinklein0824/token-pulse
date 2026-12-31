@@ -1,0 +1,39 @@
+{
+    "name": "TokenPulse · AI Token 用量脉搏",
+    "short_name": "TokenPulse",
+    "description": "本地 Collector + 自托管云端 + Flutter 看板：查看多 Harness 的 Token 消耗、缓存命中与跨厂商等效成本。",
+    "lang": "zh-CN",
+    "start_url": ".",
+    "scope": ".",
+    "display": "standalone",
+    "background_color": "#0B0810",
+    "theme_color": "#0B0810",
+    "orientation": "any",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

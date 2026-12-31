@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 /// Design tokens for the "precision pulse instrument × iOS glass" look.
 ///
-/// Two palettes share the same token names: *Porcelain Frost* (light) and
-/// *Obsidian Glass* (dark). Chart series order is fixed across the app:
-/// input, output, cache read, cache write.
+/// Built-in palettes share the same token names: *Porcelain Frost* (light),
+/// *Obsidian Glass* (dark) and *Obsidian Neon* (black-dominant obsidian with
+/// fluorescent pink). User-defined palettes are derived by `ThemeSpec`.
+/// Chart series order is fixed across the app: input, output, cache read,
+/// cache write.
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({
@@ -159,6 +161,40 @@ class AppPalette extends ThemeExtension<AppPalette> {
     ambientGlow: Color(0xFF6FB7CC),
   );
 
+  /// Obsidian Neon — black-dominant obsidian with fluorescent pink.
+  /// The canvas stays near-black with a plum undertone; pink is reserved for
+  /// the pulse, selection and primary actions, with small cool/warm accents
+  /// for charts so the palette never becomes a pink wash.
+  static const AppPalette obsidianNeon = AppPalette(
+    backgroundGradient: <Color>[Color(0xFF050509), Color(0xFF0C0812), Color(0xFF050408)],
+    ink: Color(0xFFF8F1F5),
+    inkSecondary: Color(0xFFB9ACB5),
+    hairline: Color(0x1FF8F1F5),
+    glassFill: Color(0x9E0D0A15),
+    heroFill: Color(0xCC0E0A15),
+    insetFill: Color(0x7308060C),
+    glassBorder: Color(0x2EFFFFFF),
+    glassShadow: Color(0x80000000),
+    accent: Color(0xFFFF2E93),
+    accentBright: Color(0xFFFF6EB8),
+    accentSecondary: Color(0xFFFF7A59),
+    onAccent: Color(0xFF1A0410),
+    onSecondary: Color(0xFF1A0803),
+    accentGradient: <Color>[Color(0xFFE11D74), Color(0xFFFF6EB8)],
+    success: Color(0xFF45E6B0),
+    warning: Color(0xFFFFC15A),
+    danger: Color(0xFFFF4D6D),
+    muted: Color(0xFF8A7684),
+    onMuted: Color(0xFFB9ACB5),
+    chartSeries: <Color>[Color(0xFF5CE1FF), Color(0xFFFF8A70), Color(0xFFC084FC), Color(0xFFFFD166)],
+    heatmapLevels: <Color>[Color(0xFF150B12), Color(0xFF3A1028), Color(0xFF6D1644), Color(0xFFAE1E68), Color(0xFFFF6EB8)],
+    vendorColors: <Color>[Color(0xFFFF4FA3), Color(0xFF7C8FFF), Color(0xFF4ADEDE), Color(0xFFC6E86B), Color(0xFFFFA45C), Color(0xFFA798B8)],
+    skeleton: Color(0xFF201620),
+    tooltipBackground: Color(0xF00B070C),
+    surface: Color(0xFF0B0810),
+    ambientGlow: Color(0xFF7B3FA0),
+  );
+
   @override
   AppPalette copyWith({
     List<Color>? backgroundGradient,
@@ -277,6 +313,9 @@ class AppTheme {
   static ThemeData light() => _build(Brightness.light, AppPalette.light);
   static ThemeData dark() => _build(Brightness.dark, AppPalette.dark);
 
+  /// Builds a complete [ThemeData] for a user-derived or preset palette.
+  static ThemeData fromPalette(AppPalette palette, {required Brightness brightness}) => _build(brightness, palette);
+
   static ThemeData _build(Brightness brightness, AppPalette palette) {
     final isDark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(seedColor: palette.accent, brightness: brightness).copyWith(
@@ -311,6 +350,7 @@ class AppTheme {
       borderSide: BorderSide(color: palette.hairline),
     );
     final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
+    final dialogColor = Color.lerp(palette.surface, palette.ink, isDark ? 0.05 : 0.02) ?? palette.surface;
     return base.copyWith(
       scaffoldBackgroundColor: Colors.transparent,
       canvasColor: Colors.transparent,
@@ -366,7 +406,7 @@ class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: palette.glassBorder, width: 0.6)),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: isDark ? const Color(0xFF0F2027) : const Color(0xFFF9FCFD),
+        backgroundColor: dialogColor,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: palette.ink),
         contentTextStyle: TextStyle(fontSize: 13.5, height: 1.45, color: palette.inkSecondary),

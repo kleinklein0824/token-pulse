@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <!-- Flutter injects the right base path from --base-href when building. -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="TokenPulse — 本地 Collector + 自托管云端 + Flutter 看板，实时呈现多 Harness 的 AI Token 用量、缓存命中与跨厂商等效成本。">
+  <meta name="theme-color" content="#0B0810">
+  <meta name="color-scheme" content="dark">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TokenPulse">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+
+  <!-- Favicon + PWA manifest -->
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+
+  <title>TokenPulse · AI Token 用量脉搏</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #050509; }
+    body { overflow: hidden; }
+    #tp-boot {
+      position: fixed; inset: 0; z-index: 9999;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+      padding: 24px; box-sizing: border-box; text-align: center;
+      background:
+        radial-gradient(90% 70% at 80% 84%, rgba(255, 46, 147, 0.22), transparent 62%),
+        radial-gradient(70% 60% at 14% 12%, rgba(108, 75, 216, 0.16), transparent 60%),
+        linear-gradient(160deg, #050509 0%, #0C0812 55%, #050408 100%);
+      color: #F8F1F5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      transition: opacity 0.36s ease;
+    }
+    #tp-boot.tp-hide { opacity: 0; pointer-events: none; }
+    .tp-mark {
+      width: 88px; height: 88px; border-radius: 25px; overflow: hidden; background: #0C0812;
+      box-shadow: 0 20px 52px rgba(255, 46, 147, 0.30), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+    }
+    .tp-mark img { display: block; width: 100%; height: 100%; }
+    .tp-title { margin: 4px 0 0; font-size: 27px; line-height: 1.1; font-weight: 800; letter-spacing: -0.6px; }
+    .tp-title span { color: #FF2E93; }
+    .tp-sub { margin: 0; font-size: 13px; line-height: 1.5; color: #B9ACB5; letter-spacing: 0.02em; }
+    .tp-loading { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 12px; color: #8A7684; }
+    .tp-spinner {
+      width: 14px; height: 14px; border-radius: 50%; flex: none;
+      border: 2px solid rgba(255, 110, 184, 0.24); border-top-color: #FF6EB8;
+      animation: tp-spin 0.9s linear infinite;
+    }
+    @keyframes tp-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .tp-spinner { animation: none; } }
+    noscript .tp-noscript { margin-top: 10px; max-width: 360px; font-size: 13px; line-height: 1.6; color: #FFC15A; }
+  </style>
+</head>
+<body>
+  <div id="tp-boot" role="status" aria-live="polite">
+    <div class="tp-mark"><img src="icons/Icon-192.png" alt="TokenPulse" width="88" height="88"></div>
+    <p class="tp-title">Token<span>Pulse</span></p>
+    <p class="tp-sub">AI Token 用量脉搏 · 本地计量 · 自托管聚合</p>
+    <div class="tp-loading"><span class="tp-spinner" aria-hidden="true"></span><span id="tp-boot-text">正在加载仪表盘…</span></div>
+  </div>
+  <noscript>
+    <p class="tp-noscript" style="color:#FFC15A;font-family:sans-serif;padding:24px">TokenPulse Web 版需要启用 JavaScript 才能加载仪表盘。</p>
+  </noscript>
+  <script>
+    // Remove the branded boot splash once Flutter paints its first frame.
+    (function () {
+      var remove = function () {
+        var boot = document.getElementById('tp-boot');
+        if (!boot) return;
+        boot.classList.add('tp-hide');
+        window.setTimeout(function () {
+          if (boot.parentNode) boot.parentNode.removeChild(boot);
+        }, 380);
+      };
+      window.addEventListener('flutter-first-frame', remove);
+      window.setTimeout(function () {
+        if (!document.getElementById('tp-boot')) return;
+        var text = document.getElementById('tp-boot-text');
+        if (text) text.textContent = '首次加载资源较多，正在继续加载…';
+      }, 15000);
+    })();
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

@@ -117,13 +117,38 @@ node packages/collector/dist/cli.js daemon stop
 > 自定义中转厂商：`token-pulse vendor-map add --host api.my-relay.example --vendor relay-a --provider-type relay [--multiplier 1.0]`（只记录域名/别名，不涉及密钥）。
 > Agent Skill 封装位于 `packages/collector/skill/`（`SKILL.md` 与安装脚本），详见 [`packages/collector/README.md`](packages/collector/README.md)。
 
-### 5. 运行 Flutter iOS 应用
+### 5. 运行 Flutter 应用（iOS / Web / Windows）
 
 ```bash
 cd apps/ios_flutter
 flutter pub get
-flutter run
+flutter devices            # 查看可用设备：chrome / edge / windows / iPhone 模拟器 …
+flutter run -d chrome      # Web（Chrome）；Edge 用 -d edge
+flutter run -d windows     # Windows 桌面本地预览（无需 macOS）
+flutter run -d <iphone-id> # iOS 模拟器 / 真机（需 macOS + Xcode）
 ```
+
+**在 VSCode 中规范启动（推荐）**：仓库根目录与 `apps/ios_flutter/` 各自带有 [`.vscode/launch.json`](.vscode/launch.json)。用 VSCode 打开仓库根目录（或 `apps/ios_flutter`），在左侧 **运行和调试** 面板顶部的下拉菜单选择具名配置再按 F5：
+
+| 配置 | 行为 |
+| --- | --- |
+| `TokenPulse · Chrome (Web)` | 固定端口 5273 启动 Chrome，便于配置服务端 CORS |
+| `TokenPulse · Edge (Web)` | 固定端口 5273 启动 Edge |
+| `TokenPulse · Windows 桌面` | 启动 Windows 桌面本地预览 |
+| `TokenPulse · 设备选择器（iPhone 模拟器 / 其他浏览器）` | 不锁定设备，使用状态栏当前选中的设备（先在底栏点选 iPhone 模拟器 / Chrome / Edge） |
+
+直接按 F5 而不选配置会沿用上次设备；请使用上表的具名配置。若看不到配置，请确认已安装 VSCode 的 **Flutter**（Dart-Code）扩展并重新加载窗口。Web 生产构建：`flutter build web --release`（输出 `build/web`，可托管到任意 HTTPS 静态站点）。
+
+**Web 联调需要服务端允许跨域**：iOS / Windows 原生客户端不走浏览器 CORS，默认 `CORS_ORIGIN` 留空即可；浏览器访问时必须在服务端环境（本地 `.env` 或 Docker Compose 环境）设置 `CORS_ORIGIN`（多个来源用逗号分隔）并重启服务端：
+
+```bash
+# 本地开发（仅本机使用可放宽为 *；生产请写明确的 Web 来源）
+CORS_ORIGIN=http://localhost:5273,http://127.0.0.1:5273
+# 通过 HTTPS 域名托管 Web 站点时：
+# CORS_ORIGIN=https://pulse.example.com
+```
+
+Web 端 SSE 使用浏览器 `EventSource`，只读 Token 以 `?token=` 查询参数附加在 `/api/v1/stream/live`（与 API 契约一致）；请通过 HTTPS 部署 Web 站点，并为 Web 单独签发可随时吊销的 Read Token。Web 界面与 iOS / Windows 共用同一套数据与主题（默认深色黑曜质感，可切换浅色）。
 
 在应用 **Settings & Devices** 页填入云端 URL 与 **Read Token**（使用 `flutter_secure_storage` 保存）。模拟器中访问宿主机服务可用 `http://127.0.0.1:8787`（iOS 模拟器与宿主机共享网络）；Android 模拟器或真机请使用局域网/公网 HTTPS 地址。更多说明见 [`apps/ios_flutter/README.md`](apps/ios_flutter/README.md) 与 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
 
@@ -298,8 +323,8 @@ journalctl -u token-pulse-collector -f
 
 ## Flutter iOS 真机调试与 WidgetKit
 
-- UI 设计：采用「精密脉冲仪表 × iOS 玻璃」方向的双主题设计（浅色 Porcelain Frost / 深色 Obsidian Glass），包含自绘 `PulseTrace` 脉动趋势线、`GaugeRing` 仪表环、厂商占比丝带与分段控件等签名组件；动效尊重系统「减弱动态效果」，大数字统一等宽数字并支持动态字号。
-- 本地预览：`apps/ios_flutter` 已包含 `windows/` 桌面目标，在 Windows 上可直接运行 `flutter run -d windows`（VSCode 中选择 Windows (desktop)）验证界面与交互；正式目标仍为 iOS，详见 [`apps/ios_flutter/README.md`](apps/ios_flutter/README.md)。
+- UI 设计：采用「精密脉冲仪表 × iOS 玻璃」方向，提供 5 种外观：跟随系统、Porcelain Frost（浅色）、Obsidian Glass（深色）、**Obsidian Neon（黑曜石质感黑 + 荧光粉，黑为主）** 与自定义调色盘。每个 Tab 页头、详情页头与设置页「外观与主题」卡片都有主题按钮，可实时预览、切换预设或在颜色选择器中调整主色/强调色/辅色/背景与深浅基底并保存；偏好持久化到本地 `tp_ui_theme`。包含自绘 `PulseTrace` 脉动趋势线、`GaugeRing` 仪表环、厂商占比丝带与分段控件等签名组件；动效尊重系统「减弱动态效果」，大数字统一等宽数字并支持动态字号。
+- 本地预览：`apps/ios_flutter` 包含 `windows/` 桌面目标与 Web 目标；在 Windows 上可用 `flutter run -d windows`、`flutter run -d chrome` 或 VSCode 的具名启动配置验证界面与交互（Web 需配置服务端 CORS，见上）。正式目标仍为 iOS，详见 [`apps/ios_flutter/README.md`](apps/ios_flutter/README.md)。
 - 真机调试：用 Xcode 打开 `apps/ios_flutter/ios/Runner.xcworkspace`，在 Runner target 的 Signing & Capabilities 选择自己的 Team 并修改唯一 Bundle ID（如 `com.example.tokenpulse`），连接 iPhone 后 `flutter run --release`。
 - 桌面小组件：Flutter 层在每次刷新数据后通过 `home_widget` 写入 App Group 共享快照（今日总 Token、今日费用、Top 1 Harness、Top 1 Model）；`ios/TokenPulseWidget/` 提供 SwiftUI WidgetKit Small & Medium 模板。
 - 主 App 与 Widget Extension 需使用**同一个 App Group ID**，在 Xcode 的 Signing & Capabilities 中为两个 target 添加 App Groups；详细步骤见 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
@@ -320,6 +345,7 @@ journalctl -u token-pulse-collector -f
 - 不采集 Prompt、模型回复、代码片段、项目绝对路径；`session_hash` / `project_hash` / `device_id` 均由每设备独立 Salt（`~/.token-pulse/config.json`，永不上报）做 SHA-256 后使用。
 - Collector 不向任何 AI 厂商发起 HTTP 请求，只访问用户配置的自有云端 `server_url`。
 - 服务端仅保存 Token 的 SHA-256 哈希；Admin Key 只存在于环境变量；仓库不包含任何真实域名、密钥或个人路径。
+- Web 端 `EventSource` 无法自定义请求头，只读 Token 会以 `?token=` 出现在 SSE URL 中；请通过 HTTPS 访问，为 Web 单独签发可吊销的 Read Token，并避免在反向代理访问日志中记录查询串。
 - 自动化测试覆盖：向测试日志注入模拟 `sk-ant-...` Key、Prompt 文本与敏感路径，断言 Collector 产生的待上报 Payload 与本地状态中**绝不包含**上述敏感串（`packages/collector/test`）。
 
 ## 常用验证命令
@@ -339,15 +365,11 @@ cd apps/ios_flutter && flutter analyze && flutter test
 - 归一化规则的默认 patterns 区分大小写（`cleanModelName` 会先转小写）；自定义规则如匹配原始大小写文本请显式加 `flags: "i"`。
 - 本机未安装 Docker CLI，Docker Compose 镜像构建未在本机实跑；Node 侧构建与所有 API 集成测试、SSE 实测均已通过。
 - 无签名 IPA 需自行重签安装；WidgetKit 真机运行需要在 Xcode 中配置你自己的 Team、Bundle ID 与 App Group。
+- Web 端已通过 `flutter build web --release` 编译与跨平台代码路径的单测；浏览器运行时的 CORS / SSE 联调需先按第 5 节配置 `CORS_ORIGIN`。浏览器 `EventSource` 无法读取 401 响应体，Web 端 SSE 鉴权失败统一下发为连接错误并自动重连。Web 端安全存储由浏览器实现（WebCrypto / 本地存储）提供，不等同于 iOS Keychain。
+- Obsidian Neon 与自定义调色盘会在保存时从主色/强调色/辅色/背景派生整套语义色（并按 WCAG 对比度自动选择前景色）；极端配色仍可保存预览，但文字可读性由派生算法尽力保证。
 
-## 上传到 GitHub（待你确认）
+## GitHub 仓库与 Actions 工作流
 
-仓库尚未执行任何 `git init` / push 操作。建议：
-
-- **仓库名**：`token-pulse`（备选：`tokenpulse`、`token-pulse-metering`）
-- **英文描述（About）**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS dashboard with widgets.`
-- **中文简介**：`TokenPulse：本地采集多 Harness 用量 + 自托管云端聚合 + Flutter iOS 看板与小组件的 AI Token 计量系统。`
-- **Topics**：`ai-usage`, `token-metering`, `claude-code`, `codex`, `deepseek-harness`, `flutter`, `ios`, `widgetkit`, `hono`, `sqlite`
-- **可见性建议**：`Private`（个人设备与用量配置建议不公开；公开仓库同样可免费使用 macOS runner）。
-
-告诉我你的 GitHub 用户名、仓库名与可见性（或直接说按建议创建），我再执行初始化、推送并触发第一次 Actions 构建；在此之前不会向任何远程仓库上传代码。
+- 仓库已上传至 `https://github.com/kleinklein0824/token-pulse`（`main` 分支）。
+- **仓库名**：`token-pulse`；**描述**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS/Web dashboard with widgets.`
+- `.github/workflows/ios-ipa.yml` 在本地存在，但推送含 workflow 文件需要带 `workflow` 权限的 GitHub Token（细粒度 PAT 需要 Workflows: Read and write；经典 PAT 需要 `workflow` scope）。当前推送凭据缺少该权限，因此工作流尚未出现在远端。二选一启用：在 GitHub 网页 `Actions` → `New workflow` → `set up a workflow yourself`，粘贴本地 `.github/workflows/ios-ipa.yml` 内容并提交；或提供一个含 workflow 权限的 PAT 后重新推送该文件。
