@@ -472,7 +472,7 @@ journalctl -u token-pulse-collector -f
 工作流：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)
 
 - 触发方式：推送到 `main` 且改动 `apps/ios_flutter/**`，或在 GitHub 仓库 **Actions → iOS unsigned IPA → Run workflow** 手动触发。
-- 流程：`flutter pub get` → `flutter analyze` → `flutter test` → `flutter build ios --release --no-codesign` → 将 `Runner.app` 打成 `Payload/` 结构的 `TokenPulse-unsigned.ipa` → 作为 artifact `TokenPulse-unsigned-ipa` 上传（保留 30 天）。
+- 流程：安装与本地一致的 Flutter `3.44.8` → `flutter pub get` → `flutter analyze --no-fatal-infos` → `flutter test` → `flutter build ios --release --no-codesign` → 将 `Runner.app` 打成 `Payload/` 结构的 `TokenPulse-unsigned.ipa` → 作为 artifact `TokenPulse-unsigned-ipa` 上传（保留 30 天）。该工作流同时通过 `workflow_call` 被 `release.yml` 复用。
 - 下载后在 Actions 运行页的 Artifacts 区域获取；这是**未签名** IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号有效期 7 天，需重新签名），有 TrollStore 等环境的设备可直接安装；也可用你自己的开发者证书重签。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费（Free 账号每月 2000 分钟 ≈ 200 分钟 macOS 构建，足够本项目多次打包）。
 
@@ -546,5 +546,5 @@ token-pulse rescan --json    # 自动停止 daemon → 删除 collector-state.sq
 
 - 仓库已上传至 `https://github.com/kleinklein0824/token-pulse`（`main` 分支）。
 - **仓库名**：`token-pulse`；**描述**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS/Web dashboard with widgets.`
-- 工作流文件：`.github/workflows/ios-ipa.yml`（手动 / main 触发的无签名 IPA artifact）、`.github/workflows/release.yml`（`v*` 标签触发的校验 + IPA + 宝塔包 + GitHub Release）。若推送凭据缺少 `workflow` scope，可在 GitHub 网页创建或编辑这两个文件，或使用带 `workflow` 权限的 PAT 推送。
+- 工作流文件：`.github/workflows/ios-ipa.yml`（手动 / main 触发的无签名 IPA artifact）、`.github/workflows/release.yml`（`v*` 标签触发的校验 + IPA + 宝塔包 + GitHub Release）均已提交到远端 `main`。后续若推送凭据缺少 `workflow` scope，可在 GitHub 网页创建或编辑这两个文件，或使用带 `workflow` 权限的 PAT 推送。
 - 版本号：根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.1.0`，Flutter 应用 `pubspec.yaml` 为 `1.0.0+1`；发布标签使用 `v0.1.0`。
