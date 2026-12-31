@@ -10,6 +10,57 @@
 
 完整架构、数据契约、归一化规则、定价表与安全清单见 [`docs/DESIGN.md`](docs/DESIGN.md)。
 
+## Token 数据来源：来自 Harness，不来自厂商 API
+
+这是本项目最容易被误解的一点：**TokenPulse 的 token 数字来自本机 Harness 自己写下的计量记录，不会为了拿 token 数据去访问任何模型厂商**。模型厂商在整条链路里只是记录上的一个归因标签（`provider_vendor`），不是数据源。
+
+```text
+厂商 API 响应的 usage ──▶ Harness 写入本地会话日志 / SQLite / Hook
+                                  │
+                                  ▼
+             Collector 只读这些本地文件（增量游标）
+                                  │  只连用户自己的服务器
+                                  ▼
+        自有云端 Server（聚合 / 定价 / SSE）──▶ App / Widget
+```
+
+### 1. 各家 Harness 的本地数据源
+
+| Harness | 本地数据源 | 读取的计量字段 |
+| --- | --- | --- |
+| DeepSeek Harness | `~/.dsh/sessions/**/session.v*.jsonl(.zstd)` | `assistant/message` 行的 `data.usage`（`inputTokens` / `outputTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens`），模型取 `data.message.source.model` |
+| Claude Code | `~/.claude/projects/**/*.jsonl` | 消息行中的 usage |
+| Codex | `~/.codex/sessions`、`~/.codex/archived_sessions` 下的 `.jsonl` | rollout 内的 token 记录 |
+| OpenCode | `opencode.db`（SQLite） | message 表的 tokens 字段 |
+| Kimi Code | `~/.kimi-code/sessions/**/wire.jsonl`（回退 `~/.kimi/sessions`） | `usage.record` 行的 `inputOther` / `output` / `inputCacheRead` / `inputCacheCreation` |
+| MiniMax | `~/.minimax/v2/sqlite/runtime-state.sqlite` 的 `local_runtime_token_usage` 表 | input / output / reasoning / cache read / cache write |
+| Antigravity | `~/.gemini/...`、`~/.t3/<channel>/providers/antigravity` 的 conversations | 尽力解析 protobuf 的 usage；schema 不符时降级为 `antigravity-unknown` |
+| 任意支持 command hook 的 Harness | `token-pulse ingest-hook --harness <id>` 的 stdin（单轮 JSON） | hook 负载中的 usage |
+
+- 最原始的数字确实源自厂商 API 响应里的 usage，但**是 Harness 把它记录到本地**；TokenPulse 只读取 Harness 写下的内容，从不向厂商拉账单或补数据。
+- Harness 只给总量、不给细分时，保留总额并标 `is_unclassified_breakdown=true`，不编造细分。
+- 适配器实现在 `packages/collector/src/adapters/`，各 Harness 的字段口径见 `docs/DESIGN.md` §10；`ingest-hook` 与自定义 Harness 见上文快速开始第 4 节。
+
+### 2. 模型厂商是怎么来的（本地推断，不网络查询）
+
+厂商归因只使用日志里的非敏感信息，在采集端本地推断，不会根据 Harness 里配置的模型厂商去厂商侧取数据：
+
+1. **日志里的 provider 字段**：如 DeepSeek Harness 读取 `data.message.source.provider`（或 `request/context.data.provider`），读不到时默认 `deepseek`。
+2. **本地配置里的 base URL**：如 Claude Code 读 `~/.claude/settings.json` 的 `ANTHROPIC_BASE_URL`，Codex 读 `~/.codex/config.toml` 的 `[model_providers.*].base_url`——**只解析域名做匹配，不发请求**。
+3. **模型路由前缀**：如 `bailian-token-plan/...`、`d1/...`、`workbuddy-ai/...`；`magpie` 本地网关下优先用前缀分辨真实上游。
+
+再匹配内置的 28 项厂商表（`packages/shared/src/vendors.ts`，含 `provider_type`：official / aggregator / cloud_platform / relay / local）与用户自定义映射（`token-pulse vendor-map add`）。优先级：`vendor_map`（host → prefix → hint）> `magpie` 网关特殊处理（路由前缀优先，再回落 `magpie / local`）> 其他 provider hint 别名 > 非环回 endpoint host > 模型路由前缀 > 环回本地规则 > `relay-custom` > `unknown`（详见 `docs/DESIGN.md` §6.4）。
+
+### 3. 网络出口与成本口径
+
+- **网络出口唯一**：Collector 唯一的 HTTP 目标是 `config.server_url`（用户自己的云端），不访问任何厂商域名，不调用 Billing API，不读密钥，无 OAuth；`docs/DESIGN.md` 的安全验收项明确要求这一点，测试用 mock fetch 断言全部请求都以 `server_url` 为前缀。
+- **成本是估算**：看板上的 `estimated_cost_usd` 是按内置/可热更新的定价表算出的等效成本，不是厂商账单金额；无费率记 0。`seed-mock` 生成的是 4 Harness × 3 canonical 模型 × 4 厂商 × 30 天的仿真数据，仅用于 UI 联调，不代表真实用量。
+
+### 4. 由此带来的两个限制
+
+- 私人中转若日志里没有暴露上游（无 provider hint、非环回 host、无可识别前缀），会归到 `relay-custom`；用 `token-pulse vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 补映射即可修正。
+- Harness 没记录到的用量（例如它没有写 usage 的请求），TokenPulse 看不到，也不会去厂商补数据。
+
 ## 架构总览
 
 ```text
