@@ -174,10 +174,11 @@ class ErrorState extends StatelessWidget {
 
 /// Shown instead of the error state when the app has no server URL / token yet.
 class ConfigurationNeededView extends StatelessWidget {
-  const ConfigurationNeededView({super.key, required this.message, required this.onOpenSettings});
+  const ConfigurationNeededView({super.key, required this.message, required this.onOpenSettings, this.title = '尚未连接云端服务'});
 
   final String message;
   final VoidCallback onOpenSettings;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -195,7 +196,7 @@ class ConfigurationNeededView extends StatelessWidget {
             child: Icon(Icons.cloud_off_outlined, color: palette.accent, size: 25),
           ),
           const SizedBox(height: 12),
-          Text('尚未连接云端服务', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: palette.ink)),
+          Text(title, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: palette.ink)),
           const SizedBox(height: 6),
           Text(message, style: TextStyle(fontSize: 12.5, height: 1.4, color: palette.onMuted), textAlign: TextAlign.center),
           const SizedBox(height: 16),

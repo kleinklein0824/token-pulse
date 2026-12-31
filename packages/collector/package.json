@@ -25,6 +25,8 @@
     "test": "pnpm run build && vitest run"
   },
   "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@token-pulse/server": "workspace:*",
     "@token-pulse/shared": "workspace:*",
     "zod": "^4.1.0"
   },

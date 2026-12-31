@@ -32,10 +32,19 @@ import {
   saveConfig,
 } from './config.js';
 import type { CollectorConfig, ResolvedPaths } from './config.js';
-import { daemonStatus, runDaemonLoop, startDaemon, stopDaemon, unlinkFileWithRetry } from './daemon.js';
+import { daemonStatus, isProcessAlive, runDaemonLoop, startDaemon, stopDaemon, unlinkFileWithRetry } from './daemon.js';
 import { Engine, EngineError } from './engine.js';
 import type { DoctorReport, RoundResult, ScanReport, StatusReport } from './engine.js';
 import { HookValidationError, ingestHook } from './hook.js';
+import {
+  LOCAL_DEFAULT_PORT,
+  LocalModeError,
+  openLocalDashboard,
+  startLocalLoop,
+  startLocalSession,
+} from './local.js';
+import type { LocalSession } from './local.js';
+import type { CloudSyncConfig } from './local-sync.js';
 import { VERSION } from './version.js';
 
 // ——— IO / errors ———
@@ -68,7 +77,7 @@ interface ParsedArgs {
   flags: Record<string, FlagValue>;
 }
 
-const BOOLEAN_FLAGS = new Set(['help', 'version', 'once', 'dry-run', 'no-sync', 'sync', 'foreground']);
+const BOOLEAN_FLAGS = new Set(['help', 'version', 'once', 'dry-run', 'no-sync', 'sync', 'foreground', 'no-open', 'no-web', 'no-cloud-sync']);
 
 function parseArgs(argv: string[], jsonPayloadMode: boolean): ParsedArgs {
   const positionals: string[] = [];
@@ -145,6 +154,7 @@ const ROOT_HELP = [
   '',
   'Commands:',
   '  init          Initialize config.json (server URL, device token, salt, device id)',
+  '  local         Zero-deploy local mode: dashboard, collector and SQLite server in one process on 127.0.0.1',
   '  doctor        Diagnose config, harness paths, permissions and connectivity',
   '  status        Show collector, outbox and daemon status',
   '  scan          Scan harness logs once (--once)',
@@ -168,6 +178,33 @@ const ROOT_HELP = [
 ].join('\n');
 
 const COMMAND_HELP: Record<string, string> = {
+  local: [
+    'Usage: token-pulse local [options]',
+    '',
+    'Starts the local dashboard, collector and SQLite server in one process on 127.0.0.1.',
+    'No cloud server, URL or token is needed: device and read tokens are created and kept automatically.',
+    'Data lives in <data dir>/local/ (default ~/.token-pulse/local/), separate from cloud-mode files.',
+    'Purely local by default. If a cloud-mode config.json exists (or --cloud-url/--cloud-token or',
+    'TOKEN_PULSE_CLOUD_SYNC_URL/TOKEN are set), events are also mirrored to that cloud server (hybrid mode);',
+    'the local database stays primary and cloud failures never block the local dashboard.',
+    '',
+    'Options:',
+    '  --port <n>          Listen port on 127.0.0.1 (default ' + LOCAL_DEFAULT_PORT + '; 0 picks a free port)',
+    '  --interval <sec>    Scan interval in seconds (default 30)',
+    '  --web-dir <dir>     Serve a built dashboard from <dir> (default: auto-detect apps/ios_flutter/build/web)',
+    '  --no-web            API only: do not serve the dashboard',
+    '  --no-open           Do not open the dashboard in the default browser',
+    '  --once              Run one scan/sync round, print the result and exit',
+    '  --json              Machine-readable output (with --once)',
+    '  --parent-pid <pid>  Exit automatically when the parent process (desktop shell) is gone',
+    '  --cloud-url <url>   Mirror events and heartbeats to an existing TokenPulse cloud server (hybrid mode)',
+    '  --cloud-token <tok> Cloud device token for --cloud-url (saved to local.json; never printed)',
+    '  --no-cloud-sync     Stay purely local even if a cloud config or env target exists',
+    '',
+    'Environment: TOKEN_PULSE_HOME / --config isolate the base data directory; TOKEN_PULSE_WEB_DIR sets the web build directory;',
+    'TOKEN_PULSE_CLOUD_SYNC_URL + TOKEN_PULSE_CLOUD_SYNC_TOKEN set a hybrid cloud target.',
+    'The pairing endpoint /api/v1/local/pair answers only loopback clients with a local Origin (or none).',
+  ].join('\n'),
   init: [
     'Usage: token-pulse init --server-url <url> --device-token <token> [options]',
     '',
@@ -296,6 +333,16 @@ function formatRoundHuman(io: CliIO, round: RoundResult): void {
     printLine(io, `heartbeat: sent=${hb.sent}${hb.skipped ? ` skipped=${hb.skipped}` : ''}${hb.error ? ` error=${hb.error}` : ''}`);
   }
   if (round.catalog) printLine(io, `catalog: version=${round.catalog.version} updated=${round.catalog.updated}${round.catalog.error ? ` error=${round.catalog.error}` : ''}`);
+  if (round.cloud_sync) {
+    const c = round.cloud_sync;
+    let line = `cloud sync: attempted=${c.attempted} inserted=${c.inserted} deduplicated=${c.deduplicated} rejected=${c.rejected} pending=${c.pending} batches=${c.batches}`;
+    if (c.heartbeat !== undefined) line += ` heartbeat=${c.heartbeat}`;
+    if (c.catalog) line += ` catalog_updated=${c.catalog.updated}`;
+    if (c.error) line += ` error=${c.error}`;
+    if (c.heartbeat_error) line += ` heartbeat_error=${c.heartbeat_error}`;
+    if (c.catalog?.error) line += ` catalog_error=${c.catalog.error}`;
+    printLine(io, line);
+  }
 }
 
 function formatStatusHuman(io: CliIO, status: StatusReport & { daemon: ReturnType<typeof daemonStatus> }): void {
@@ -547,6 +594,197 @@ async function cmdScan(ctx: CliContext): Promise<number> {
   } finally {
     engine.close();
   }
+}
+
+async function cmdLocal(ctx: CliContext): Promise<number> {
+  const { io, flags, paths, env, cwd } = ctx;
+  const portRaw = flagString(flags, 'port');
+  let port = LOCAL_DEFAULT_PORT;
+  if (portRaw !== undefined) {
+    const n = Number(portRaw);
+    if (!Number.isInteger(n) || n < 0 || n > 65535) throw new CliUsageError('--port must be an integer between 0 and 65535');
+    port = n;
+  }
+  const intervalRaw = flagString(flags, 'interval');
+  let interval = DEFAULT_INTERVAL_SECONDS;
+  if (intervalRaw !== undefined) {
+    const n = Number(intervalRaw);
+    if (!Number.isInteger(n) || n < 1 || n > 86400) throw new CliUsageError('--interval must be an integer between 1 and 86400');
+    interval = n;
+  }
+  const webDirRaw = flagString(flags, 'web-dir');
+  if (webDirRaw === '') throw new CliUsageError('--web-dir requires a directory');
+  const noWeb = flagBool(flags, 'no-web');
+  const once = flagBool(flags, 'once');
+  const json = flagBool(flags, 'json');
+  const parentPidRaw = flagString(flags, 'parent-pid');
+  let parentPid: number | undefined;
+  if (parentPidRaw !== undefined) {
+    const n = Number(parentPidRaw);
+    if (!Number.isInteger(n) || n < 1) throw new CliUsageError('--parent-pid must be a positive integer');
+    parentPid = n;
+  }
+  const noOpen = flagBool(flags, 'no-open') || once || json;
+  const noCloudSync = flagBool(flags, 'no-cloud-sync');
+  const cloudUrlRaw = flagString(flags, 'cloud-url');
+  const cloudTokenRaw = flagString(flags, 'cloud-token');
+  let cloudSync: Partial<CloudSyncConfig> | null | undefined;
+  if (noCloudSync) {
+    cloudSync = null;
+  } else if (cloudUrlRaw !== undefined || cloudTokenRaw !== undefined) {
+    const cloudUrl = (cloudUrlRaw ?? '').trim();
+    const cloudToken = (cloudTokenRaw ?? '').trim();
+    if (!cloudUrl || !cloudToken) throw new CliUsageError('--cloud-url and --cloud-token must be passed together');
+    cloudSync = { server_url: cloudUrl, device_token: cloudToken };
+  }
+  const log = (line: string): void => {
+    io.stdout(line.endsWith('\n') ? line : line + '\n');
+  };
+  // Keep --json stdout machine-readable: session/engine log lines are informational only.
+  const sessionLog = json ? (): void => {} : log;
+
+  let session: LocalSession;
+  try {
+    session = await startLocalSession({
+      paths,
+      port,
+      intervalSeconds: interval,
+      webDir: noWeb ? null : webDirRaw,
+      env,
+      platform: io.platform,
+      cwd,
+      homeDir: io.homeDir,
+      fetchImpl: io.fetchImpl,
+      now: io.now,
+      log: sessionLog,
+      cloudSync,
+    });
+  } catch (error) {
+    if (error instanceof LocalModeError) {
+      io.stderr('error: ' + error.message + '\n');
+      return 1;
+    }
+    throw error;
+  }
+
+  const summary = {
+    ok: true,
+    mode: 'local' as const,
+    server_url: session.serverUrl,
+    web_ui_url: session.webUiUrl,
+    web_root: session.webRoot,
+    data_dir: session.localPaths.dataDir,
+    config_path: session.localPaths.configPath,
+    device_name: session.deviceName,
+    device_id: session.deviceId,
+    read_token: maskToken(session.readToken),
+    device_token: maskToken(session.deviceToken),
+    interval_seconds: session.intervalSeconds,
+    cloud_sync: session.cloudSync
+      ? {
+          enabled: true,
+          source: session.cloudSyncSource,
+          server_url: session.cloudSync.server_url,
+          device_id: session.cloudSync.device_id ?? null,
+          device_name: session.cloudSync.device_name ?? null,
+        }
+      : { enabled: false },
+  };
+
+  if (once) {
+    try {
+      const round = await session.runOnce();
+      if (json) printJson(io, { ...summary, round });
+      else {
+        printLine(io, 'TokenPulse local mode (one round)');
+        printLine(io, 'server: ' + session.serverUrl + (session.webUiUrl ? ' (dashboard: ' + session.webUiUrl + ')' : ' (API only)'));
+        printLine(io, 'data: ' + session.localPaths.dataDir);
+        printLine(io, 'device: ' + session.deviceName + ' (' + session.deviceId + ')');
+        formatRoundHuman(io, round);
+      }
+    } finally {
+      await session.close();
+    }
+    return 0;
+  }
+
+  if (json) printJson(io, { ...summary, running: true });
+  else {
+    printLine(io, 'TokenPulse local mode');
+    printLine(io, 'server: ' + session.serverUrl);
+    printLine(
+      io,
+      session.webUiUrl
+        ? 'dashboard: ' + session.webUiUrl
+        : 'dashboard: not served (no Flutter web build found; pass --web-dir <dir> or run `flutter build web`)',
+    );
+    printLine(io, 'data: ' + session.localPaths.dataDir);
+    printLine(io, 'device: ' + session.deviceName + ' (' + session.deviceId + ')');
+    printLine(io, 'interval: ' + session.intervalSeconds + 's  (Ctrl+C to stop)');
+    if (session.cloudSync) {
+      printLine(io, 'cloud sync: ' + session.cloudSync.server_url + ' (hybrid mode; local database stays primary)');
+    } else {
+      printLine(io, 'cloud sync: off (pure local mode; nothing leaves this computer)');
+    }
+  }
+  if (!noOpen && session.webUiUrl) {
+    const opened = openLocalDashboard(session.webUiUrl, io.platform ?? process.platform);
+    if (!opened) printLine(io, 'could not open a browser automatically; open the dashboard URL above manually');
+  }
+
+  const loop = startLocalLoop(session, {
+    intervalSeconds: session.intervalSeconds,
+    onRound: (round) => {
+      const t = round.scan.totals;
+      const s = round.sync;
+      let line = 'round ' + round.scan.scanned_at + ': records=' + t.records + ' enqueued=' + t.enqueued;
+      if (s) {
+        line += ' sync_inserted=' + s.inserted + ' sync_dedup=' + s.deduplicated;
+        if (s.error) line += ' sync_error=' + s.error;
+      }
+      if (round.catalog?.error) line += ' catalog_error=' + round.catalog.error;
+      const c = round.cloud_sync;
+      if (c) {
+        line += ' cloud_inserted=' + c.inserted + ' cloud_pending=' + c.pending;
+        if (c.error) line += ' cloud_error=' + c.error;
+      }
+      printLine(io, line);
+    },
+    onError: (error) => {
+      io.stderr('round failed: ' + (error instanceof Error ? error.message : String(error)) + '\n');
+    },
+  });
+
+  void loop.runNow();
+
+  await new Promise<void>((resolve) => {
+    let finished = false;
+    let parentTimer: NodeJS.Timeout | null = null;
+    const finish = (): void => {
+      if (finished) return;
+      finished = true;
+      process.removeListener('SIGINT', finish);
+      process.removeListener('SIGTERM', finish);
+      if (parentTimer) {
+        clearInterval(parentTimer);
+        parentTimer = null;
+      }
+      void Promise.resolve(loop.stop())
+        .catch(() => {})
+        .then(() => session.close())
+        .catch(() => {})
+        .finally(() => resolve());
+    };
+    process.once('SIGINT', finish);
+    process.once('SIGTERM', finish);
+    if (parentPid !== undefined) {
+      parentTimer = setInterval(() => {
+        if (!isProcessAlive(parentPid)) finish();
+      }, 1000);
+      parentTimer.unref?.();
+    }
+  });
+  return 0;
 }
 
 async function cmdRescan(ctx: CliContext): Promise<number> {
@@ -948,7 +1186,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
     } else printLine(io, ROOT_HELP);
     return 0;
   }
-  const knownCommands = new Set(['init', 'doctor', 'status', 'scan', 'rescan', 'daemon', 'harness', 'vendor-map', 'ingest-hook']);
+  const knownCommands = new Set(['init', 'local', 'doctor', 'status', 'scan', 'rescan', 'daemon', 'harness', 'vendor-map', 'ingest-hook']);
   if (!knownCommands.has(command)) {
     io.stderr(`error: unknown command '${command}'\nRun 'token-pulse --help' for usage.\n`);
     return 2;
@@ -974,6 +1212,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
     switch (command) {
       case 'init':
         return await cmdInit(ctx);
+      case 'local':
+        return await cmdLocal(ctx);
       case 'doctor':
         return await cmdDoctor(ctx);
       case 'status':

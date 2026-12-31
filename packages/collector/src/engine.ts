@@ -27,6 +27,7 @@ import { createAdapter, enabledHarnessIds, listHarnessBindings } from './adapter
 import type { HarnessBinding } from './adapters/registry.js';
 import type { DetectResult, FileCursor, HarnessCollector, RawUsageRecord, ScanContext, ScanResult } from './adapters/types.js';
 import { VERSION } from './version.js';
+import type { CloudSyncResult } from './local-sync.js';
 
 /** Files modified less than this many ms before scan start are treated as hot and re-parsed next round. */
 export const HOT_FILE_WINDOW_MS = 2000;
@@ -118,6 +119,8 @@ export interface RoundResult {
   sync?: SyncResult;
   heartbeat?: HeartbeatResult;
   catalog?: { updated: boolean; version: number; error?: string };
+  /** Present in hybrid local mode when a cloud sync target is configured. */
+  cloud_sync?: CloudSyncResult;
 }
 
 export interface StatusReport {
@@ -565,21 +568,34 @@ export class Engine {
         'X-Client-Version': VERSION,
         'X-Device-Id': this.config.device_id,
       };
-      let response: Response;
-      try {
-        response = await this.fetchImpl(`${this.config.server_url}/api/v1/ingest/batch`, {
-          method: 'POST',
-          headers,
-          body: compressed,
-          signal: AbortSignal.timeout(15000),
-        });
-      } catch (error) {
-        const code = errorCode(error);
-        this.state.markRetry(ids, code, this.now());
-        result.retried += ids.length;
-        result.error = code;
-        break;
+      // A POST is not retried by fetch(), and a pooled keep-alive socket may
+      // be closed by the server during a long local scan. Retrying once is
+      // safe because ingest is idempotent on event_id.
+      let response: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          response = await this.fetchImpl(`${this.config.server_url}/api/v1/ingest/batch`, {
+            method: 'POST',
+            headers,
+            body: compressed,
+            signal: AbortSignal.timeout(15000),
+          });
+          break;
+        } catch (error) {
+          const code = errorCode(error);
+          const staleSocket =
+            code === 'ECONNRESET' || code === 'UND_ERR_SOCKET' || code === 'EPIPE' || code === 'UND_ERR_CLOSE';
+          if (attempt === 0 && staleSocket) {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            continue;
+          }
+          this.state.markRetry(ids, code, this.now());
+          result.retried += ids.length;
+          result.error = code;
+          break;
+        }
       }
+      if (response === null) break;
 
       if (response.status >= 200 && response.status < 300) {
         let parsed: IngestBatchResponse;

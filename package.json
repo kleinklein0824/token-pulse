@@ -5,9 +5,10 @@
   "description": "TokenPulse — cross-device AI token metering: local collector, cloud aggregator, Flutter iOS app",
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter @token-pulse/shared build && pnpm --filter @token-pulse/collector build && pnpm --filter @token-pulse/server build",
-    "test": "pnpm --filter @token-pulse/shared test && pnpm --filter @token-pulse/collector test && pnpm --filter @token-pulse/server test",
-    "typecheck": "pnpm --filter @token-pulse/shared typecheck && pnpm --filter @token-pulse/collector typecheck && pnpm --filter @token-pulse/server typecheck",
+    "build": "pnpm --filter @token-pulse/shared build && pnpm --filter @token-pulse/server build && pnpm --filter @token-pulse/collector build",
+    "test": "pnpm --filter @token-pulse/shared test && pnpm --filter @token-pulse/server test && pnpm --filter @token-pulse/collector test",
+    "typecheck": "pnpm --filter @token-pulse/shared typecheck && pnpm --filter @token-pulse/server typecheck && pnpm --filter @token-pulse/collector typecheck",
+    "local": "pnpm --filter @token-pulse/collector exec node dist/cli.js local",
     "build:shared": "pnpm --filter @token-pulse/shared build",
     "test:shared": "pnpm --filter @token-pulse/shared test",
     "typecheck:shared": "pnpm --filter @token-pulse/shared typecheck",

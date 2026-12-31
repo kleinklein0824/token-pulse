@@ -30,6 +30,14 @@ class AppConstants {
   // ---- Secure storage keys (Keychain via flutter_secure_storage) ----
   static const String serverUrlKey = 'server_url';
   static const String readTokenKey = 'read_token';
+  /// Active backend mode: 'cloud' (default) or 'local'.
+  static const String configModeKey = 'config_mode';
+  // Saved cloud profile (kept while the local mode is active, and vice versa).
+  static const String cloudServerUrlKey = 'cloud_server_url';
+  static const String cloudReadTokenKey = 'cloud_read_token';
+  // Saved local profile (auto-paired from the computer's token-pulse local).
+  static const String localServerUrlKey = 'local_server_url';
+  static const String localReadTokenKey = 'local_read_token';
 
   // ---- home_widget snapshot keys (all snake_case, shared with the Swift widget) ----
   static const String widgetTodayTokens = 'tp_today_tokens';

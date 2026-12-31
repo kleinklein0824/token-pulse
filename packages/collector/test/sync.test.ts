@@ -148,6 +148,35 @@ describe('outbox sync', () => {
     engine.close();
   });
 
+  it('retries the ingest POST once when a stale keep-alive socket resets', async () => {
+    const server = await serverWith(okHandler());
+    const ctx = makeTestContext({ config: { server_url: server.url } });
+    let postAttempts = 0;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/v1/ingest/batch')) {
+        postAttempts += 1;
+        if (postAttempts === 1) {
+          const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+          throw Object.assign(new Error('socket hang up'), { cause });
+        }
+      }
+      return fetch(input, init);
+    };
+    const engine = ctx.engine({ fetchImpl: flakyFetch });
+    await ingestHook(engine, hookPayload('req_reset_1'), { env: {} });
+    const sync = await engine.syncOutbox();
+    expect(postAttempts).toBe(2);
+    expect(sync.inserted).toBe(1);
+    expect(sync.retried).toBe(0);
+    expect(sync.error).toBeUndefined();
+    expect(server.requests).toHaveLength(1);
+    const rows = readOutbox(ctx.paths.statePath);
+    expect(rows[0]!.sent_at).not.toBeNull();
+    expect(rows[0]!.attempts).toBe(0);
+    engine.close();
+  });
+
   it('keeps events on 429/5xx, backs off exponentially and succeeds after the window', async () => {
     const server = await serverWith((_req, res) => {
       res.writeHead(429, { 'content-type': 'application/json' });

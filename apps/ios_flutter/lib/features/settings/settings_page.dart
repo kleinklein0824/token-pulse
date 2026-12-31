@@ -13,6 +13,7 @@ import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/ui_state_providers.dart';
+import '../../services/local_backend.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
@@ -37,6 +38,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _saving = false;
   bool _syncing = false;
   bool _hydrated = false;
+  bool _pairingLocal = false;
+  bool _switchingMode = false;
+  bool _restartingBackend = false;
 
   @override
   void initState() {
@@ -121,7 +125,125 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _showMessage('已清除云端配置');
   }
 
+  Future<void> _switchMode(AppMode mode) async {
+    final current = ref.read(configProvider).value?.mode ?? AppMode.cloud;
+    if (_switchingMode || current == mode) return;
+    setState(() => _switchingMode = true);
+    try {
+      final active = await ref.read(configProvider.notifier).activateMode(mode);
+      if (!mounted) return;
+      if (active.isCloud) {
+        _hydrated = true;
+        _baseUrl.text = active.baseUrl;
+        _token.text = active.readToken;
+      }
+      ref.read(connectionStatusProvider.notifier).reset();
+      _showMessage(mode == AppMode.local ? '已切换到本机模式' : '已切换到云端模式');
+    } catch (error) {
+      if (mounted) _showMessage('切换模式失败：$error');
+    } finally {
+      if (mounted) setState(() => _switchingMode = false);
+    }
+  }
+
+  Future<void> _pairLocal() async {
+    setState(() => _pairingLocal = true);
+    ref.read(connectionStatusProvider.notifier).markChecking();
+    try {
+      final pairing = await ref.read(localDiscoveryProvider).discover();
+      final candidate = AppConfig(baseUrl: normalizeBaseUrl(pairing.serverUrl), readToken: pairing.readToken, mode: AppMode.local);
+      await ref.read(repositoryProvider).validateConfig(candidate);
+      if (!mounted) return;
+      await ref.read(configProvider.notifier).save(candidate);
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markSuccess();
+      _showMessage('已连接本机服务，配置已保存');
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markFailure(error.userMessage);
+      _showMessage('连接本机服务失败：${error.userMessage}');
+    } catch (error) {
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markFailure(error.toString());
+      _showMessage('连接本机服务失败：$error');
+    } finally {
+      if (mounted) setState(() => _pairingLocal = false);
+    }
+  }
+
+  Future<void> _restartLocalBackend() async {
+    if (_restartingBackend) return;
+    setState(() => _restartingBackend = true);
+    try {
+      final status = await ref.read(localBackendProvider).ensureRunning();
+      if (!mounted) return;
+      if (status.isRunning) {
+        _showMessage(status.owned ? '本机后端已由桌面应用启动' : '已连接到正在运行的本机后端');
+      } else {
+        _showMessage('本机后端启动失败：${status.message ?? '未知错误'}');
+      }
+    } finally {
+      if (mounted) setState(() => _restartingBackend = false);
+    }
+  }
+
+  /// One-tap local mode: detect/bind the local backend process, wait for it to
+  /// become reachable, then pair automatically with the loopback token.
+  Future<void> _launchLocal() async {
+    if (_pairingLocal || _restartingBackend) return;
+    setState(() => _pairingLocal = true);
+    ref.read(connectionStatusProvider.notifier).markChecking();
+    try {
+      final status = await ref.read(localBackendProvider).ensureRunning();
+      if (!mounted) return;
+      if (!status.isRunning) {
+        final message = status.message ?? '本机后端未能启动';
+        ref.read(connectionStatusProvider.notifier).markFailure(message);
+        _showMessage('本机后端启动失败：$message');
+        return;
+      }
+      final pairing = await ref.read(localDiscoveryProvider).discover();
+      final candidate = AppConfig(baseUrl: normalizeBaseUrl(pairing.serverUrl), readToken: pairing.readToken, mode: AppMode.local);
+      await ref.read(repositoryProvider).validateConfig(candidate);
+      if (!mounted) return;
+      await ref.read(configProvider.notifier).save(candidate);
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markSuccess();
+      _showMessage(status.owned ? '已拉起本机服务并完成配对' : '已连接本机服务，配置已保存');
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markFailure(error.userMessage);
+      _showMessage('一键拉起失败：${error.userMessage}');
+    } catch (error) {
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markFailure(error.toString());
+      _showMessage('一键拉起失败：$error');
+    } finally {
+      if (mounted) setState(() => _pairingLocal = false);
+    }
+  }
+
+  Future<void> _clearLocal() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('断开本机连接'),
+        content: const Text('将删除本机安全存储中的本机地址与 Read Token（不会删除电脑上的本机数据与云端配置）。'),
+        actions: <Widget>[
+          TextButton(key: const ValueKey<String>('dialog-cancel'), onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
+          FilledButton(key: const ValueKey<String>('dialog-confirm'), onPressed: () => Navigator.of(context).pop(true), child: const Text('断开')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await ref.read(configProvider.notifier).clearLocal();
+    if (!mounted) return;
+    ref.read(connectionStatusProvider.notifier).reset();
+    _showMessage('已断开本机连接');
+  }
+
   Future<void> _syncNow() async {
+    final isLocal = ref.read(configProvider).value?.isLocal ?? false;
     setState(() => _syncing = true);
     ref.invalidate(todaySummaryProvider);
     ref.invalidate(todayHeatmapProvider);
@@ -132,7 +254,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ref.invalidate(catalogProvider);
     try {
       await ref.read(devicesProvider.future);
-      _showMessage('已触发手动同步');
+      _showMessage(isLocal ? '已刷新本机数据' : '已触发手动同步');
     } catch (error) {
       _showMessage('同步失败：${asApiException(error).userMessage}');
     } finally {
@@ -178,7 +300,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     });
     final configAsync = ref.watch(configProvider);
     final config = configAsync.value;
+    final profiles = ref.watch(configProfilesProvider).value ?? ConfigProfiles.empty;
+    final activeMode = config?.mode ?? AppMode.cloud;
     final connection = ref.watch(connectionStatusProvider);
+    final localBackend = ref.watch(localBackendProvider);
     final range = ref.watch(rangeProvider);
     final catalogAsync = ref.watch(catalogProvider);
     final themeState = ref.watch(themeProvider);
@@ -207,6 +332,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ],
           ),
           const SizedBox(height: 14),
+          _SettingsModeCard(
+            mode: activeMode,
+            hasLocal: profiles.hasLocal,
+            hasCloud: profiles.hasCloud,
+            busy: _switchingMode,
+            onSelect: _switchMode,
+          ),
+          const SizedBox(height: 12),
+          if (activeMode == AppMode.local)
+            ValueListenableBuilder<LocalBackendStatus>(
+              valueListenable: localBackend,
+              builder: (context, backendStatus, _) => _SettingsLocalConnectionCard(
+                config: config,
+                connection: connection,
+                busy: _pairingLocal,
+                backend: backendStatus,
+                restartingBackend: _restartingBackend,
+                onPair: _pairLocal,
+                onLaunchLocal: _launchLocal,
+                onRestartBackend: _restartLocalBackend,
+                onClear: _clearLocal,
+              ),
+            )
+          else
           GlassCard(
             key: const ValueKey<String>('settings-connection'),
             tier: GlassTier.hero,
@@ -477,7 +626,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     onPressed: _syncing ? null : _syncNow,
                     style: FilledButton.styleFrom(minimumSize: const Size(44, 46), padding: const EdgeInsets.symmetric(vertical: 12)),
                     icon: _syncing ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync_rounded, size: 18),
-                    label: const Text('手动同步云端数据'),
+                    label: Text(activeMode == AppMode.local ? '刷新本机数据' : '手动同步云端数据'),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -497,6 +646,240 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           const SizedBox(height: 16),
           Center(
             child: Text('TokenPulse · 只读访问 · App Group ${AppConstants.appGroupId}', style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontSize: 10.5)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Segmented switch between the cloud profile and the zero-deployment local
+/// profile. Both profiles stay saved, switching only changes the active mode.
+class _SettingsModeCard extends StatelessWidget {
+  const _SettingsModeCard({required this.mode, required this.hasLocal, required this.hasCloud, required this.busy, required this.onSelect});
+
+  final AppMode mode;
+  final bool hasLocal;
+  final bool hasCloud;
+  final bool busy;
+  final ValueChanged<AppMode> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return GlassCard(
+      key: const ValueKey<String>('settings-mode'),
+      tier: GlassTier.inset,
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const SectionHeader(title: '数据来源', subtitle: '本机零部署或云端同步，两套配置同时保存，可随时切换', padding: EdgeInsets.zero),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _ModeOption(
+                  key: const ValueKey<String>('settings-mode-local'),
+                  icon: Icons.computer_rounded,
+                  label: '本机模式',
+                  selected: mode == AppMode.local,
+                  onTap: busy ? null : () => onSelect(AppMode.local),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _ModeOption(
+                  key: const ValueKey<String>('settings-mode-cloud'),
+                  icon: Icons.cloud_outlined,
+                  label: '云端模式',
+                  selected: mode == AppMode.cloud,
+                  onTap: busy ? null : () => onSelect(AppMode.cloud),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '本机：${hasLocal ? '已配对' : '未配对'} · 云端：${hasCloud ? '已配置' : '未配置'}',
+            style: context.texts.labelSmall?.copyWith(color: palette.onMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeOption extends StatelessWidget {
+  const _ModeOption({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final foreground = selected ? palette.accent : palette.onMuted;
+    return Material(
+      color: selected ? palette.accent.withValues(alpha: 0.14) : palette.insetFill,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: selected ? palette.accent.withValues(alpha: 0.55) : palette.hairline),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 16, color: foreground),
+              const SizedBox(width: 6),
+              Text(label, style: context.texts.labelSmall?.copyWith(color: foreground, fontWeight: FontWeight.w700, fontSize: 12.5)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Zero-deployment local mode: one tap discovers the engine running on this
+/// computer and stores its Read Token in secure storage.
+class _SettingsLocalConnectionCard extends StatelessWidget {
+  const _SettingsLocalConnectionCard({
+    required this.config,
+    required this.connection,
+    required this.busy,
+    required this.backend,
+    required this.restartingBackend,
+    required this.onPair,
+    required this.onLaunchLocal,
+    required this.onRestartBackend,
+    required this.onClear,
+  });
+
+  final AppConfig? config;
+  final ConnectionStatus connection;
+  final bool busy;
+  final LocalBackendStatus backend;
+  final bool restartingBackend;
+  final VoidCallback onPair;
+  final VoidCallback onLaunchLocal;
+  final VoidCallback onRestartBackend;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final current = config;
+    final local = current != null && current.isLocal && current.isConfigured ? current : null;
+    return GlassCard(
+      key: const ValueKey<String>('settings-local-connection'),
+      tier: GlassTier.hero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const SectionHeader(title: '本机连接', subtitle: '零部署：电脑上运行 token-pulse local 后，在下方自动发现本机服务', padding: EdgeInsets.zero),
+          const SizedBox(height: 12),
+          if (local != null && connection.ok == true)
+            SettingsConnectionStatusLine(icon: Icons.verified_rounded, color: palette.success, text: '本机服务连接正常 · 已校验本机 Read Token')
+          else if (connection.checking)
+            SettingsConnectionStatusLine(icon: Icons.sync_rounded, color: palette.accent, text: '正在发现本机服务…', pulse: true)
+          else if (connection.ok == false)
+            SettingsConnectionStatusLine(icon: Icons.error_outline_rounded, color: palette.danger, text: '连接失败：${connection.message ?? '未知错误'}')
+          else if (local != null)
+            SettingsConnectionStatusLine(icon: Icons.computer_rounded, color: palette.success, text: '本机模式已配对 · 点击“自动发现本机服务”可重新校验')
+          else
+            SettingsConnectionStatusLine(icon: Icons.computer_rounded, color: palette.warning, text: '尚未连接本机服务，请在电脑上启动 token-pulse local 后点击“自动发现本机服务”'),
+          if (backend.available) ...<Widget>[
+            const SizedBox(height: 8),
+            if (backend.isRunning)
+              SettingsConnectionStatusLine(
+                icon: Icons.desktop_windows_rounded,
+                color: palette.success,
+                text: backend.owned ? '桌面应用已启动并守护本机后端（127.0.0.1:${backend.port ?? 8787}）' : '已连接到正在运行的本机后端（127.0.0.1:${backend.port ?? 8787}）',
+              )
+            else if (backend.isBusy)
+              const SettingsConnectionStatusLine(icon: Icons.sync_rounded, color: Colors.blueAccent, text: '正在启动本机后端…', pulse: true)
+            else if (backend.state == LocalBackendState.failed)
+              SettingsConnectionStatusLine(icon: Icons.error_outline_rounded, color: palette.danger, text: '本机后端启动失败：${backend.message ?? '未知错误'}')
+            else
+              SettingsConnectionStatusLine(icon: Icons.desktop_access_disabled_rounded, color: palette.warning, text: '本机后端已停止'),
+          ],
+          if (local != null) ...<Widget>[
+            const SizedBox(height: 10),
+            SettingsCurrentEndpoint(baseUrl: local.baseUrl, readToken: local.readToken),
+          ],
+          const SizedBox(height: 14),
+          if (backend.available) ...<Widget>[
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const ValueKey<String>('settings-launch-local'),
+                onPressed: busy || restartingBackend ? null : onLaunchLocal,
+                style: FilledButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(vertical: 13)),
+                icon: busy
+                    ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.onPrimary))
+                    : const Icon(Icons.rocket_launch_rounded, size: 18),
+                label: Text(busy ? '正在拉起本机服务…' : '一键拉起本机服务'),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: FilledButton.icon(
+                  key: const ValueKey<String>('settings-pair-local'),
+                  onPressed: busy ? null : onPair,
+                  style: FilledButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(vertical: 13)),
+                  icon: busy
+                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.onPrimary))
+                      : const Icon(Icons.wifi_find_rounded, size: 18),
+                  label: Text(busy ? '正在发现…' : '自动发现本机服务'),
+                ),
+              ),
+              if (local != null) ...<Widget>[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  key: const ValueKey<String>('settings-clear-local-connection'),
+                  onPressed: busy ? null : onClear,
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13)),
+                  child: const Text('断开本机'),
+                ),
+              ],
+            ],
+          ),
+          if (backend.available && (backend.state == LocalBackendState.failed || backend.state == LocalBackendState.idle)) ...<Widget>[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey<String>('settings-restart-local-backend'),
+                onPressed: busy || restartingBackend ? null : onRestartBackend,
+                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                label: Text(restartingBackend ? '正在启动…' : '重新启动本机后端'),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              Icon(Icons.shield_outlined, size: 12, color: palette.onMuted),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  '本机数据仅保存在当前电脑（~/.token-pulse/local），不调用厂商接口；手机远程查看请使用云端模式',
+                  style: context.texts.labelSmall?.copyWith(color: palette.onMuted),
+                ),
+              ),
+            ],
           ),
         ],
       ),

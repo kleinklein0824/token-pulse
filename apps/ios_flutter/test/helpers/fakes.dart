@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:riverpod/misc.dart' show Override;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:token_pulse/core/errors/api_exception.dart';
 import 'package:token_pulse/core/network/sse.dart';
 import 'package:token_pulse/core/storage/config_store.dart';
 import 'package:token_pulse/data/cache/snapshot_cache.dart';
@@ -15,16 +17,27 @@ import 'package:token_pulse/data/repository.dart';
 import 'package:token_pulse/providers/core_providers.dart';
 import 'package:token_pulse/providers/live_stream_provider.dart';
 import 'package:token_pulse/services/widget_bridge.dart';
+import 'package:token_pulse/services/local_discovery.dart';
+import 'package:token_pulse/services/local_backend.dart';
 
 import 'fixtures.dart';
 
 /// In-memory [ConfigStore] standing in for the Keychain in tests.
 class InMemoryConfigStore implements ConfigStore {
-  InMemoryConfigStore([this.value = const AppConfig()]);
+  InMemoryConfigStore([AppConfig initial = const AppConfig()])
+      : value = initial,
+        _profiles = ConfigProfiles(
+          cloud: initial.isLocal ? AppConfig.empty : AppConfig(baseUrl: initial.baseUrl, readToken: initial.readToken),
+          local: initial.isLocal
+              ? AppConfig(baseUrl: initial.baseUrl, readToken: initial.readToken, mode: AppMode.local)
+              : const AppConfig(mode: AppMode.local),
+          mode: initial.mode,
+        );
 
   AppConfig value;
   int writes = 0;
   int clears = 0;
+  ConfigProfiles _profiles;
 
   @override
   Future<AppConfig> read() async => value;
@@ -33,12 +46,55 @@ class InMemoryConfigStore implements ConfigStore {
   Future<void> write(AppConfig config) async {
     writes++;
     value = config;
+    _profiles = config.isLocal
+        ? _profiles.copyWith(local: AppConfig(baseUrl: config.baseUrl, readToken: config.readToken, mode: AppMode.local), mode: AppMode.local)
+        : _profiles.copyWith(cloud: AppConfig(baseUrl: config.baseUrl, readToken: config.readToken), mode: AppMode.cloud);
   }
 
   @override
   Future<void> clear() async {
     clears++;
-    value = const AppConfig();
+    _profiles = ConfigProfiles(cloud: AppConfig.empty, local: _profiles.local, mode: _profiles.mode);
+    value = _profiles.active;
+  }
+
+  @override
+  Future<ConfigProfiles> readProfiles() async => _profiles;
+
+  @override
+  Future<void> writeProfiles(ConfigProfiles profiles) async {
+    writes++;
+    _profiles = profiles;
+    value = profiles.active;
+  }
+}
+
+/// Test double for [LocalDiscovery]; set [pairing] to simulate a running
+/// `token-pulse local` instance and [error] to simulate discovery failure.
+class FakeLocalDiscovery implements LocalDiscovery {
+  FakeLocalDiscovery({this.pairing, this.error});
+
+  LocalPairing? pairing;
+  Object? error;
+  int calls = 0;
+
+  @override
+  List<String> get candidates => const <String>[];
+
+  @override
+  Future<LocalPairing> discover() async {
+    calls++;
+    final failure = error;
+    if (failure != null) throw failure;
+    final found = pairing;
+    if (found == null) {
+      throw const ApiException(
+        code: 'local_unavailable',
+        message: '未发现本机服务：请先在电脑上运行 token-pulse local（默认 http://127.0.0.1:8787），再点击“自动发现本机服务”',
+        kind: ApiErrorKind.configuration,
+      );
+    }
+    return found;
   }
 }
 
@@ -48,6 +104,41 @@ class FakeWidgetBridge implements WidgetBridge {
   @override
   Future<void> sync(WidgetSnapshot snapshot) async {
     snapshots.add(snapshot);
+  }
+}
+
+/// Test double for the desktop local backend supervisor.
+class FakeLocalBackendSupervisor extends ChangeNotifier implements LocalBackendSupervisor {
+  FakeLocalBackendSupervisor({LocalBackendStatus? initial, LocalBackendStatus? result})
+      : _status = initial ?? const LocalBackendStatus(state: LocalBackendState.idle),
+        _result = result ?? const LocalBackendStatus(state: LocalBackendState.running, owned: true, port: 8787);
+
+  LocalBackendStatus _status;
+  LocalBackendStatus _result;
+  int ensureRunningCalls = 0;
+  int shutdownCalls = 0;
+
+  @override
+  LocalBackendStatus get status => _status;
+
+  @override
+  LocalBackendStatus get value => _status;
+
+  void setResult(LocalBackendStatus result) => _result = result;
+
+  @override
+  Future<LocalBackendStatus> ensureRunning() async {
+    ensureRunningCalls++;
+    _status = _result;
+    notifyListeners();
+    return _status;
+  }
+
+  @override
+  Future<void> shutdown() async {
+    shutdownCalls++;
+    _status = const LocalBackendStatus(state: LocalBackendState.idle);
+    notifyListeners();
   }
 }
 
@@ -255,6 +346,8 @@ List<Override> testOverrides({
   FakeWidgetBridge? bridge,
   InMemoryConfigStore? configStore,
   Stream<LiveEvent>? liveEvents,
+  LocalDiscovery? localDiscovery,
+  LocalBackendSupervisor? localBackend,
 }) =>
     <Override>[
       sharedPreferencesProvider.overrideWithValue(prefs),
@@ -262,4 +355,6 @@ List<Override> testOverrides({
       repositoryProvider.overrideWithValue(repository),
       widgetBridgeProvider.overrideWithValue(bridge ?? FakeWidgetBridge()),
       liveEventsProvider.overrideWith((ref) => liveEvents ?? const Stream<LiveEvent>.empty()),
+      localDiscoveryProvider.overrideWithValue(localDiscovery ?? FakeLocalDiscovery()),
+      localBackendProvider.overrideWithValue(localBackend ?? NoopLocalBackendSupervisor()),
     ];

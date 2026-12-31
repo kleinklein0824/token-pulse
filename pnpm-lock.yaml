@@ -17,6 +17,12 @@ importers:
 
   packages/collector:
     dependencies:
+      '@hono/node-server':
+        specifier: ^2.2.0
+        version: 2.2.0(hono@5.0.7)
+      '@token-pulse/server':
+        specifier: workspace:*
+        version: link:../server
       '@token-pulse/shared':
         specifier: workspace:*
         version: link:../shared

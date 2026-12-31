@@ -230,7 +230,11 @@ class Repository {
   /// when the Read Token is rejected.
   Future<void> validateConfig(AppConfig config) async {
     if (!config.isConfigured) {
-      throw const ApiException(code: 'not_configured', message: '尚未配置云端服务地址与 Read Token', kind: ApiErrorKind.configuration);
+      throw ApiException(
+        code: 'not_configured',
+        message: config.isLocal ? '尚未连接本机服务，请在设置中自动发现本机服务' : '尚未配置云端服务地址与 Read Token',
+        kind: ApiErrorKind.configuration,
+      );
     }
     final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: '/devices');
     _parse(json, DevicesResponse.fromJson);
@@ -242,7 +246,11 @@ class Repository {
   Future<AppConfig> _requireConfig() async {
     final config = await _configStore.read();
     if (!config.isConfigured) {
-      throw const ApiException(code: 'not_configured', message: '尚未配置云端服务地址与 Read Token', kind: ApiErrorKind.configuration);
+      throw ApiException(
+        code: 'not_configured',
+        message: config.isLocal ? '尚未连接本机服务，请在设置中自动发现本机服务' : '尚未配置云端服务地址与 Read Token',
+        kind: ApiErrorKind.configuration,
+      );
     }
     return config;
   }

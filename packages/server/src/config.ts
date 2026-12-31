@@ -13,6 +13,10 @@ export interface ServerConfig {
   corsOrigin: string | null;
   ingestRenormalize: boolean;
   nodeEnv: string;
+  /** Optional directory with a built dashboard (Flutter web) to serve on non-API paths. */
+  webRoot?: string | null;
+  /** Enables the loopback-only local pairing endpoint (used by `token-pulse local`). */
+  localMode?: boolean;
 }
 
 function parsePort(raw: string | undefined): number {
@@ -31,6 +35,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
   const databasePath = env.DATABASE_PATH?.trim() || path.resolve(process.cwd(), 'data', 'tokenpulse.sqlite');
   const cors = env.CORS_ORIGIN?.trim();
+  const webRoot = (env.WEB_ROOT ?? env.TOKEN_PULSE_WEB_DIR ?? '').trim();
   return {
     port: parsePort(env.PORT),
     host: env.HOST?.trim() || '0.0.0.0',
@@ -39,6 +44,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     corsOrigin: cors ? cors : null,
     ingestRenormalize: (env.INGEST_RENORMALIZE ?? 'on').toLowerCase() !== 'off',
     nodeEnv: env.NODE_ENV ?? 'development',
+    webRoot: webRoot ? path.resolve(webRoot) : null,
+    localMode: env.TOKEN_PULSE_LOCAL_MODE === '1',
   };
 }
 

@@ -76,6 +76,15 @@ flutter run -d windows
 - 在 VSCode 中选择 `TokenPulse · Windows 桌面` 配置再按 F5；或直接运行已构建的 `build/windows/x64/runner/Debug/token_pulse.exe`。
 - 本地服务端监听 `http://127.0.0.1:8787` 时，App 设置页的云端地址填 `http://127.0.0.1:8787` 即可（Windows 桌面端不受 iOS ATS 与本地网络权限弹窗限制）。
 
+### 本机模式（零部署）与桌面一键启动
+
+- 电脑上先构建仓库（`pnpm build`），再运行 `node packages/collector/dist/cli.js local`（或 `pnpm local`）：同一进程启动仅监听 `127.0.0.1:8787` 的本机 Server、SQLite 与 Collector 扫描循环，自动生成本机 Token 并托管 `build/web` 看板（详见仓库根 `README.md` 的「零部署本机模式」）。
+- 默认纯本机；若本机已有云端模式生成的 `~/.token-pulse/config.json`、`local.json` 保存过同步目标，或设置了 `TOKEN_PULSE_CLOUD_SYNC_URL` / `TOKEN_PULSE_CLOUD_SYNC_TOKEN`，`token-pulse local` 会自动进入混合同步：本机 SQLite 仍是主存储，事件按 `event_id` 幂等补传到云端，断网时保留待传并在后续轮次重试，云端 Catalog 版本更高时会回写本机；云端故障不影响本机看板。也可用 `--cloud-url` / `--cloud-token` 显式指定（保存到 `local.json`），或用 `--no-cloud-sync` 在本次启动强制纯本机。桌面应用自动拉起后端时不带额外参数，因此已有云端配置的电脑会默认启用混合同步。
+- **Windows 桌面应用**启动时会自动识别启动依赖（Node.js 按 `TOKEN_PULSE_NODE` → PATH → 常见安装目录查找），并探测、拉起本机后端（仓库中的 `packages/collector/dist/cli.js local --no-open --port 8787`，可用 `TOKEN_PULSE_LOCAL_CLI` 指定 CLI，或把 `cli.js` 放进可执行文件旁 `local-backend/`，或让 PATH 中有 `token-pulse`）。后端已运行则直接复用、不重复启动；每 10 秒守护一次，后端意外退出会自动重启；退出应用时仅关闭由自己启动的后端（CLI 通过 `--parent-pid` 感知父进程退出后自动结束）。
+- 在 **设置与设备 → 数据来源** 切换「本机模式 / 云端模式」：两套配置同时保存、互不覆盖。本机模式下点击「一键拉起本机服务」即自动拉起/复用本机后端并完成配对与校验；也可点击「自动发现本机服务」调用本机 `GET /api/v1/local/pair` 自动取得地址与只读 Token 并校验（Web 页面走同源，Windows 访问 `http://127.0.0.1:8787`）；后端连接状态行显示「桌面应用已启动并守护本机后端（127.0.0.1:8787）」或「已连接到正在运行的本机后端」。
+- 纯本机模式下数据只在当前电脑可见；手机远程查看可开启混合同步后切到云端配置档，或自行在同一局域网把本机端口经反向代理暴露给手机。
+- 构建提示：Windows 桌面构建（CMake/MSBuild）对含中文的工作区路径可能报 `Unable to read file ... app.dill` 编码错误；将仓库放到纯 ASCII 路径，或用 `New-Item -ItemType Junction -Path C:\tp-build -Target <仓库路径>` 建立 ASCII 目录联接后在该目录构建即可。
+
 ## 连接 Phase 1 的 seed-mock 服务
 
 1. 在仓库根目录安装依赖并启动服务端（需要 Node.js ≥ 20 与 pnpm；`TOKEN_PULSE_ADMIN_KEY` 必填，请自行生成足够长的随机串）：

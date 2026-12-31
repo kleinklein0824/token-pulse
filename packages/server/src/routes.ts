@@ -63,7 +63,9 @@ import type { AppDb } from './db/client.js';
 import { ingestLog, usageEvents } from './db/schema.js';
 import type { UsageEventRow } from './db/schema.js';
 import { ApiError, errorResponseBody, handleError, zodIssueDetails } from './errors.js';
+import { isAllowedLocalOrigin, isLoopbackAddress } from './local-pair.js';
 import type { SseHub } from './sse.js';
+import { readStaticAsset } from './web-static.js';
 import {
   addDays,
   buildFilterSql,
@@ -76,12 +78,23 @@ import {
   tzModifier,
 } from './time.js';
 
+/** Pairing payload returned only to loopback clients of a local-mode server. */
+export interface LocalPairInfo {
+  server_url: string;
+  read_token: string;
+  device_name?: string | null;
+}
+
+/** Read the current pairing payload; null while the local engine is still starting. */
+export type LocalPairProvider = () => LocalPairInfo | null;
+
 export interface RouteDeps {
   db: AppDb;
   sqlite: Database;
   config: ServerConfig;
   hub: SseHub;
   now: () => Date;
+  localPair?: LocalPairProvider;
 }
 
 const MAX_INGEST_BYTES = 8 * 1024 * 1024;
@@ -176,6 +189,7 @@ const ROUTE_METHODS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/api\/v1\/admin\/tokens$/ },
   { method: 'POST', pattern: /^\/api\/v1\/admin\/tokens$/ },
   { method: 'DELETE', pattern: /^\/api\/v1\/admin\/tokens\/[^/]+$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/local\/pair$/ },
   { method: 'GET', pattern: /^\/api\/v1\/stream\/live$/ },
 ];
 
@@ -239,6 +253,31 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
   app.get('/health', (c) => {
     return c.json({ ok: true, name: 'token-pulse', version: '0.1.0', time: deps.now().toISOString() });
   });
+
+  if (deps.localPair) {
+    app.get('/api/v1/local/pair', (c) => {
+      const info = deps.localPair?.();
+      if (!info) {
+        return c.json(errorResponseBody('not_found', 'Not found'), 404);
+      }
+      const env = c.env as unknown as { incoming?: { socket?: { remoteAddress?: string | null } } } | undefined;
+      const remoteAddress = env?.incoming?.socket?.remoteAddress ?? '';
+      if (!isLoopbackAddress(remoteAddress)) {
+        throw new ApiError(403, 'forbidden', 'Local pairing is only available from this computer');
+      }
+      if (!isAllowedLocalOrigin(c.req.header('origin'))) {
+        throw new ApiError(403, 'forbidden', 'Local pairing is only available to local pages');
+      }
+      c.header('Cache-Control', 'no-store');
+      return c.json({
+        ok: true,
+        mode: 'local',
+        server_url: info.server_url,
+        read_token: info.read_token,
+        device_name: info.device_name ?? null,
+      });
+    });
+  }
 
   app.post('/api/v1/ingest/batch', async (c) => {
     const startedAt = Date.now();
@@ -988,6 +1027,24 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     if (methods.length > 0 && !methods.includes(c.req.method)) {
       c.header('Allow', methods.join(', '));
       return c.json(errorResponseBody('method_not_allowed', 'Method not allowed'), 405);
+    }
+    const webRoot = deps.config.webRoot ?? null;
+    const method = c.req.method;
+    if (
+      webRoot &&
+      (method === 'GET' || method === 'HEAD') &&
+      !c.req.path.startsWith('/api/') &&
+      c.req.path !== '/health'
+    ) {
+      const asset = readStaticAsset(webRoot, c.req.path);
+      if (asset) {
+        const headers = new Headers({
+          'Content-Type': asset.contentType,
+          'Cache-Control': asset.cacheControl,
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return new Response(method === 'HEAD' ? null : new Uint8Array(asset.body), { status: 200, headers });
+      }
     }
     return c.json(errorResponseBody('not_found', 'Not found'), 404);
   });

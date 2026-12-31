@@ -224,6 +224,60 @@ Web 端 SSE 使用浏览器 `EventSource`，只读 Token 以 `?token=` 查询参
 
 > **Flutter 应用只是只读看板，本身不扫描本机 Harness 日志。** `flutter run` 只是启动界面，必须连接一个 Server（本地或云端）才能看到数据；本地电脑的 Token 采集由 Collector 完成。**不买云服务器也能本地预览**：按上面步骤 2–4 在本机启动 Server 与 Collector，再用 `flutter run -d chrome` / `-d windows`，在 Settings 填 `http://127.0.0.1:8787` 与本地签发的 Read Token 即可看到本机实时用量。手机在外网查看时才需要部署云端（见下方「阿里云 + 宝塔面板部署」）。
 
+## 零部署本机模式（token-pulse local）
+
+同一套 Collector 与 Server 内核，增加一种「本机模式」运行形态：**一条命令同时启动本机 Server、SQLite 与 Collector 扫描循环**，无需云服务器、无需手写 `init`、无需手动创建 Token，打开看板即可看到本机真实用量。已部署的云端包与纯云端用法完全不受影响。
+
+```bash
+# 仓库根目录；在此之前已执行 pnpm install 与 pnpm build
+node packages/collector/dist/cli.js local          # 或 pnpm local
+# 常用参数：
+#   --port 8799          指定本机端口（默认 8787，0 为自动分配）
+#   --interval 30        采集间隔秒数（默认 30）
+#   --web-dir <dir>      指定 Flutter Web 构建产物目录
+#   --no-open            不自动打开浏览器
+#   --no-web             只提供 API，不托管 Web 看板
+#   --once --json        只扫描并同步一轮后退出（脚本/排障用）
+#   --cloud-url <url> --cloud-token <tp_dev_...>
+#                        启用混合同步：本机仍是主库，事件/心跳/目录变更异步镜像到云端
+#   --no-cloud-sync      本次启动强制纯本机，不向任何远端发送数据
+```
+
+启动后：
+
+- **只监听 `127.0.0.1`**，不对外网开放；数据、Token、SQLite 全部放在 `~/.token-pulse/local/`（可用 `TOKEN_PULSE_HOME` 或 `--config <目录>` 隔离到其它目录，与云端模式的 `~/.token-pulse/` 互不影响）。
+- 首次启动**自动生成并保存**设备标识与本机只读/设备 Token 到 `local.json`（文件权限 0600；终端只显示脱敏 Token），重启复用已有身份与 Token，无需 `init` 与 `create-token.sh`。
+- 自动托管 Flutter Web 看板的构建产物（默认探测 `apps/ios_flutter/build/web`；在 `apps/ios_flutter` 执行 `flutter build web --release` 生成），打开 `http://127.0.0.1:8787` 即为看板，SPA 深链（如 `/settings`）会回退到 `index.html`；找不到构建产物时只提供 API 并给出提示，可用 `--web-dir` 指定。
+- 启动后默认调用系统浏览器打开看板；`Ctrl+C` 优雅关闭本机服务与扫描循环。
+- **本机配对接口** `GET /api/v1/local/pair`：仅当请求来源地址是环回地址且 `Origin` 缺失或为本地页面（`http(s)://localhost|127.0.0.1|::1`）时才返回本机地址与只读 Token，其它来源一律 `403`；响应 `Cache-Control: no-store`。该接口只在本机模式下存在。
+- 扫描顺序、增量游标、去重、脱敏、厂商本地推断与定价口径与云端模式完全一致；仍然**不调用任何厂商接口**，不采集订阅额度或余额。
+
+### 混合同步（本机为主库，云端可选）
+
+默认不配置同步目标时就是纯本机模式，终端启动行显示 `cloud sync: off`，事件不会离开这台电脑。满足以下任一条件时自动进入混合同步（终端显示 `hybrid mode`）：
+
+- **显式指定**：`--cloud-url <云端地址> --cloud-token <设备 Token>`（两者必须同时给；设备 Token 用云端 `init` / `create-token.sh` 或管理接口创建），目标会写入 `local.json` 供下次复用。
+- **环境变量**：`TOKEN_PULSE_CLOUD_SYNC_URL` 与 `TOKEN_PULSE_CLOUD_SYNC_TOKEN`（可选 `TOKEN_PULSE_CLOUD_SYNC_DEVICE_ID`、`TOKEN_PULSE_CLOUD_SYNC_DEVICE_NAME`）。
+- **已保存目标**：`local.json` 中记录过 `cloud_sync`。
+- **已有云端配置**：基础数据目录存在云端模式生成的 `config.json`（默认 `~/.token-pulse/config.json`），自动复用其中的 `server_url`、`device_token`、`device_id`、`device_name`（与 `TOKEN_PULSE_HOME` / `--config` 隔离目录配合即可指向另一份配置）。
+
+探测优先级为：命令行参数 > 环境变量 > `local.json` 已保存目标 > 云端 `config.json` > 无。`--no-cloud-sync` 只在本次启动关闭同步（不修改 `local.json`，下次不带该参数时仍会按上述规则探测）。
+
+- **本机数据库始终是主存储**：采集先写入本机 `server.sqlite`，看板只读本机 Server；云端不可达、断网或返回 5xx 时，本机采集与看板不受影响。
+- **幂等补传与离线重试**：本机 `local_cloud_sync` 状态表记录每个 `event_id` 的同步状态，按 `event_id` 幂等 POST 到云端 `/api/v1/ingest/batch`；网络失败保留为待传并在下一轮重试（复用 keep-alive 连接被重置时自动重试一次），已同步事件不会重复上传。`--once --json` 的 `cloud_sync` 字段会给出本轮 `inserted / deduplicated / rejected / pending / retries` 等计数。
+- **心跳与 Catalog 回写**：同步器同时向云端上报设备心跳，并比较本机与云端 `config/catalog` 版本；云端版本更高时回写本机 `catalog_config`，下一轮采集与计价直接生效。
+- **无需改动云端**：仍然使用原有 Server 与设备 Token，不新增云端表结构，也不调用任何 AI 厂商接口。
+
+### Flutter 看板的本机 / 云端配置档
+
+Settings 页「数据来源」可在 **本机模式 / 云端模式** 间切换，两套配置同时保存、互不覆盖：
+
+- **本机模式**：电脑上已运行 `token-pulse local` 时，点击「自动发现本机服务」即可自动获取地址与只读 Token 并校验，不需要手动填 URL 和 Token（Web 页面走同源 `/api/v1/local/pair`，Windows 桌面端访问 `http://127.0.0.1:8787/api/v1/local/pair`）。
+- **云端模式**：与原行为一致，填写云端地址与 Read Token。
+- **Windows 桌面应用一键启动**：`flutter run -d windows` 或打包后的桌面应用启动时，会自动识别并绑定启动依赖（Node.js 按 `TOKEN_PULSE_NODE` → PATH → 常见安装目录自动查找），探测并拉起本机后端进程（优先使用仓库中的 `packages/collector/dist/cli.js local --no-open --port 8787`，也可通过环境变量 `TOKEN_PULSE_LOCAL_CLI` 指定 CLI 路径，或把 `cli.js` 放在可执行文件旁 `local-backend/`、把 `token-pulse` 放在 PATH）；`token-pulse local` 在独立 worker 线程里扫描日志，不阻塞本机服务 HTTP 响应；设置页「本机模式」下的「一键拉起本机服务」按钮点击即可自动拉起/复用后端、发现配对并完成校验。应用退出时通过 `--parent-pid` 让后端感知父进程结束并自行退出（实测约 0.8 秒），之后每 10 秒守护一次，后端意外退出会自动重启；已在运行的后端则直接复用、退出时不误杀。本机后端已就绪时不会重复启动。
+
+> **边界**：纯本机模式下数据仅在当前电脑可看；iPhone 无法直接读取电脑日志。需要手机远程查看时，把本机数据同步到已部署的云端（上面的混合同步，Flutter 设置里切到云端配置档即可查看），或把 `token-pulse local` 的后端通过局域网反向代理暴露给手机（默认只监听 `127.0.0.1`）。
+
 ## 云端部署（Docker Compose）
 
 **阿里云 + 宝塔面板用户**可以直接下载/构建一键部署包，按 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md) 上传 zip 后执行 `bash deploy.sh`；下文是通用的手动 `docker compose` 步骤与完整说明。
@@ -422,6 +476,16 @@ journalctl -u token-pulse-collector -f
 - 下载后在 Actions 运行页的 Artifacts 区域获取；这是**未签名** IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号有效期 7 天，需重新签名），有 TrollStore 等环境的设备可直接安装；也可用你自己的开发者证书重签。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费（Free 账号每月 2000 分钟 ≈ 200 分钟 macOS 构建，足够本项目多次打包）。
 
+## GitHub Releases 与版本发布
+
+工作流：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 版本标签自动触发，也在 GitHub 仓库 **Releases** 页面展示。
+
+- 触发方式：`git tag v0.1.0 && git push origin v0.1.0`（后续版本沿用 `vX.Y.Z` 标签）。
+- 流程：`verify-node`（pnpm 安装、构建、类型检查、shared/server/collector 全部测试）→ `build-ipa`（复用 `ios-ipa.yml` 的 Flutter analyze/test/无签名 IPA 打包）→ `build-server-bundle`（Python 生成宝塔部署包并校验内容）→ `publish`（用内置 `gh` 发布 Release 并上传 `TokenPulse-unsigned-<tag>.ipa` 与 `tokenpulse-server-baota-<tag>.zip`）。
+- Release 说明来自 `.github/release-notes/<tag>.md`；没有对应文件时自动生成占位说明。
+- 当前发布：`v0.1.0`（标题 `TokenPulse v0.1.0`），包含零部署本机模式、Flutter 本机/云端配置档、Windows 桌面一键启动、混合同步与更新后的宝塔部署包。
+- 宝塔是否需要重新上传：**不是必须**。本机模式新增路由只在 `token-pulse local` 内注册，已部署的云端 Server 可继续接收上报与混合同步；如需使用新的服务端构建/最新工作区代码，可按部署说明解压新包执行 `bash deploy.sh`（保留 `.env` 与数据卷），无需删除数据。
+
 ## 安全与隐私边界
 
 - 绝不读取系统 Keychain / Credential Manager；不采集或上传 API Key、OAuth Token、Cookie、邮箱。
@@ -482,4 +546,5 @@ token-pulse rescan --json    # 自动停止 daemon → 删除 collector-state.sq
 
 - 仓库已上传至 `https://github.com/kleinklein0824/token-pulse`（`main` 分支）。
 - **仓库名**：`token-pulse`；**描述**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS/Web dashboard with widgets.`
-- `.github/workflows/ios-ipa.yml` 在本地存在，但推送含 workflow 文件需要带 `workflow` 权限的 GitHub Token（细粒度 PAT 需要 Workflows: Read and write；经典 PAT 需要 `workflow` scope）。当前推送凭据缺少该权限，因此工作流尚未出现在远端。二选一启用：在 GitHub 网页 `Actions` → `New workflow` → `set up a workflow yourself`，粘贴本地 `.github/workflows/ios-ipa.yml` 内容并提交；或提供一个含 workflow 权限的 PAT 后重新推送该文件。
+- 工作流文件：`.github/workflows/ios-ipa.yml`（手动 / main 触发的无签名 IPA artifact）、`.github/workflows/release.yml`（`v*` 标签触发的校验 + IPA + 宝塔包 + GitHub Release）。若推送凭据缺少 `workflow` scope，可在 GitHub 网页创建或编辑这两个文件，或使用带 `workflow` 权限的 PAT 推送。
+- 版本号：根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.1.0`，Flutter 应用 `pubspec.yaml` 为 `1.0.0+1`；发布标签使用 `v0.1.0`。

@@ -47,6 +47,34 @@ export { HookInputSchema, HookValidationError, ingestHook } from './hook.js';
 export type { HookInput, IngestHookResult } from './hook.js';
 export { loadCachedCatalog, saveCachedCatalog, refreshCatalog } from './catalog.js';
 export {
+  LOCAL_DIR_NAME,
+  LOCAL_DEFAULT_PORT,
+  LOCAL_HOST,
+  LocalModeError,
+  resolveLocalPaths,
+  detectWebRoot,
+  startLocalSession,
+  startLocalLoop,
+  openLocalDashboard,
+} from './local.js';
+export type { LocalSession, LocalSessionOptions, LocalLoop, LocalLoopOptions, DetectWebRootOptions } from './local.js';
+export {
+  CLOUD_SYNC_ENV,
+  LocalCloudSync,
+  cloudSyncFailure,
+  normalizeCloudSyncConfig,
+  enrichCloudSyncIdentity,
+  resolveCloudSyncConfig,
+} from './local-sync.js';
+export type {
+  CloudSyncConfig,
+  CloudSyncSource,
+  CloudCatalogSyncResult,
+  CloudSyncResult,
+  ResolveCloudSyncInput,
+  LocalCloudSyncOptions,
+} from './local-sync.js';
+export {
   daemonStatus,
   readPidFile,
   isProcessAlive,

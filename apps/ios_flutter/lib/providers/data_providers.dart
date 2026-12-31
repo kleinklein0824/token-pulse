@@ -32,7 +32,16 @@ AppConfig requireConfig(Ref ref) {
     }
     throw _notConfigured;
   }
-  if (!config.isConfigured) throw _notConfigured;
+  if (!config.isConfigured) {
+    if (config.isLocal) {
+      throw const ApiException(
+        code: 'not_configured',
+        message: '尚未连接本机服务，请前往「设置」点击「自动发现本机服务」',
+        kind: ApiErrorKind.configuration,
+      );
+    }
+    throw _notConfigured;
+  }
   return config;
 }
 
