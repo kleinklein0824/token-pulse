@@ -7,6 +7,7 @@ import '../data/models/catalog.dart';
 import '../data/models/devices.dart';
 import '../data/models/harness_overview.dart';
 import '../data/models/heatmap.dart';
+import '../data/models/model_overview.dart';
 import '../data/models/model_vendors.dart';
 import '../data/models/summary.dart';
 import '../data/repository.dart';
@@ -88,6 +89,37 @@ final harnessOverviewProvider = FutureProvider<RepositoryResult<HarnessOverviewR
 });
 
 /// Registered devices (Settings tab + active harness pills).
+/// Exact per-model overview with each model's real vendor split.
+final modelOverviewProvider = FutureProvider<RepositoryResult<ModelOverviewResponse>>((ref) async {
+  requireConfig(ref);
+  final range = ref.watch(rangeProvider);
+  final filters = ref.watch(filtersProvider);
+  final repository = ref.watch(repositoryProvider);
+  return repository.fetchModelOverview(
+    range: range,
+    harness: filters.harness,
+    model: filters.model,
+    vendor: filters.vendor,
+    device: filters.device,
+  );
+});
+
+/// Exact per-vendor overview with each vendor's model split.
+final vendorOverviewProvider = FutureProvider<RepositoryResult<VendorOverviewResponse>>((ref) async {
+  requireConfig(ref);
+  final range = ref.watch(rangeProvider);
+  final filters = ref.watch(filtersProvider);
+  final repository = ref.watch(repositoryProvider);
+  return repository.fetchVendorOverview(
+    range: range,
+    harness: filters.harness,
+    model: filters.model,
+    vendor: filters.vendor,
+    device: filters.device,
+  );
+});
+
+/// Registered devices (Settings tab + active harness pills).
 final devicesProvider = FutureProvider<RepositoryResult<DevicesResponse>>((ref) async {
   requireConfig(ref);
   final repository = ref.watch(repositoryProvider);
@@ -144,7 +176,8 @@ final harnessSummaryProvider = FutureProvider.family<RepositoryResult<SummaryRes
   return repository.fetchSummary(range: query.range, harness: query.harnessId);
 });
 
-/// Canonical model row aggregated from every harness in the overview payload.
+/// Canonical model row with exact vendor/harness attribution from
+/// `/matrix/model-overview`.
 class ModelAggregate {
   const ModelAggregate({
     required this.canonicalModel,
@@ -162,8 +195,7 @@ class ModelAggregate {
   final double estimatedCostUsd;
   final int eventCount;
 
-  /// Vendors seen on harnesses that consumed this model (upper bound; the
-  /// exact vendor breakdown comes from `/matrix/model-vendors`).
+  /// Vendors that actually served this model, from `/matrix/model-overview`.
   final Set<String> vendors;
   final Set<String> harnesses;
 
@@ -171,51 +203,32 @@ class ModelAggregate {
   int get harnessCount => harnesses.length;
 }
 
-class _ModelAccumulator {
-  _ModelAccumulator(this.canonicalModel, this.modelFamily);
-
-  final String canonicalModel;
-  String? modelFamily;
-  int totalTokens = 0;
-  double estimatedCostUsd = 0;
-  int eventCount = 0;
-  final Set<String> vendors = <String>{};
-  final Set<String> harnesses = <String>{};
-
-  ModelAggregate build() => ModelAggregate(
-        canonicalModel: canonicalModel,
-        modelFamily: modelFamily,
-        totalTokens: totalTokens,
-        estimatedCostUsd: estimatedCostUsd,
-        eventCount: eventCount,
-        vendors: Set<String>.unmodifiable(vendors),
-        harnesses: Set<String>.unmodifiable(harnesses),
-      );
-}
-
-/// Deduplicated canonical models derived from `/matrix/harness-overview`.
-List<ModelAggregate> aggregateModelsFromOverview(HarnessOverviewResponse? overview) {
+/// Exact model ranking derived from `/matrix/model-overview` (no upper-bound
+/// vendor attribution from harness totals).
+List<ModelAggregate> aggregateModelsFromModelOverview(ModelOverviewResponse? overview) {
   if (overview == null) return const <ModelAggregate>[];
-  final map = <String, _ModelAccumulator>{};
-  for (final harness in overview.harnesses) {
-    final vendorNames = harness.vendors.map((vendor) => vendor.providerVendor).where((name) => name.isNotEmpty);
-    for (final model in harness.models) {
-      if (model.canonicalModel.isEmpty) continue;
-      final accumulator = map.putIfAbsent(model.canonicalModel, () => _ModelAccumulator(model.canonicalModel, model.modelFamily));
-      accumulator.modelFamily ??= model.modelFamily;
-      accumulator.totalTokens += model.totalTokens;
-      accumulator.estimatedCostUsd += model.estimatedCostUsd;
-      accumulator.eventCount += model.eventCount;
-      accumulator.harnesses.add(harness.harnessId);
-      accumulator.vendors.addAll(vendorNames);
-    }
+  final result = <ModelAggregate>[];
+  for (final model in overview.models) {
+    if (model.canonicalModel.isEmpty) continue;
+    result.add(ModelAggregate(
+      canonicalModel: model.canonicalModel,
+      modelFamily: model.modelFamily,
+      totalTokens: model.totalTokens,
+      estimatedCostUsd: model.estimatedCostUsd,
+      eventCount: model.eventCount,
+      vendors: Set<String>.unmodifiable(model.vendors.map((v) => v.providerVendor).where((name) => name.isNotEmpty)),
+      harnesses: Set<String>.unmodifiable(model.harnesses),
+    ));
   }
-  final result = map.values.map((accumulator) => accumulator.build()).toList()
-    ..sort((a, b) => b.totalTokens.compareTo(a.totalTokens));
+  result.sort((a, b) {
+    final byTokens = b.totalTokens.compareTo(a.totalTokens);
+    if (byTokens != 0) return byTokens;
+    return a.canonicalModel.compareTo(b.canonicalModel);
+  });
   return result;
 }
 
-final modelAggregatesProvider = Provider<List<ModelAggregate>>((ref) => aggregateModelsFromOverview(ref.watch(harnessOverviewProvider).value?.data));
+final modelAggregatesProvider = Provider<List<ModelAggregate>>((ref) => aggregateModelsFromModelOverview(ref.watch(modelOverviewProvider).value?.data));
 
 /// Harnesses ordered by total tokens (descending) for ranking + widget data.
 List<HarnessOverviewItem> rankHarnessesFromOverview(HarnessOverviewResponse? overview) {

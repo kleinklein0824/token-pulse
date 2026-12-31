@@ -10,7 +10,7 @@ TokenPulse 的 iOS 客户端：一个面向个人开发者的 AI Token 计量仪
 | --- | --- |
 | **概览 Overview** | 今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、活跃 Harness 胶囊、GitHub 风格年度热力图。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停。 |
 | **Harnesses** | 调用 `/matrix/harness-overview` 展示各 Harness 消耗排行（Token 占比、成本、Cache 命中、Top 模型/厂商）；点击进入 `/harnesses/:id` 详情：`/summary?harness=` 趋势与缓存、该 Harness 的 models/vendors 分布，以及用 `/matrix/model-vendors` 交叉展示的跨厂商对比。 |
-| **Models × Vendors** | 从 `/matrix/harness-overview` 的 `models` 聚合去重出 canonical_model 索引（总 Token、成本、厂商数、家族）；点击进入 `/models/:canonicalModel` 跨厂商对比矩阵：`/matrix/model-vendors?canonical_model=&range=` 的厂商份额带、堆叠柱状图、Token 占比、Cache 命中率、等效每百万 Token 成本（`effective_cost_per_mtok` 为 null 时显示 `—`）、来源 Harness、`provider_type` 徽标。 |
+| **Models × Vendors** | 默认「按模型统一统计」：调用 `/matrix/model-overview` 展示每个 canonical_model 的总 Token、成本、家族、实际厂商数/Harness 数，并在模型卡片内精确列出该模型用过的各厂商 Token 与占该模型比例；点击模型进入 `/models/:canonicalModel` 跨厂商对比矩阵（`/matrix/model-vendors?canonical_model=&range=`：厂商份额带、堆叠柱状图、Token 占比、Cache 命中率、等效每百万 Token 成本、来源 Harness、`provider_type` 徽标）。切换「按厂商统计」调用 `/matrix/vendor-overview`，展示各厂商总 Token/成本/占比、模型数与 Harness 数，并精确拆出该厂商下各模型的 Token 与占该厂商比例（点模型同样进入矩阵页）。两视角均随 `RangeSelector` 刷新、离线回退缓存快照。 |
 | **设置与设备 Settings & Devices** | 配置云端 URL 与 Read Token（`flutter_secure_storage`，保存前用 `/devices` 校验，可清除/切换）；选择时间范围（today / 7d / 30d）；查看设备在线状态、最后同步/心跳时间、平台、collector 版本、已启用 Harness、30 天事件数；在线编辑 Catalog（`GET/PUT /config/catalog`：exact 别名增删改、新增 canonical_model 定价、编辑默认费率与厂商价格覆盖，保存确认与 409 版本冲突处理，PUT 请求体严格为 `{normalization, pricing}` 并带 `If-Match` 版本号）；手动触发同步与清理本地缓存。 |
 
 ## 环境要求
@@ -121,13 +121,13 @@ apps/ios_flutter/
 │  │  ├─ storage/config_store.dart      AppConfig + SecureConfigStore（flutter_secure_storage）+ URL 规范化
 │  │  └─ theme/                         app_theme.dart（AppPalette 浅 Porcelain Frost / 深 Obsidian Glass / 霓虹黑曜与 ThemeData）、theme_presets.dart（预设、ThemeSpec、调色板派生、JSON 编解码与对比度工具）
 │  ├─ data/                             纯 Dart 层（不 import Flutter）
-│  │  ├─ models/                        Summary / ModelVendors / HarnessOverview / Heatmap / Devices / Catalog 等 fromJson/toJson
+│  │  ├─ models/                        Summary / ModelVendors / ModelOverview / VendorOverview / HarnessOverview / Heatmap / Devices / Catalog 等 fromJson/toJson
 │  │  ├─ cache/snapshot_cache.dart      SharedPreferences 快照缓存（含 fetched_at；不含 Token）
 │  │  └─ repository.dart                调用各端点、成功写缓存、网络失败离线回退并标记 stale、Catalog PUT、配置校验
-│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据、模型聚合、SSE 实时刷新控制、theme_provider（主题状态与 tp_ui_theme 持久化）
+│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据（含 modelOverviewProvider / vendorOverviewProvider）、SSE 实时刷新控制、theme_provider（主题状态与 tp_ui_theme 持久化）
 │  ├─ services/widget_bridge.dart       WidgetSnapshot 构建 + home_widget 写入（App Group）
 │  ├─ router/app_router.dart            GoRouter：StatefulShellRoute 4 Tab + /harnesses/:id + /models/:canonicalModel + /settings/catalog
-│  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card）、harnesses、models、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
+│  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card）、harnesses、models（models_page 双视角 + model_vendor_matrix_page）、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
 │  └─ widgets/                          GlassCard（hero/standard/inset 三档）、TabularNumber、PulseTrace、GaugeRing、ShareBar/StackedShareBar/VendorShareRibbon、StatusPill/PulseDot、GlassSegmentedControl、ThemeButton、DetailHeader、图表与状态视图
 ├─ ios/                                 Flutter iOS 模板 + Runner.entitlements + TokenPulseWidget/ 模板 + WIDGET_SETUP.md
 ├─ web/                                 index.html（品牌启动遮罩、PWA meta）、manifest.json、favicon 与 icons/（由 tool 生成）

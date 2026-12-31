@@ -3,6 +3,7 @@ import 'package:token_pulse/data/models/common.dart';
 import 'package:token_pulse/data/models/devices.dart';
 import 'package:token_pulse/data/models/harness_overview.dart';
 import 'package:token_pulse/data/models/heatmap.dart';
+import 'package:token_pulse/data/models/model_overview.dart';
 import 'package:token_pulse/data/models/model_vendors.dart';
 import 'package:token_pulse/data/models/summary.dart';
 
@@ -279,6 +280,291 @@ Map<String, dynamic> modelVendorsJson({
       'generated_at': kGeneratedAt,
     };
 
+Map<String, dynamic> modelVendorBreakdownJson({
+  required String providerVendor,
+  String providerType = 'official',
+  required int totalTokens,
+  required double tokenShare,
+  List<String> harnesses = const <String>['claude-code'],
+  double? effectiveCostPerMtok,
+  double estimatedCostUsd = 0.1,
+  int eventCount = 1,
+}) =>
+    <String, dynamic>{
+      ...aggregatesJson(
+        totalTokens: totalTokens,
+        estimatedCostUsd: estimatedCostUsd,
+        eventCount: eventCount,
+        cacheHitRate: 0.6,
+      ),
+      'provider_vendor': providerVendor,
+      'provider_type': providerType,
+      'token_share': tokenShare,
+      'effective_cost_per_mtok': effectiveCostPerMtok,
+      'harnesses': harnesses,
+    };
+
+Map<String, dynamic> modelOverviewItemJson({
+  required String canonicalModel,
+  String modelFamily = 'claude',
+  required int totalTokens,
+  required double tokenShare,
+  required double estimatedCostUsd,
+  required int eventCount,
+  required List<Map<String, dynamic>> vendors,
+}) =>
+    <String, dynamic>{
+      ...aggregatesJson(
+        totalTokens: totalTokens,
+        estimatedCostUsd: estimatedCostUsd,
+        eventCount: eventCount,
+        cacheHitRate: 0.62,
+      ),
+      'canonical_model': canonicalModel,
+      'model_family': modelFamily,
+      'token_share': tokenShare,
+      'vendor_count': vendors.length,
+      'vendors': vendors,
+    };
+
+Map<String, dynamic> modelOverviewJson({String preset = 'today'}) => <String, dynamic>{
+      'range': rangeJson(preset: preset),
+      'overall': aggregatesJson(totalTokens: 128000, estimatedCostUsd: 1.23, eventCount: 42),
+      'models': <Map<String, dynamic>>[
+        modelOverviewItemJson(
+          canonicalModel: 'claude-sonnet-4',
+          totalTokens: 74000,
+          tokenShare: 0.5781,
+          estimatedCostUsd: 0.75,
+          eventCount: 21,
+          vendors: <Map<String, dynamic>>[
+            modelVendorBreakdownJson(
+              providerVendor: 'anthropic',
+              providerType: 'official',
+              totalTokens: 50000,
+              tokenShare: 0.6757,
+              harnesses: const <String>['claude-code'],
+              effectiveCostPerMtok: 3.2,
+              estimatedCostUsd: 0.6,
+              eventCount: 12,
+            ),
+            modelVendorBreakdownJson(
+              providerVendor: 'openrouter',
+              providerType: 'aggregator',
+              totalTokens: 24000,
+              tokenShare: 0.3243,
+              harnesses: const <String>['codex'],
+              effectiveCostPerMtok: 2.1,
+              estimatedCostUsd: 0.15,
+              eventCount: 9,
+            ),
+          ],
+        ),
+        modelOverviewItemJson(
+          canonicalModel: 'claude-opus-4',
+          totalTokens: 26800,
+          tokenShare: 0.2094,
+          estimatedCostUsd: 0.3,
+          eventCount: 8,
+          vendors: <Map<String, dynamic>>[
+            modelVendorBreakdownJson(
+              providerVendor: 'anthropic',
+              providerType: 'official',
+              totalTokens: 26800,
+              tokenShare: 1.0,
+              harnesses: const <String>['claude-code'],
+              effectiveCostPerMtok: 4.48,
+              estimatedCostUsd: 0.3,
+              eventCount: 8,
+            ),
+          ],
+        ),
+        modelOverviewItemJson(
+          canonicalModel: 'gpt-5.2',
+          modelFamily: 'gpt',
+          totalTokens: 14400,
+          tokenShare: 0.1125,
+          estimatedCostUsd: 0.1,
+          eventCount: 5,
+          vendors: <Map<String, dynamic>>[
+            modelVendorBreakdownJson(
+              providerVendor: 'openai',
+              providerType: 'official',
+              totalTokens: 14400,
+              tokenShare: 1.0,
+              harnesses: const <String>['codex'],
+              effectiveCostPerMtok: 6.94,
+              estimatedCostUsd: 0.1,
+              eventCount: 5,
+            ),
+          ],
+        ),
+        modelOverviewItemJson(
+          canonicalModel: 'gemini-2.5-pro',
+          modelFamily: 'gemini',
+          totalTokens: 12800,
+          tokenShare: 0.1,
+          estimatedCostUsd: 0.08,
+          eventCount: 8,
+          vendors: <Map<String, dynamic>>[
+            modelVendorBreakdownJson(
+              providerVendor: 'google',
+              providerType: 'official',
+              totalTokens: 12800,
+              tokenShare: 1.0,
+              harnesses: const <String>['gemini-cli'],
+              effectiveCostPerMtok: 6.25,
+              estimatedCostUsd: 0.08,
+              eventCount: 8,
+            ),
+          ],
+        ),
+      ],
+      'generated_at': kGeneratedAt,
+    };
+
+Map<String, dynamic> vendorModelBreakdownJson({
+  required String canonicalModel,
+  String modelFamily = 'claude',
+  required int totalTokens,
+  required double tokenShare,
+  List<String> harnesses = const <String>['claude-code'],
+  double? effectiveCostPerMtok,
+  double estimatedCostUsd = 0.1,
+  int eventCount = 1,
+}) =>
+    <String, dynamic>{
+      ...aggregatesJson(
+        totalTokens: totalTokens,
+        estimatedCostUsd: estimatedCostUsd,
+        eventCount: eventCount,
+        cacheHitRate: 0.6,
+      ),
+      'canonical_model': canonicalModel,
+      'model_family': modelFamily,
+      'token_share': tokenShare,
+      'effective_cost_per_mtok': effectiveCostPerMtok,
+      'harnesses': harnesses,
+    };
+
+Map<String, dynamic> vendorOverviewItemJson({
+  required String providerVendor,
+  String providerType = 'official',
+  required int totalTokens,
+  required double tokenShare,
+  required double estimatedCostUsd,
+  required int eventCount,
+  required List<Map<String, dynamic>> models,
+}) =>
+    <String, dynamic>{
+      ...aggregatesJson(
+        totalTokens: totalTokens,
+        estimatedCostUsd: estimatedCostUsd,
+        eventCount: eventCount,
+        cacheHitRate: 0.62,
+      ),
+      'provider_vendor': providerVendor,
+      'provider_type': providerType,
+      'token_share': tokenShare,
+      'model_count': models.length,
+      'models': models,
+    };
+
+Map<String, dynamic> vendorOverviewJson({String preset = 'today'}) => <String, dynamic>{
+      'range': rangeJson(preset: preset),
+      'overall': aggregatesJson(totalTokens: 128000, estimatedCostUsd: 1.23, eventCount: 42),
+      'vendors': <Map<String, dynamic>>[
+        vendorOverviewItemJson(
+          providerVendor: 'anthropic',
+          providerType: 'official',
+          totalTokens: 76800,
+          tokenShare: 0.6,
+          estimatedCostUsd: 0.9,
+          eventCount: 28,
+          models: <Map<String, dynamic>>[
+            vendorModelBreakdownJson(
+              canonicalModel: 'claude-sonnet-4',
+              totalTokens: 50000,
+              tokenShare: 0.651,
+              harnesses: const <String>['claude-code'],
+              effectiveCostPerMtok: 3.2,
+              estimatedCostUsd: 0.6,
+              eventCount: 12,
+            ),
+            vendorModelBreakdownJson(
+              canonicalModel: 'claude-opus-4',
+              totalTokens: 26800,
+              tokenShare: 0.349,
+              harnesses: const <String>['claude-code'],
+              effectiveCostPerMtok: 4.48,
+              estimatedCostUsd: 0.3,
+              eventCount: 8,
+            ),
+          ],
+        ),
+        vendorOverviewItemJson(
+          providerVendor: 'openrouter',
+          providerType: 'aggregator',
+          totalTokens: 24000,
+          tokenShare: 0.1875,
+          estimatedCostUsd: 0.15,
+          eventCount: 9,
+          models: <Map<String, dynamic>>[
+            vendorModelBreakdownJson(
+              canonicalModel: 'claude-sonnet-4',
+              totalTokens: 24000,
+              tokenShare: 1.0,
+              harnesses: const <String>['codex'],
+              effectiveCostPerMtok: 2.1,
+              estimatedCostUsd: 0.15,
+              eventCount: 9,
+            ),
+          ],
+        ),
+        vendorOverviewItemJson(
+          providerVendor: 'openai',
+          providerType: 'official',
+          totalTokens: 14400,
+          tokenShare: 0.1125,
+          estimatedCostUsd: 0.1,
+          eventCount: 5,
+          models: <Map<String, dynamic>>[
+            vendorModelBreakdownJson(
+              canonicalModel: 'gpt-5.2',
+              modelFamily: 'gpt',
+              totalTokens: 14400,
+              tokenShare: 1.0,
+              harnesses: const <String>['codex'],
+              effectiveCostPerMtok: 6.94,
+              estimatedCostUsd: 0.1,
+              eventCount: 5,
+            ),
+          ],
+        ),
+        vendorOverviewItemJson(
+          providerVendor: 'google',
+          providerType: 'official',
+          totalTokens: 12800,
+          tokenShare: 0.1,
+          estimatedCostUsd: 0.08,
+          eventCount: 8,
+          models: <Map<String, dynamic>>[
+            vendorModelBreakdownJson(
+              canonicalModel: 'gemini-2.5-pro',
+              modelFamily: 'gemini',
+              totalTokens: 12800,
+              tokenShare: 1.0,
+              harnesses: const <String>['gemini-cli'],
+              effectiveCostPerMtok: 6.25,
+              estimatedCostUsd: 0.08,
+              eventCount: 8,
+            ),
+          ],
+        ),
+      ],
+      'generated_at': kGeneratedAt,
+    };
+
 Map<String, dynamic> heatmapJson({int year = 2026}) => <String, dynamic>{
       'year': year,
       'max_tokens': 50000,
@@ -384,6 +670,12 @@ class RepositoryResultFactory {
 
   ModelVendorsResponse modelVendors({String canonicalModel = 'claude-sonnet-4'}) =>
       ModelVendorsResponse.fromJson(modelVendorsJson(canonicalModel: canonicalModel));
+
+  ModelOverviewResponse modelOverview({String preset = 'today'}) =>
+      ModelOverviewResponse.fromJson(modelOverviewJson(preset: preset));
+
+  VendorOverviewResponse vendorOverview({String preset = 'today'}) =>
+      VendorOverviewResponse.fromJson(vendorOverviewJson(preset: preset));
 
   HeatmapResponse heatmap({int year = 2026}) => HeatmapResponse.fromJson(heatmapJson(year: year));
 

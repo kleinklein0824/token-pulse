@@ -584,6 +584,30 @@ describe('antigravity adapter (experimental)', () => {
     expect(h?.degraded).toBe(true);
     expect(h?.warnings).toContain('antigravity protobuf schema mismatch');
   });
+
+  it('reads real-layout usage from top.1.4 and ignores step config limits and metadata field names', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const info = fx.buildAntigravityRealisticDb(ctx.home, FIXED_NOW);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'antigravity' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(1);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    const e = events[0]!;
+    expect(e.raw_model).toBe('gemini-4-hydrogen-high');
+    expect(e.canonical_model).toBe('gemini-4-hydrogen');
+    expect(e.provider_vendor).toBe('google');
+    expect(e.provider_type).toBe('official');
+    expect(e.input_tokens).toBe(2312);
+    expect(e.output_tokens).toBe(3024);
+    expect(e.reasoning_tokens).toBe(12);
+    expect(e.cache_read_tokens).toBe(449452);
+    expect(e.cache_write_tokens).toBe(0);
+    expect(e.total_tokens).toBe(454788);
+    expect(e.event_id).toBe(computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:1:5`));
+    expect(events.some((x) => /trajectory_source|cascade_id|model_enum|last_step_index/.test(String(x.raw_model)))).toBe(false);
+  });
 });
 
 describe('harness registry and custom harnesses', () => {

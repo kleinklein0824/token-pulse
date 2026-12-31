@@ -1055,6 +1055,22 @@ Drizzle schema 与上述表一一对应（`usageEvents`、`devices`、`apiTokens
 - `vendors` 按 `total_tokens` 降序；`vendors[].harnesses` 是该模型在该厂商下出现过的 Harness id 列表（按 Token 降序，去重，仅 id 字符串；各 Harness 的完整指标见 9.5.4 / 采集端看板可用 `GET /summary?model=…&harness=…` 逐项查询）。
 - 整体无数据：`overall` 全 0/`null`，`vendors: []`；`model_family` 未知时为 `null`。
 
+#### 9.5.3.1 `GET /api/v1/matrix/model-overview`（Read Token）→ `ModelOverviewResponse`
+
+**按模型统一统计、再精确拆分到厂商**。查询：`ModelOverviewQuery`（`range、from、to、tz_offset_minutes、harness、model、vendor、device`，全部可选且可多值逗号列表）。返回 `{ range, overall, models, generated_at }`；`models` 按该模型 `total_tokens` 降序，每项为 `ModelOverviewItem extends Aggregates`，额外字段：
+
+- `canonical_model`、`model_family`（未知 `null`）、`token_share`（占 `overall.total_tokens`）、`vendor_count`（该模型实际出现的厂商数）、`vendors: ModelVendorBreakdown[]`（仅包含**该模型**真实出现过的厂商，按该模型下该厂商 Token 降序）。
+- `ModelVendorBreakdown extends Aggregates`：`provider_vendor`、`provider_type`（该模型在该厂商下按 Token 加权的众数类型）、`token_share`（该厂商 Token / 该模型总 Token）、`effective_cost_per_mtok`、`harnesses`（该模型 × 该厂商下出现过的 Harness id）。
+- 守恒：`models[].total_tokens` 之和 = `overall.total_tokens`；每个模型的 `vendors[].total_tokens` 之和 = 该模型 `total_tokens`；同一模型同一厂商的全部 12 个 `Aggregates` 字段与 `GET /matrix/model-vendors?canonical_model=…`（相同过滤）一致。
+
+#### 9.5.3.2 `GET /api/v1/matrix/vendor-overview`（Read Token）→ `VendorOverviewResponse`
+
+**按厂商统计、再精确拆分到模型**。查询：`VendorOverviewQuery`（同 `ModelOverviewQuery`）。返回 `{ range, overall, vendors, generated_at }`；`vendors` 按该厂商 `total_tokens` 降序，每项为 `VendorOverviewItem extends Aggregates`，额外字段：
+
+- `provider_vendor`、`provider_type`（按 Token 加权众数）、`token_share`（占 `overall.total_tokens`）、`model_count`（该厂商实际出现的 canonical_model 数）、`models: VendorModelBreakdown[]`（按该厂商下模型 Token 降序）。
+- `VendorModelBreakdown extends Aggregates`：`canonical_model`、`model_family`（未知 `null`）、`token_share`（该模型 Token / 该厂商总 Token）、`effective_cost_per_mtok`、`harnesses`（该厂商 × 该模型下出现过的 Harness id）。
+- 守恒：`vendors[].total_tokens` 之和 = `overall.total_tokens`；每个厂商的 `models[].total_tokens` 之和 = 该厂商 `total_tokens`。两个 overview 与 `/summary` 在相同过滤与 `range` 下 `overall` 的 12 个字段完全一致；App 的 Models × Vendors Tab 默认使用本接口做双视角切换。
+
 #### 9.5.4 `GET /api/v1/matrix/harness-overview`（Read Token，核心）→ `HarnessOverviewResponse`
 
 查询：`HarnessOverviewQuery`（`range、from、to、tz_offset_minutes、device`）。
@@ -1140,6 +1156,8 @@ data: {"type":"heartbeat","at":"2026-12-31T08:00:15.000Z"}
 | POST | `/api/v1/ingest/batch` | Device | 批量上报（对象体，支持 gzip） |
 | GET | `/api/v1/summary` | Read | 汇总 + daily/hourly 趋势 |
 | GET | `/api/v1/matrix/model-vendors` | Read | model × vendor 对比矩阵 |
+| GET | `/api/v1/matrix/model-overview` | Read | 按模型统一统计 + 每个模型的精确厂商拆分（`vendors[]`） |
+| GET | `/api/v1/matrix/vendor-overview` | Read | 按厂商统计 + 每个厂商的精确模型拆分（`models[]`） |
 | GET | `/api/v1/matrix/harness-overview` | Read | Harness 维度总览 |
 | GET | `/api/v1/heatmap` | Read | 年度热力图（全年 365/366 天） |
 | GET | `/api/v1/config/catalog` | Read / Device | 归一化 + 定价配置（Device Token 只读，供采集器缓存目录） |
@@ -1256,7 +1274,7 @@ export interface HarnessCollector {
 | **opencode** | `tokens.input`→input；`tokens.output + tokens.reasoning`→output；`tokens.reasoning`→reasoning；`tokens.cache.read`→cache_read；`tokens.cache.write`→cache_write | `message.id` 去重；`data.modelID`、`data.providerID`；`session.project_id` 仅哈希；**禁止读取 credential/account 表** |
 | **kimi-code** | `usage.inputOther`→input；`usage.output`→output；`usage.inputCacheRead`→cache_read；`usage.inputCacheCreation`→cache_write | `usage.record` 行；`model`（`Vendor/model` 形式）；`time` 毫秒 → UTC；`profile.bind.modelAlias` 首段推断厂商；`reasoning=0` |
 | **minimax** | `input_tokens`→input；`output_tokens`→output；`cache_read_tokens`→cache_read；`cache_write_tokens`→cache_write；`reasoning_tokens`→reasoning（子集）；`total = input+output+cache_read+cache_write` | 只读 `local_runtime_token_usage` 的 `id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens` 列；**不读 `raw` 列**；`model` 形如 `custom_provider:<alias>/<model>`；`cost_usd` 弃用 |
-| **antigravity**（实验性） | `gen_metadata` / `steps.metadata` 的 `StepUsage` protobuf：tag2→input；tag3（计费总输出）或 tag10（可见输出）+tag9→output；tag4→cache_write；tag5→cache_read；tag9→reasoning（子集） | 仅 `steps WHERE step_type=15 AND status=3` 的已完成 planner step；模型无法解析时 `raw_model="antigravity-unknown"`；解析失败不产出事件并记录 adapter 警告 |
+| **antigravity**（实验性） | `gen_metadata` / `steps.metadata` 的 `StepUsage` protobuf：tag2→input；tag3（计费总输出）或 tag10（可见输出）+tag9→output；tag4→cache_write；tag5→cache_read；tag9→reasoning（子集） | 仅 `steps WHERE step_type=15 AND status=3` 的已完成 planner step；优先取真实布局 `gen_metadata` 顶层 field 1 容器的 field 4（`StepUsage`），模型取 field 3 的 field 28，其次 field 1 容器的 field 19/28；不再把配置段 field 32 的限额参数当 usage、不把 metadata 字段名当模型；parserVersion=2 |
 | **generic-hook** | 输入 JSON 的 `usage.{input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, total_tokens?, is_unclassified_breakdown?}` 原样采用（规范化后校验） | 见 10.11 输入 Schema；未知字段一律忽略（不存储、不上报） |
 
 ### 10.4 claude-code 细则
@@ -1326,9 +1344,10 @@ export interface HarnessCollector {
 - **根目录**：`~/.gemini/{antigravity, antigravity-cli, antigravity-ide, antigravity-insiders, antigravity-acp}` 中凡含 `conversations/` 或 `brain/` 的目录；另含 `~/.t3/{userdata,dev}/providers/antigravity/*/antigravity-acp`（若存在）；`scan_roots.antigravity` 可覆盖。
 - **DB**：`conversations/<uuid>.db`（只读打开；WAL 存在时允许读 `-wal` 文件，只读不写）；`conversation_uuid` 取文件名。
 - **主提取**：`SELECT idx, metadata FROM steps WHERE step_type = 15 AND status = 3 ORDER BY idx`；`metadata` protobuf 定位 generation 引用（嵌套消息第 3 字段为 `gen_idx`）→ `SELECT data FROM gen_metadata WHERE idx = ?`。
+- **真实布局（parserVersion=2，2026-12-31 修复）**：`gen_metadata.data` 顶层 field 1 是 generation 容器（最大容器）；其直接 field 4 才是真正的 `StepUsage`（1.5MB 级容器直接取 field 4，不递归扫描整棵树）。旧版在新布局下会把 top.3.32 的限额配置（200000 等数字）误判为 usage，并把 metadata map 的字段名（`trajectory_source`、`cascade_id` 等）当成模型，产生 `antigravity-unknown` 或伪模型事件；现已修正。
 - **StepUsage protobuf 字段**（tag → 语义）：tag1 模型枚举 ID（忽略）；tag2 新鲜 prompt 输入 → `input`；tag3 计费总输出（tag10 缺失时用）；tag4 cache 写 → `cache_write`；tag5 cache 读 → `cache_read`；tag9 thinking/reasoning → `reasoning`；tag10 可见响应输出。
 - **映射**：`input = tag2`；`reasoning = tag9`；`output = tag3 ?? (tag10 + tag9)`；`cache_write = tag4`；`cache_read = tag5`；`total = 四项之和`。
-- **模型**：尽力从 `gen_metadata` protobuf 解析模型字符串；失败时 `raw_model = "antigravity-unknown"`、`canonical_model = "unknown"`、`pricing_matched=false`。厂商：`google`/`official`（可被 vendor-map 覆盖）。
+ - **模型**：优先 top.3 的直接 field 28（如 `gemini-4-hydrogen-high`），其次 top.1 容器的 field 19/28；只接受真实模型家族前缀（gemini/gemma/claude/gpt/o-series/deepseek/kimi/qwen/glm/minimax/grok/llama/…），拒绝纯 snake_case 字段名。解析不到真实模型时该条跳过（不产出伪事件）；厂商：`google`/`official`（可被 vendor-map 覆盖）。
 - **游标**：`file_cursors` 记录 DB 文件（含 `-wal`）的 `mtime/size`；内容变化时读取新增/变更 step（`kv` 存最大已处理 `gen_metadata.idx`）；`source_key = "{uuid}:{step_idx}:{gen_idx}"`。
 - **降级**：protobuf 结构解析失败/schema 不匹配 → 该会话不产出事件，`doctor` 显示 `antigravity: degraded (protobuf schema mismatch)`；用户可改用 `generic-hook`。
 
@@ -1529,7 +1548,9 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 
 - **鉴权存储**：`flutter_secure_storage` 存 `server_url` 与 `read_token`（iOS Keychain，由系统管理；应用代码不打印）；`shared_preferences` 存非敏感 UI 状态与最近快照。
 - **离线快照**：每次成功拉取 `/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/heatmap` 后把 JSON 及 `fetched_at` 写入本地缓存；启动时先渲染缓存并显示「最后同步时间」，再后台刷新；网络错误显示离线横幅而不清空数据。
-- **API 客户端**：Dio 实例 baseUrl 可配置、`Authorization: Bearer <read_token>`、超时 15s、错误映射到统一 `ApiException`（解析 `{error:{code,message}}`）；`/summary`、`/matrix/harness-overview`、`/matrix/model-vendors` 请求带设备时区 `tz_offset_minutes`（日桶按事件自带 `local_date` 聚合）；`/heatmap` **不接受** `tz_offset_minutes`/`range`，仅传 `year` + 可选过滤。
+- **离线快照**：每次成功拉取 `/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/matrix/model-overview`、`/matrix/vendor-overview`、`/heatmap` 后把 JSON 及 `fetched_at` 写入本地缓存；启动时先渲染缓存并显示「最后同步时间」，再后台刷新；网络错误显示离线横幅而不清空数据。
+- **API 客户端**：Dio 实例 baseUrl 可配置、`Authorization: Bearer <read_token>`、超时 15s、错误映射到统一 `ApiException`（解析 `{error:{code,message}}`）；`/summary`、`/matrix/harness-overview`、`/matrix/model-vendors`、`/matrix/model-overview`、`/matrix/vendor-overview` 请求带设备时区 `tz_offset_minutes`（日桶按事件自带 `local_date` 聚合）；`/heatmap` **不接受** `tz_offset_minutes`/`range`，仅传 `year` + 可选过滤。
+- **Models × Vendors 双视角**：页面默认「按模型统一统计」（`/matrix/model-overview`）展示每个 canonical_model 的总 Token/成本/厂商数/Harness 数，并在卡片内列出**该模型真实出现过的厂商**（Token 与占该模型比例）；切换「按厂商统计」（`/matrix/vendor-overview`）展示各厂商总 Token/成本/占比/模型数/Harness 数及其精确的模型拆分行，点模型可进入跨厂商矩阵页。旧版把 `harness-overview` 的 Harness 厂商并集套到同 Harness 每个模型上的上界口径已移除。
 - **数字排版**：大数字统一 `FontFeature.tabularFigures()`；支持浅色/深色（`ThemeMode.system`）与毛玻璃卡片（`BackdropFilter`）。
 - **路由**：`GoRouter`：`/`（Shell 4 Tab：总览 / Harness / 模型×厂商 / 设置）→ `/harness/:id`、`/model/:canonicalModel`（跨厂商对比矩阵页）、`/settings/catalog`；Widget 深链 `tokenpulse://harness/<id>`、`tokenpulse://model/<name>`。
 - **home_widget 数据桥接**（每次刷新汇总后写入）：App Group ID 占位 `group.com.example.tokenpulse`（待用户在 Xcode 配置）；
@@ -1640,3 +1661,25 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 - 厂商归因仅依据本机日志中出现的模型路由前缀、provider hint、非敏感 endpoint host 与 `vendor_map`，不探测网络、不读取任何 API Key；日志未暴露上游的代理/中转只能归为 `relay-custom` 或由用户手动映射。
 - Claude Code 同一 `message.id` 的流式多条记录在适配器侧折叠（保留最大 total 与最早时间戳）；服务端在重复 `event_id` 收到更大 `total_tokens` 时会修正旧行并重算成本（`IngestBatchResponse.corrected`）。
 - 旧的 `usage_events.pricing_tier` 列默认 `'default'`；新入库事件按 `resolveRatesAt` 写入 `peak` / `default`，聚合查询按 `pricing_tier` 分组后使用 `resolveRatesForTier` 重算。
+
+---
+
+## 17. 2026-12-31 精确双视角统计与 Antigravity 真实布局修复
+
+### 17.1 新聚合接口（按模型 / 按厂商）
+
+- 新增 `GET /api/v1/matrix/model-overview` 与 `GET /api/v1/matrix/vendor-overview`（契约见 9.5.3.1 / 9.5.3.2，类型在 `packages/shared/src/api.ts`，实现 `packages/server/src/aggregates.ts` 的 `buildModelOverview` / `buildVendorOverview`）。两者接受与 `/summary` 相同的 `harness/model/vendor/device` 过滤；`model-overview` 按 `canonical_model` 分组、`vendor-overview` 按 `provider_vendor` 分组，再在组内按 `pricing_tier` 分组重算成本（复用 `resolveRatesForTier` / `groupCost`），因此峰谷计费与官方目录一致。
+- `vendor_count`、`model_count`、`token_share`、`harnesses` 均由组内实际行精确计算；同一模型 × 厂商的组合在所有 overview/model-vendors/summary 间保持 Token 与成本守恒（服务端测试覆盖 4 事件跨厂商样例与过滤场景）。
+- Flutter：`lib/data/models/model_overview.dart`、`Repository.fetchModelOverview/fetchVendorOverview`、`modelOverviewProvider/vendorOverviewProvider`；`ModelsPage` 改为分段切换按模型/按厂商，`OverviewPage` 的 Widget 快照模型排行也改用 `model-overview`，避免高估。旧 `aggregateModelsFromOverview` 已删除。
+
+### 17.2 采集与归一化精确度修复
+
+- **Antigravity**：按真实 `gen_metadata` 布局解码（top.field1.field4 的 `StepUsage`；模型 top.3.field28 → top.1.field19/28），忽略限额配置与 metadata map 字段名；`AntigravityAdapter.parserVersion = 2`，引擎会对已有 DB 从文件头重读。真实库 12 个 DB / 23 条 gen_metadata 全部解出合法模型，无伪模型。
+- **归一化**：`cleanModelName` 追加剥离推理强度后缀（`-tiered-*`、`-minimal`、`-low`、`-medium`、`-high`、`-xhigh`），保留 `-thinking` 与 `-highspeed`；新增 `gemini-4-helium` → `gemini-helium` 精确家族规则。例如 `gemini-4-hydrogen-high`、`gemini-4-hydrogen-tiered-high` → `gemini-4-hydrogen`；`gemini-4-neon-xhigh` → `gemini-4-neon`。
+
+### 17.3 历史数据修正步骤
+
+1. 云端部署本版本（重新上传部署包并 `bash deploy.sh`）。
+2. 删除旧事件并重置目录：在部署包根目录执行 `bash repair-history.sh`（只删某设备：`--device <device_id>`；保留当前目录：`--keep-catalog`）。
+3. 每台采集端更新代码并构建后执行 `token-pulse rescan --json`（清空本地增量状态并全量重扫上传；旧 Antigravity 伪模型与旧的未剥离 effort 后缀模型名会在此后消失）。
+4. 如需留存旧数据，在执行第 2 步前按 §16.4/README 备份 `token-pulse-data` 卷。

@@ -74,19 +74,6 @@ function nestedMessages(fields: ProtoField[], maxDepth: number, depth = 0): Prot
   return out;
 }
 
-function stringFields(fields: ProtoField[]): string[] {
-  const out: string[] = [];
-  for (const f of fields) {
-    if (f.wire !== 2 || !f.bytes) continue;
-    // Printable UTF-8 ASCII only (model identifiers); binary sub-messages are ignored.
-    const text = f.bytes.toString('utf8');
-    if (text.length === 0) continue;
-    if (!/^[\x20-\x7e]+$/.test(text)) continue;
-    out.push(text);
-  }
-  return out;
-}
-
 /** Locate the generation index from `steps.metadata` (nested message field 3). */
 export function findGenerationIdx(metadata: Buffer): number | null {
   const top = decodeProto(metadata);
@@ -141,30 +128,111 @@ function extractUsage(fields: ProtoField[]): ProtoUsage {
 
 const MODEL_RE = /^[A-Za-z][A-Za-z0-9._/:\-]{1,79}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Real Antigravity model ids start with a known model family; field names such as
+// `trajectory_source` or enum placeholders (`MODEL_PLACEHOLDER_M532`) must never
+// be mistaken for models.
+const MODEL_FAMILY_RE =
+  /^(?:gemini|gemma|claude|gpt|chatgpt|o[1-9]|deepseek|kimi|moonshot|qwen|qwq|glm|chatglm|minimax|abab|grok|llama|mistral|mixtral|codestral|command|ernie|doubao|hunyuan|hy[0-9]|step|seed|nova|sonar|atria|apodex|magpie)/i;
 
 function looksLikeModel(value: string): boolean {
   if (!MODEL_RE.test(value)) return false;
   if (UUID_RE.test(value)) return false;
   if (/^(true|false|null)$/i.test(value)) return false;
-  return /[-_/.]/.test(value) || /gemini|claude|gpt|model/i.test(value);
+  return MODEL_FAMILY_RE.test(value);
 }
 
-/** Best-effort extraction of StepUsage and model from `gen_metadata.data`. */
-export function decodeGenMetadata(data: Buffer): ProtoGenMetadata {
-  const top = decodeProto(data);
-  if (!top) return { usage: null, model: '' };
-  const all: ProtoField[][] = [top, ...nestedMessages(top, 3)];
+function printableString(fields: ProtoField[], fieldNo: number): string | null {
+  const hit = fields.find((f) => f.field === fieldNo && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  if (!hit?.bytes) return null;
+  const text = hit.bytes.toString('utf8');
+  return /^[\x20-\x7e]+$/.test(text) ? text : null;
+}
+
+function isUsageCandidate(fields: ProtoField[]): boolean {
+  // limit/config messages carry varint field 8 (max output tokens); real StepUsage
+  // only ever has wire-type 2 at field 8 (metadata string).
+  if (fields.some((f) => f.field === 8 && f.wire === 0)) return false;
+  const has = (tag: number): boolean => fields.some((f) => f.field === tag && f.wire === 0);
+  return has(2) && has(3) && (has(4) || has(5) || has(9) || has(10));
+}
+
+function pickUsageCandidate(candidates: ProtoField[][]): ProtoField[] | null {
   let best: ProtoField[] | null = null;
   let bestScore = 0;
-  for (const candidate of all) {
+  for (const candidate of candidates) {
+    if (!isUsageCandidate(candidate)) continue;
     const score = usageScore(candidate);
     if (score > bestScore) {
       best = candidate;
       bestScore = score;
     }
   }
+  return best;
+}
+
+/**
+ * Locate StepUsage inside `gen_metadata.data`.
+ *
+ * Real builds nest the generation record in top-level field 1 and the actual
+ * usage counters in its field 4 (`top.1.4`). Some rows also carry a step config
+ * under top-level field 3 that happens to look like usage counters (input=1018,
+ * max_output=200000, ...); scanning the whole tree blindly picked that config and
+ * produced absurd costs. Prefer the real path and reject limit messages.
+ */
+function extractUsageMessage(top: ProtoField[]): ProtoField[] | null {
+  const generation = top.find((f) => f.field === 1 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  if (generation?.bytes) {
+    const outer = decodeProto(generation.bytes);
+    if (outer) {
+      const direct = outer.find((f) => f.field === 4 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+      if (direct?.bytes) {
+        const inner = decodeProto(direct.bytes);
+        if (inner && isUsageCandidate(inner)) return inner;
+      }
+      if (isUsageCandidate(outer)) return outer;
+      const nested = pickUsageCandidate(nestedMessages(outer, 3));
+      if (nested) return nested;
+    }
+  }
+  // Legacy / test layouts: search the whole message, still rejecting config shapes.
+  const legacy = pickUsageCandidate([top, ...nestedMessages(top, 3)]);
+  return legacy;
+}
+
+function extractModel(top: ProtoField[]): string {
+  // Per-step metadata (top-level field 3) carries the exact served variant in
+  // field 28; top-level field 19 is the base model; field 2 is the legacy/test shape.
+  const step = top.find((f) => f.field === 3 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  if (step?.bytes) {
+    const decoded = decodeProto(step.bytes);
+    const variant = decoded ? printableString(decoded, 28) : null;
+    if (variant && looksLikeModel(variant)) return variant;
+  }
+  const generation = top.find((f) => f.field === 1 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  if (generation?.bytes) {
+    const outer = decodeProto(generation.bytes);
+    if (outer) {
+      const nested = printableString(outer, 19) ?? printableString(outer, 28);
+      if (nested && looksLikeModel(nested)) return nested;
+    }
+  }
+  const direct = printableString(top, 19) ?? printableString(top, 2);
+  if (direct && looksLikeModel(direct)) return direct;
+  for (const f of top) {
+    if (f.field === 4 || f.field === 3 || f.wire !== 2 || !f.bytes || f.bytes.length === 0) continue;
+    const text = f.bytes.toString('utf8');
+    if (/^[\x20-\x7e]+$/.test(text) && looksLikeModel(text)) return text;
+  }
+  return '';
+}
+
+/** Best-effort extraction of StepUsage and model from `gen_metadata.data`. */
+export function decodeGenMetadata(data: Buffer): ProtoGenMetadata {
+  const top = decodeProto(data);
+  if (!top) return { usage: null, model: '' };
+  const best = extractUsageMessage(top);
   let usage: ProtoUsage | null = null;
-  if (best && bestScore >= 1) {
+  if (best) {
     const parsed = extractUsage(best);
     const hasAny =
       parsed.input > 0 ||
@@ -175,15 +243,5 @@ export function decodeGenMetadata(data: Buffer): ProtoGenMetadata {
       (parsed.visibleOutput ?? 0) > 0;
     if (hasAny) usage = parsed;
   }
-  let model = '';
-  for (const candidate of all) {
-    for (const s of stringFields(candidate)) {
-      if (looksLikeModel(s)) {
-        model = s;
-        break;
-      }
-    }
-    if (model) break;
-  }
-  return { usage, model };
+  return { usage, model: extractModel(top) };
 }

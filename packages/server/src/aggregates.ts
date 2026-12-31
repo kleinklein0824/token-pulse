@@ -9,7 +9,11 @@ import {
   type HarnessModelUsage,
   type HarnessOverviewItem,
   type HarnessVendorUsage,
+  type ModelOverviewItem,
+  type ModelVendorBreakdown,
   type ModelVendorCell,
+  type VendorModelBreakdown,
+  type VendorOverviewItem,
   type TrendPoint,
 } from '@token-pulse/shared';
 
@@ -321,6 +325,186 @@ export interface ModelVendorsComputation {
   model_family: string | null;
 }
 
+/** One (model, vendor, harness) token bucket used for exact harness attribution in overview endpoints. */
+export interface PairHarnessRow {
+  canonical_model: string;
+  provider_vendor: string;
+  harness_id: string;
+  total_tokens: number;
+}
+
+function pairKey(model: string, vendor: string): string {
+  return model + '\u0000' + vendor;
+}
+
+function harnessMapFromRows(harnessRows: PairHarnessRow[]): Map<string, Array<{ harnessId: string; tokens: number }>> {
+  const byPair = new Map<string, Map<string, number>>();
+  for (const row of harnessRows) {
+    if (!row.harness_id) continue;
+    const key = pairKey(row.canonical_model, row.provider_vendor);
+    let map = byPair.get(key);
+    if (!map) {
+      map = new Map<string, number>();
+      byPair.set(key, map);
+    }
+    map.set(row.harness_id, (map.get(row.harness_id) ?? 0) + row.total_tokens);
+  }
+  const out = new Map<string, Array<{ harnessId: string; tokens: number }>>();
+  for (const [key, map] of byPair) {
+    out.set(
+      key,
+      Array.from(map.entries())
+        .map(([harnessId, tokens]) => ({ harnessId, tokens }))
+        .sort((a, b) => b.tokens - a.tokens || a.harnessId.localeCompare(b.harnessId)),
+    );
+  }
+  return out;
+}
+
+function harnessesFor(harnessMap: Map<string, Array<{ harnessId: string; tokens: number }>>, model: string, vendor: string): string[] {
+  return (harnessMap.get(pairKey(model, vendor)) ?? []).map((entry) => entry.harnessId);
+}
+
+/** Pick the provider_type carried by the largest token share (ties resolved deterministically). */
+function dominantProviderType(rows: GroupRow[]): ModelVendorCell['provider_type'] {
+  const weights = new Map<string, number>();
+  for (const row of rows) {
+    const type = row.provider_type && row.provider_type.length > 0 ? row.provider_type : 'unknown';
+    weights.set(type, (weights.get(type) ?? 0) + row.total_tokens);
+  }
+  let best = 'unknown';
+  let bestWeight = -1;
+  for (const [type, weight] of weights) {
+    if (weight > bestWeight || (weight === bestWeight && type.localeCompare(best) < 0)) {
+      best = type;
+      bestWeight = weight;
+    }
+  }
+  return best as ModelVendorCell['provider_type'];
+}
+
+/** Pick the model_family carried by the largest token share. */
+function dominantModelFamily(rows: GroupRow[]): string | null {
+  const weights = new Map<string, number>();
+  for (const row of rows) {
+    const family = row.model_family;
+    if (!family) continue;
+    weights.set(family, (weights.get(family) ?? 0) + row.total_tokens);
+  }
+  let best: string | null = null;
+  let bestWeight = -1;
+  for (const [family, weight] of weights) {
+    if (weight > bestWeight || (weight === bestWeight && (best === null || family.localeCompare(best) < 0))) {
+      best = family;
+      bestWeight = weight;
+    }
+  }
+  return best;
+}
+
+function groupRowsBy(rows: GroupRow[], keyOf: (row: GroupRow) => string): Map<string, GroupRow[]> {
+  const groups = new Map<string, GroupRow[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
+
+export interface ModelOverviewComputation {
+  overall: Aggregates;
+  models: ModelOverviewItem[];
+}
+
+/**
+ * Model-first overview across every vendor. Expects rows grouped by
+ * (canonical_model, provider_vendor, pricing_tier). Each model row's `vendors`
+ * array is the exact vendor split and its aggregates equal the sum of those splits.
+ */
+export function buildModelOverview(rows: GroupRow[], catalog: CatalogConfig, harnessRows: PairHarnessRow[]): ModelOverviewComputation {
+  const overall = aggregatesFromGroups(rows, catalog);
+  const harnessMap = harnessMapFromRows(harnessRows);
+  const byModel = groupRowsBy(rows, (row) => row.canonical_model);
+  const models: ModelOverviewItem[] = [];
+  for (const [canonicalModel, modelRows] of byModel) {
+    const agg = aggregatesFromGroups(modelRows, catalog);
+    const byVendor = groupRowsBy(modelRows, (row) => row.provider_vendor);
+    const vendors: ModelVendorBreakdown[] = Array.from(byVendor.entries())
+      .map(([providerVendor, vendorRows]) => {
+        const vendorAgg = aggregatesFromGroups(vendorRows, catalog);
+        const costRaw = vendorRows.reduce((sum, row) => sum + groupCost(catalog, row).cost, 0);
+        const breakdown: ModelVendorBreakdown = {
+          provider_vendor: providerVendor,
+          provider_type: dominantProviderType(vendorRows),
+          ...vendorAgg,
+          token_share: agg.total_tokens > 0 ? round6(vendorAgg.total_tokens / agg.total_tokens) : 0,
+          effective_cost_per_mtok: effectiveCostPerMillion(costRaw, vendorAgg.total_tokens),
+          harnesses: harnessesFor(harnessMap, canonicalModel, providerVendor),
+        };
+        return breakdown;
+      })
+      .sort((a, b) => b.total_tokens - a.total_tokens || a.provider_vendor.localeCompare(b.provider_vendor));
+    models.push({
+      canonical_model: canonicalModel,
+      model_family: dominantModelFamily(modelRows),
+      ...agg,
+      token_share: overall.total_tokens > 0 ? round6(agg.total_tokens / overall.total_tokens) : 0,
+      vendor_count: vendors.length,
+      vendors,
+    });
+  }
+  models.sort((a, b) => b.total_tokens - a.total_tokens || a.canonical_model.localeCompare(b.canonical_model));
+  return { overall, models };
+}
+
+export interface VendorOverviewComputation {
+  overall: Aggregates;
+  vendors: VendorOverviewItem[];
+}
+
+/**
+ * Vendor-first overview across every canonical model. Expects rows grouped by
+ * (canonical_model, provider_vendor, pricing_tier). Each vendor row's `models`
+ * array is the exact model split and its aggregates equal the sum of those splits.
+ */
+export function buildVendorOverview(rows: GroupRow[], catalog: CatalogConfig, harnessRows: PairHarnessRow[]): VendorOverviewComputation {
+  const overall = aggregatesFromGroups(rows, catalog);
+  const harnessMap = harnessMapFromRows(harnessRows);
+  const byVendor = groupRowsBy(rows, (row) => row.provider_vendor);
+  const vendors: VendorOverviewItem[] = [];
+  for (const [providerVendor, vendorRows] of byVendor) {
+    const agg = aggregatesFromGroups(vendorRows, catalog);
+    const byModel = groupRowsBy(vendorRows, (row) => row.canonical_model);
+    const models: VendorModelBreakdown[] = Array.from(byModel.entries())
+      .map(([canonicalModel, modelRows]) => {
+        const modelAgg = aggregatesFromGroups(modelRows, catalog);
+        const costRaw = modelRows.reduce((sum, row) => sum + groupCost(catalog, row).cost, 0);
+        const breakdown: VendorModelBreakdown = {
+          canonical_model: canonicalModel,
+          model_family: dominantModelFamily(modelRows),
+          ...modelAgg,
+          token_share: agg.total_tokens > 0 ? round6(modelAgg.total_tokens / agg.total_tokens) : 0,
+          effective_cost_per_mtok: effectiveCostPerMillion(costRaw, modelAgg.total_tokens),
+          harnesses: harnessesFor(harnessMap, canonicalModel, providerVendor),
+        };
+        return breakdown;
+      })
+      .sort((a, b) => b.total_tokens - a.total_tokens || a.canonical_model.localeCompare(b.canonical_model));
+    vendors.push({
+      provider_vendor: providerVendor,
+      provider_type: dominantProviderType(vendorRows),
+      ...agg,
+      token_share: overall.total_tokens > 0 ? round6(agg.total_tokens / overall.total_tokens) : 0,
+      model_count: models.length,
+      models,
+    });
+  }
+  vendors.sort((a, b) => b.total_tokens - a.total_tokens || a.provider_vendor.localeCompare(b.provider_vendor));
+  return { overall, vendors };
+}
+
 /** Model × vendor matrix from rows grouped by (provider_vendor, canonical_model). */
 export function buildModelVendors(
   rows: GroupRow[],
@@ -342,7 +526,6 @@ export function buildModelVendors(
   }
   const vendors: ModelVendorCell[] = Array.from(byVendor.entries())
     .map(([providerVendor, vendorRows]) => {
-      const first = vendorRows[0] as GroupRow;
       const agg = aggregatesFromGroups(vendorRows, catalog);
       const costRaw = vendorRows.reduce((sum, row) => sum + groupCost(catalog, row).cost, 0);
       const tokenShare = overall.total_tokens > 0 ? round6(agg.total_tokens / overall.total_tokens) : 0;
@@ -352,7 +535,7 @@ export function buildModelVendors(
         .map((h) => h.harness_id);
       const cell: ModelVendorCell = {
         provider_vendor: providerVendor,
-        provider_type: (first.provider_type ?? 'unknown') as ModelVendorCell['provider_type'],
+        provider_type: dominantProviderType(vendorRows),
         ...agg,
         token_share: tokenShare,
         effective_cost_per_mtok: effectiveCostPerMillion(costRaw, agg.total_tokens),
@@ -361,6 +544,5 @@ export function buildModelVendors(
       return cell;
     })
     .sort((a, b) => b.total_tokens - a.total_tokens || a.provider_vendor.localeCompare(b.provider_vendor));
-  const firstFamily = rows.find((r) => r.model_family)?.model_family ?? null;
-  return { overall, vendors, model_family: firstFamily };
+  return { overall, vendors, model_family: dominantModelFamily(rows) };
 }

@@ -70,7 +70,7 @@ function tableColumns(db: DatabaseSync, table: string): Set<string> {
 
 export class AntigravityAdapter extends BaseAdapter {
   override readonly baseAdapter = 'antigravity';
-  override readonly parserVersion = 1;
+  override readonly parserVersion = 2;
 
   constructor(binding: AdapterBinding) {
     super(binding);

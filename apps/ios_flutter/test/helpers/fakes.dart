@@ -8,6 +8,7 @@ import 'package:token_pulse/data/models/catalog.dart';
 import 'package:token_pulse/data/models/devices.dart';
 import 'package:token_pulse/data/models/harness_overview.dart';
 import 'package:token_pulse/data/models/heatmap.dart';
+import 'package:token_pulse/data/models/model_overview.dart';
 import 'package:token_pulse/data/models/model_vendors.dart';
 import 'package:token_pulse/data/models/summary.dart';
 import 'package:token_pulse/data/repository.dart';
@@ -56,6 +57,8 @@ class FakeRepository implements Repository {
     RepositoryResult<SummaryResponse>? summary,
     this.harnessSummary,
     RepositoryResult<HarnessOverviewResponse>? overview,
+    RepositoryResult<ModelOverviewResponse>? modelOverview,
+    RepositoryResult<VendorOverviewResponse>? vendorOverview,
     RepositoryResult<ModelVendorsResponse>? modelVendors,
     RepositoryResult<HeatmapResponse>? heatmap,
     RepositoryResult<DevicesResponse>? devices,
@@ -63,6 +66,8 @@ class FakeRepository implements Repository {
     DateTime? fetchedAt,
   })  : summary = summary ?? RepositoryResult<SummaryResponse>(data: results.summary(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         overview = overview ?? RepositoryResult<HarnessOverviewResponse>(data: results.overview(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
+        modelOverview = modelOverview ?? RepositoryResult<ModelOverviewResponse>(data: results.modelOverview(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
+        vendorOverview = vendorOverview ?? RepositoryResult<VendorOverviewResponse>(data: results.vendorOverview(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         modelVendors = modelVendors ?? RepositoryResult<ModelVendorsResponse>(data: results.modelVendors(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         heatmap = heatmap ?? RepositoryResult<HeatmapResponse>(data: results.heatmap(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         devices = devices ?? RepositoryResult<DevicesResponse>(data: results.devices(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
@@ -71,6 +76,8 @@ class FakeRepository implements Repository {
   RepositoryResult<SummaryResponse> summary;
   RepositoryResult<SummaryResponse>? harnessSummary;
   RepositoryResult<HarnessOverviewResponse> overview;
+  RepositoryResult<ModelOverviewResponse> modelOverview;
+  RepositoryResult<VendorOverviewResponse> vendorOverview;
   RepositoryResult<ModelVendorsResponse> modelVendors;
   RepositoryResult<HeatmapResponse> heatmap;
   RepositoryResult<DevicesResponse> devices;
@@ -80,6 +87,10 @@ class FakeRepository implements Repository {
   final List<String> summaryRanges = <String>[];
   final List<String?> summaryHarnesses = <String?>[];
   final List<String> overviewRanges = <String>[];
+  final List<String> modelOverviewRanges = <String>[];
+  final List<String?> modelOverviewHarnesses = <String?>[];
+  final List<String> vendorOverviewRanges = <String>[];
+  final List<String?> vendorOverviewHarnesses = <String?>[];
   final List<String> modelVendorModels = <String>[];
   final List<String> modelVendorRanges = <String>[];
   final List<String?> modelVendorHarnesses = <String?>[];
@@ -98,6 +109,8 @@ class FakeRepository implements Repository {
   int clearCacheResult = 0;
   Object? summaryError;
   Object? overviewError;
+  Object? modelOverviewError;
+  Object? vendorOverviewError;
   Object? modelVendorsError;
   Object? heatmapError;
   Object? devicesError;
@@ -146,6 +159,38 @@ class FakeRepository implements Repository {
     final error = modelVendorsError;
     if (error != null) throw error;
     return modelVendors;
+  }
+
+  @override
+  Future<RepositoryResult<ModelOverviewResponse>> fetchModelOverview({
+    String range = 'today',
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) async {
+    calls.add('modelOverview');
+    modelOverviewRanges.add(range);
+    modelOverviewHarnesses.add(harness);
+    final error = modelOverviewError;
+    if (error != null) throw error;
+    return modelOverview;
+  }
+
+  @override
+  Future<RepositoryResult<VendorOverviewResponse>> fetchVendorOverview({
+    String range = 'today',
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) async {
+    calls.add('vendorOverview');
+    vendorOverviewRanges.add(range);
+    vendorOverviewHarnesses.add(harness);
+    final error = vendorOverviewError;
+    if (error != null) throw error;
+    return vendorOverview;
   }
 
   @override

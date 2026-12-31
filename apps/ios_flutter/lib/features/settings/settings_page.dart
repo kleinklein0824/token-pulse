@@ -126,6 +126,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ref.invalidate(todaySummaryProvider);
     ref.invalidate(todayHeatmapProvider);
     ref.invalidate(harnessOverviewProvider);
+    ref.invalidate(modelOverviewProvider);
+    ref.invalidate(vendorOverviewProvider);
     ref.invalidate(devicesProvider);
     ref.invalidate(catalogProvider);
     try {
@@ -156,6 +158,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ref.invalidate(todaySummaryProvider);
     ref.invalidate(todayHeatmapProvider);
     ref.invalidate(harnessOverviewProvider);
+    ref.invalidate(modelOverviewProvider);
+    ref.invalidate(vendorOverviewProvider);
     ref.invalidate(devicesProvider);
     ref.invalidate(catalogProvider);
     _showMessage('已清除 $removed 条本地缓存');

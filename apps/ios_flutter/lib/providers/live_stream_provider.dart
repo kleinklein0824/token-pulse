@@ -105,6 +105,8 @@ class LiveRefreshController extends Notifier<LiveStatus> {
       ref.invalidate(todaySummaryProvider);
       ref.invalidate(summaryRangeProvider);
       ref.invalidate(harnessOverviewProvider);
+      ref.invalidate(modelOverviewProvider);
+      ref.invalidate(vendorOverviewProvider);
       ref.invalidate(todayHeatmapProvider);
       ref.invalidate(devicesProvider);
     });

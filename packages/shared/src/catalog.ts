@@ -466,12 +466,19 @@ export const DEFAULT_NORMALIZATION: NormalizationConfig = {
     {
       "id": "gemini-helium",
       "priority": 38,
-      "pattern": "^gemini-helium$",
-      "canonical_model": "gemini-helium",
-      "model_family": "gemini-4"
-    },
-    {
-      "id": "deepseek-v4-pro",
+    "pattern": "^gemini-helium$",
+    "canonical_model": "gemini-helium",
+    "model_family": "gemini-4"
+  },
+  {
+    "id": "gemini-4-helium",
+    "priority": 38,
+    "pattern": "^gemini-4-helium$",
+    "canonical_model": "gemini-helium",
+    "model_family": "gemini-4"
+  },
+  {
+    "id": "deepseek-v4-pro",
       "priority": 39,
       "pattern": "^deepseek-v4-pro$",
       "canonical_model": "deepseek-v4-pro",

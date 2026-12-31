@@ -22,6 +22,10 @@ describe('cleanModelName', () => {
     expect(cleanModelName('custom_provider:magpie/workbuddy~minimax-m4')).toBe('minimax-m4');
     expect(cleanModelName('opendesign-go/deepseek-v4.1-flash-1214')).toBe('deepseek-v4.1-flash');
     expect(cleanModelName('gpt-4o-2024-08-06')).toBe('gpt-4o');
+    expect(cleanModelName('gemini-4-neon-high')).toBe('gemini-4-neon');
+    expect(cleanModelName('gemini-4-hydrogen-tiered-high')).toBe('gemini-4-hydrogen');
+    expect(cleanModelName('claude-sonnet-5-5-low')).toBe('claude-sonnet-5-5');
+    expect(cleanModelName('kimi-k2-thinking')).toBe('kimi-k2-thinking');
     expect(cleanModelName('  ')).toBe('');
   });
 });
@@ -69,6 +73,14 @@ describe('normalizeModel with DEFAULT_CATALOG', () => {
     ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-4'],
     ['gemini-helium', 'gemini-helium', 'gemini-4'],
     ['gemini-4-carbon', 'gemini-4-carbon', 'gemini-4'],
+    ['gemini-4-neon-high', 'gemini-4-neon', 'gemini-4'],
+    ['gemini-4-neon-xhigh', 'gemini-4-neon', 'gemini-4'],
+    ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen', 'gemini-4'],
+    ['gemini-4-hydrogen-tiered-high', 'gemini-4-hydrogen', 'gemini-4'],
+    ['gemini-4-helium', 'gemini-helium', 'gemini-4'],
+    ['gemini-helium-xhigh', 'gemini-helium', 'gemini-4'],
+    ['claude-sonnet-5-5-low', 'claude-sonnet-5.5', 'claude-5'],
+    ['claude-opus-5-5-high', 'claude-opus-5.5', 'claude-5'],
     ['qwen4_max', 'qwen4-max', 'qwen4'],
     ['Qwen/Qwen3.8-Max', 'qwen3.8-max', 'qwen3'],
     ['kimi-k3.1-pro-highspeed', 'kimi-k3.1-pro-highspeed', 'kimi-k3'],

@@ -88,7 +88,7 @@ token-pulse daemon stop
 | `opencode` | `opencode.db`（`$XDG_DATA_HOME/opencode/`、`~/.local/share/opencode/`、macOS `~/Library/Application Support/opencode/`） | 读取 SQLite 会话/消息用量（默认回溯 30 天）；schema 不匹配时降级并告警 |
 | `kimi-code` | `~/.kimi-code/sessions/**`、`~/.kimi/sessions/**` | 解析其 session 用量记录（`usageScope=turn` 为单轮增量，模型名中的 `magpie/<上游>/<模型>` 路由前缀参与厂商归因） |
 | `minimax` | 本机 MiniMax 用量 SQLite 数据库 | 读取 SQLite 用量记录（默认回溯 90 天）；可用 `--path` 覆盖；`custom_provider:magpie/<上游>~<模型>` 会拆出上游渠道（如 `workbuddy`）与模型名 |
-| `antigravity`（实验性） | 本机 Antigravity 日志目录（内置默认根路径） | 仅按已知 protobuf 结构解析；schema 不匹配时标记 degraded 且不产出事件，建议改用 `generic-hook` |
+| `antigravity`（实验性） | `~/.gemini/antigravity*/conversations/*.db` 等 Antigravity 日志目录（内置默认根路径） | 只读取真实布局的 `gen_metadata`（top.field1.field4 的 `StepUsage`）与生成模型（top.3.field28 / top.1.field19）；不把限额配置当 usage、不把 metadata 字段名当模型；解析不到真实模型时跳过该条，schema 不匹配时标记 degraded；parserVersion=2 会从文件头重读旧 DB |
 | `generic-hook` | 由 Harness 的 command hook 调用 `ingest-hook` | 支持任意可配置命令 Hook 的工具（含 `custom` 自定义 Harness） |
 
 未知/计划中的 Harness（`gemini-cli`、`cursor-cli`、`cline`、`qoder-cli`、`trae-cli` 等 28 个 `planned` 项）默认出现在 `harness list` 但 `enabled=false`；可用 `harness add <id> --adapter <某个内置适配器> --path <glob>` 复用最接近的内置解析器启用，或使用 `generic-hook` / `ingest-hook`。`harness add` 拒绝 `.ssh`、`.aws`、`Keychains`、`credentials`、`auth.json` 等敏感位置及 TokenPulse 自身数据目录。

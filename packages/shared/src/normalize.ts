@@ -51,6 +51,8 @@ export function cleanModelName(raw: string | null | undefined): string {
   s = s.replace(/-\d{8}$/, '');
   s = s.replace(/-\d{4}$/, '');
   s = s.replace(/-latest$/, '');
+  // Reasoning-effort suffixes describe how a model was invoked, not a distinct billable model.
+  s = s.replace(/-(?:tiered-(?:minimal|low|medium|high|xhigh)|minimal|low|medium|high|xhigh)$/, '');
   s = s.replace(/-+$/, '');
   if (s.length > MAX_MODEL_NAME_LENGTH) s = s.slice(0, MAX_MODEL_NAME_LENGTH);
   return s;

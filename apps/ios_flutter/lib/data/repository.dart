@@ -1,0 +1,274 @@
+import '../core/errors/api_exception.dart';
+import '../core/network/api_client.dart';
+import '../core/storage/config_store.dart';
+import 'cache/snapshot_cache.dart';
+import 'models/catalog.dart';
+import 'models/devices.dart';
+import 'models/harness_overview.dart';
+import 'models/heatmap.dart';
+import 'models/model_overview.dart';
+import 'models/model_vendors.dart';
+import 'models/summary.dart';
+
+/// Result of a repository call. [stale] is true when the network failed and a
+/// previously cached snapshot was returned instead; [error] then carries the
+/// failure so the UI can show an offline banner while keeping the data.
+class RepositoryResult<T> {
+  const RepositoryResult({required this.data, required this.stale, required this.fetchedAt, this.error});
+
+  final T data;
+  final bool stale;
+  final DateTime fetchedAt;
+  final ApiException? error;
+
+  RepositoryResult<T> copyWith({T? data, bool? stale, DateTime? fetchedAt, ApiException? error}) => RepositoryResult<T>(
+        data: data ?? this.data,
+        stale: stale ?? this.stale,
+        fetchedAt: fetchedAt ?? this.fetchedAt,
+        error: error ?? this.error,
+      );
+}
+
+/// Data access layer: talks to the TokenPulse API, persists every successful
+/// response as a snapshot and falls back to the cache when offline.
+class Repository {
+  Repository({
+    required this._client,
+    required this._configStore,
+    required this._cache,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  final ApiClient _client;
+  final ConfigStore _configStore;
+  final SnapshotCache _cache;
+  final DateTime Function() _clock;
+
+  SnapshotCache get cache => _cache;
+
+  int get _tzOffsetMinutes => _clock().timeZoneOffset.inMinutes;
+
+  Future<RepositoryResult<SummaryResponse>> fetchSummary({
+    String range = 'today',
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) {
+    return _load<SummaryResponse>(
+      cacheKey: CacheKeys.summary(range, harness: harness, model: model, vendor: vendor, device: device),
+      path: '/summary',
+      query: <String, dynamic>{
+        'range': range,
+        'tz_offset_minutes': _tzOffsetMinutes,
+        if (harness != null && harness.isNotEmpty) 'harness': harness,
+        if (model != null && model.isNotEmpty) 'model': model,
+        if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,
+        if (device != null && device.isNotEmpty) 'device': device,
+      },
+      parser: SummaryResponse.fromJson,
+    );
+  }
+
+  Future<RepositoryResult<HarnessOverviewResponse>> fetchHarnessOverview({
+    String range = 'today',
+    String? device,
+  }) {
+    return _load<HarnessOverviewResponse>(
+      cacheKey: CacheKeys.harnessOverview(range, device: device),
+      path: '/matrix/harness-overview',
+      query: <String, dynamic>{
+        'range': range,
+        'tz_offset_minutes': _tzOffsetMinutes,
+        if (device != null && device.isNotEmpty) 'device': device,
+      },
+      parser: HarnessOverviewResponse.fromJson,
+    );
+  }
+
+  Future<RepositoryResult<ModelVendorsResponse>> fetchModelVendors({
+    required String canonicalModel,
+    String range = 'today',
+    String? harness,
+    String? device,
+  }) {
+    return _load<ModelVendorsResponse>(
+      cacheKey: CacheKeys.modelVendors(canonicalModel, range, harness: harness, device: device),
+      path: '/matrix/model-vendors',
+      query: <String, dynamic>{
+        'canonical_model': canonicalModel,
+        'range': range,
+        'tz_offset_minutes': _tzOffsetMinutes,
+        if (harness != null && harness.isNotEmpty) 'harness': harness,
+        if (device != null && device.isNotEmpty) 'device': device,
+      },
+      parser: ModelVendorsResponse.fromJson,
+    );
+  }
+
+  Future<RepositoryResult<ModelOverviewResponse>> fetchModelOverview({
+    String range = 'today',
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) {
+    return _load<ModelOverviewResponse>(
+      cacheKey: CacheKeys.modelOverview(range, harness: harness, model: model, vendor: vendor, device: device),
+      path: '/matrix/model-overview',
+      query: <String, dynamic>{
+        'range': range,
+        'tz_offset_minutes': _tzOffsetMinutes,
+        if (harness != null && harness.isNotEmpty) 'harness': harness,
+        if (model != null && model.isNotEmpty) 'model': model,
+        if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,
+        if (device != null && device.isNotEmpty) 'device': device,
+      },
+      parser: ModelOverviewResponse.fromJson,
+    );
+  }
+
+  Future<RepositoryResult<VendorOverviewResponse>> fetchVendorOverview({
+    String range = 'today',
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) {
+    return _load<VendorOverviewResponse>(
+      cacheKey: CacheKeys.vendorOverview(range, harness: harness, model: model, vendor: vendor, device: device),
+      path: '/matrix/vendor-overview',
+      query: <String, dynamic>{
+        'range': range,
+        'tz_offset_minutes': _tzOffsetMinutes,
+        if (harness != null && harness.isNotEmpty) 'harness': harness,
+        if (model != null && model.isNotEmpty) 'model': model,
+        if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,
+        if (device != null && device.isNotEmpty) 'device': device,
+      },
+      parser: VendorOverviewResponse.fromJson,
+    );
+  }
+
+  /// `/heatmap` deliberately carries no `tz_offset_minutes` / `range` params.
+  Future<RepositoryResult<HeatmapResponse>> fetchHeatmap({
+    required int year,
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) {
+    return _load<HeatmapResponse>(
+      cacheKey: CacheKeys.heatmap(year, harness: harness, model: model, vendor: vendor, device: device),
+      path: '/heatmap',
+      query: <String, dynamic>{
+        'year': year,
+        if (harness != null && harness.isNotEmpty) 'harness': harness,
+        if (model != null && model.isNotEmpty) 'model': model,
+        if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,
+        if (device != null && device.isNotEmpty) 'device': device,
+      },
+      parser: HeatmapResponse.fromJson,
+    );
+  }
+
+  Future<RepositoryResult<DevicesResponse>> fetchDevices() {
+    return _load<DevicesResponse>(
+      cacheKey: CacheKeys.devices,
+      path: '/devices',
+      query: null,
+      parser: DevicesResponse.fromJson,
+    );
+  }
+
+  Future<RepositoryResult<CatalogConfig>> fetchCatalog() {
+    return _load<CatalogConfig>(
+      cacheKey: CacheKeys.catalog,
+      path: '/config/catalog',
+      query: null,
+      parser: CatalogConfig.fromJson,
+    );
+  }
+
+  /// `PUT /config/catalog` with optimistic locking (`If-Match: "<version>"`).
+  /// Never falls back to cache: conflicts (409) and validation errors surface.
+  Future<RepositoryResult<CatalogConfig>> saveCatalog({
+    required CatalogUpdateRequest request,
+    required int expectedVersion,
+  }) async {
+    final config = await _requireConfig();
+    try {
+      final json = await _client.putJson(
+        baseUrl: config.baseUrl,
+        token: config.readToken,
+        path: '/config/catalog',
+        body: request.toJson(),
+        headers: <String, String>{'If-Match': '"$expectedVersion"'},
+      );
+      final parsed = _parse(json, CatalogConfig.fromJson);
+      final now = _clock();
+      await _cache.write(CacheKeys.catalog, json, fetchedAt: now);
+      return RepositoryResult<CatalogConfig>(data: parsed, stale: false, fetchedAt: now);
+    } on ApiException {
+      rethrow;
+    } catch (error) {
+      throw ApiException(code: 'parse_error', message: 'Invalid catalog payload: $error', kind: ApiErrorKind.parse);
+    }
+  }
+
+  /// Checks a candidate configuration by calling `GET /devices` directly
+  /// (never falls back to cache). Throws [ApiException] when unreachable or
+  /// when the Read Token is rejected.
+  Future<void> validateConfig(AppConfig config) async {
+    if (!config.isConfigured) {
+      throw const ApiException(code: 'not_configured', message: '尚未配置云端服务地址与 Read Token', kind: ApiErrorKind.configuration);
+    }
+    final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: '/devices');
+    _parse(json, DevicesResponse.fromJson);
+  }
+
+  /// Deletes every cached snapshot (does not touch the secure configuration).
+  Future<int> clearCache() => _cache.clear();
+
+  Future<AppConfig> _requireConfig() async {
+    final config = await _configStore.read();
+    if (!config.isConfigured) {
+      throw const ApiException(code: 'not_configured', message: '尚未配置云端服务地址与 Read Token', kind: ApiErrorKind.configuration);
+    }
+    return config;
+  }
+
+  Future<RepositoryResult<T>> _load<T>({
+    required String cacheKey,
+    required String path,
+    required Map<String, dynamic>? query,
+    required T Function(Map<String, dynamic>) parser,
+  }) async {
+    try {
+      final config = await _requireConfig();
+      final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: path, query: query);
+      final data = _parse(json, parser);
+      final now = _clock();
+      await _cache.write(cacheKey, json, fetchedAt: now);
+      return RepositoryResult<T>(data: data, stale: false, fetchedAt: now);
+    } on ApiException catch (error) {
+      if (error.isFallbackEligible) {
+        final cached = _cache.read<T>(cacheKey, parser);
+        if (cached != null) {
+          return RepositoryResult<T>(data: cached.data, stale: true, fetchedAt: cached.fetchedAt, error: error);
+        }
+      }
+      rethrow;
+    }
+  }
+
+  static T _parse<T>(Map<String, dynamic> json, T Function(Map<String, dynamic>) parser) {
+    try {
+      return parser(json);
+    } on ApiException {
+      rethrow;
+    } catch (error) {
+      throw ApiException(code: 'parse_error', message: 'Invalid response payload: $error', kind: ApiErrorKind.parse);
+    }
+  }
+}

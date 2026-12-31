@@ -413,6 +413,62 @@ export function buildAntigravityCorruptDb(home: string): { file: string } {
   return { file };
 }
 
+/**
+ * Mirrors the current Antigravity schema (gen_metadata v2): the real StepUsage lives
+ * at top.1.4, the model at step metadata (top.3.28) and/or top.1.19, while top.3.32
+ * carries limit/config counters (max_output=200000, ...) that must never be read as usage.
+ */
+export function buildAntigravityRealisticDb(home: string, nowMs: number): { file: string; uuid: string } {
+  const uuid = 'agy_real_layout';
+  const file = path.join(home, '.gemini', 'antigravity', 'conversations', `${uuid}.db`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const metadata = protoBytesField(1, protoVarintField(3, 5));
+  const usage = Buffer.concat([
+    protoVarintField(1, 1525),
+    protoVarintField(2, 2312),
+    protoVarintField(3, 3024),
+    protoVarintField(5, 449452),
+    protoVarintField(6, 24),
+    protoVarintField(9, 12),
+    protoVarintField(10, 3012),
+  ]);
+  const generation = Buffer.concat([
+    protoBytesField(4, usage),
+    protoBytesField(19, Buffer.from('gemini-4-hydrogen', 'utf8')),
+    protoBytesField(21, Buffer.from('Gemini 4 Hydrogen (High)', 'utf8')),
+  ]);
+  const stepConfig = Buffer.concat([
+    protoVarintField(1, 0),
+    protoVarintField(2, 1018),
+    protoVarintField(3, 200000),
+    protoVarintField(4, 20),
+    protoVarintField(5, 10000),
+    protoVarintField(6, 20),
+    protoVarintField(7, 20),
+    protoVarintField(8, 100),
+    protoVarintField(9, 1000),
+  ]);
+  const stepMeta = Buffer.concat([
+    protoBytesField(28, Buffer.from('gemini-4-hydrogen-high', 'utf8')),
+    protoBytesField(32, stepConfig),
+  ]);
+  const genData = Buffer.concat([
+    protoBytesField(1, generation),
+    protoBytesField(3, stepMeta),
+    protoBytesField(4, Buffer.from(uuid, 'utf8')),
+  ]);
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)');
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, timestamp INTEGER)');
+    db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)').run(1, 15, 3, metadata);
+    db.prepare('INSERT INTO gen_metadata (idx, data, timestamp) VALUES (?, ?, ?)').run(5, genData, nowMs - 60000);
+  } finally {
+    db.close();
+  }
+  return { file, uuid };
+}
+
 export function buildAllFixtures(home: string, nowMs: number): void {
   buildClaudeFixture(home, { withSettings: true });
   buildCodexFixture(home);

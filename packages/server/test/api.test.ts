@@ -6,10 +6,12 @@ import type {
   DeviceHeartbeatResponse,
   HarnessOverviewResponse,
   IngestBatchResponse,
+  ModelOverviewResponse,
   ModelVendorsResponse,
   SummaryResponse,
   TokenListResponse,
   UsageEvent,
+  VendorOverviewResponse,
 } from '@token-pulse/shared';
 import { bearer, createHarness, ingestInit, makeEvent } from './helpers.js';
 import type { TestHarness } from './helpers.js';
@@ -583,6 +585,137 @@ describe('model x vendor and harness matrices', () => {
     );
     expect(filtered.body.overall.total_tokens).toBe(3900);
     expect(filtered.body.harnesses.map((x) => x.harness_id)).toEqual(['claude-code']);
+  });
+
+  it('groups models with their exact vendor split and vendors with their exact model split', async () => {
+    const h = newHarness();
+    await seedMatrix(h);
+    const modelRes = await h.json<ModelOverviewResponse>(
+      '/api/v1/matrix/model-overview?range=custom&from=2026-06-15&to=2026-06-15',
+      { headers: h.adminHeaders },
+    );
+    expect(modelRes.status).toBe(200);
+    expect(modelRes.body.overall.total_tokens).toBe(6200);
+    expect(modelRes.body.models.map((m) => m.canonical_model)).toEqual(['claude-sonnet-4', 'gpt-5']);
+    expect(modelRes.body.models.map((m) => m.total_tokens)).toEqual([5100, 1100]);
+    const claude = modelRes.body.models[0];
+    const gpt = modelRes.body.models[1];
+    expect(claude?.model_family).toBe('claude-4');
+    expect(claude?.vendor_count).toBe(3);
+    expect(claude?.vendors.map((v) => v.provider_vendor)).toEqual(['bedrock', 'openrouter', 'anthropic']);
+    expect(claude?.vendors.map((v) => v.provider_type)).toEqual(['cloud_platform', 'aggregator', 'official']);
+    expect(claude?.vendors.map((v) => v.total_tokens)).toEqual([2300, 1600, 1200]);
+    expect(claude?.vendors.map((v) => v.token_share)).toEqual([
+      expect.closeTo(2300 / 5100, 6),
+      expect.closeTo(1600 / 5100, 6),
+      expect.closeTo(1200 / 5100, 6),
+    ]);
+    expect(claude?.vendors.map((v) => v.harnesses)).toEqual([['claude-code'], ['claude-code'], ['codex']]);
+    expect(claude?.token_share).toBeCloseTo(5100 / 6200, 6);
+    expect(claude?.vendors.reduce((sum, v) => sum + v.total_tokens, 0)).toBe(claude?.total_tokens);
+    approx(claude?.vendors.reduce((sum, v) => sum + v.estimated_cost_usd, 0), claude?.estimated_cost_usd ?? NaN, 1e-9);
+    expect(gpt?.model_family).toBe('gpt-5');
+    expect(gpt?.vendor_count).toBe(1);
+    expect(gpt?.token_share).toBeCloseTo(1100 / 6200, 6);
+    expect(gpt?.vendors.map((v) => v.provider_vendor)).toEqual(['openrouter']);
+    expect(gpt?.vendors[0]?.harnesses).toEqual(['codex']);
+    expect(gpt?.vendors[0]?.token_share).toBeCloseTo(1, 6);
+    expect(modelRes.body.models.reduce((sum, m) => sum + m.total_tokens, 0)).toBe(6200);
+    approx(
+      modelRes.body.models.reduce((sum, m) => sum + m.estimated_cost_usd, 0),
+      modelRes.body.overall.estimated_cost_usd,
+      1e-9,
+    );
+
+    const vendorRes = await h.json<VendorOverviewResponse>(
+      '/api/v1/matrix/vendor-overview?range=custom&from=2026-06-15&to=2026-06-15',
+      { headers: h.adminHeaders },
+    );
+    expect(vendorRes.status).toBe(200);
+    expect(vendorRes.body.overall.total_tokens).toBe(6200);
+    expect(vendorRes.body.vendors.map((v) => v.provider_vendor)).toEqual(['openrouter', 'bedrock', 'anthropic']);
+    expect(vendorRes.body.vendors.map((v) => v.provider_type)).toEqual(['aggregator', 'cloud_platform', 'official']);
+    expect(vendorRes.body.vendors.map((v) => v.total_tokens)).toEqual([2700, 2300, 1200]);
+    expect(vendorRes.body.vendors.map((v) => v.token_share)).toEqual([
+      expect.closeTo(2700 / 6200, 6),
+      expect.closeTo(2300 / 6200, 6),
+      expect.closeTo(1200 / 6200, 6),
+    ]);
+    const openrouter = vendorRes.body.vendors[0];
+    const bedrock = vendorRes.body.vendors[1];
+    const anthropic = vendorRes.body.vendors[2];
+    expect(openrouter?.model_count).toBe(2);
+    expect(openrouter?.models.map((m) => m.canonical_model)).toEqual(['claude-sonnet-4', 'gpt-5']);
+    expect(openrouter?.models.map((m) => m.total_tokens)).toEqual([1600, 1100]);
+    expect(openrouter?.models.map((m) => m.harnesses)).toEqual([['claude-code'], ['codex']]);
+    expect(openrouter?.models[0]?.token_share).toBeCloseTo(1600 / 2700, 6);
+    expect(openrouter?.models[1]?.token_share).toBeCloseTo(1100 / 2700, 6);
+    expect(bedrock?.model_count).toBe(1);
+    expect(bedrock?.models.map((m) => m.canonical_model)).toEqual(['claude-sonnet-4']);
+    expect(anthropic?.model_count).toBe(1);
+    expect(anthropic?.models.map((m) => m.canonical_model)).toEqual(['claude-sonnet-4']);
+    expect(vendorRes.body.vendors.reduce((sum, v) => sum + v.total_tokens, 0)).toBe(6200);
+    approx(
+      vendorRes.body.vendors.reduce((sum, v) => sum + v.estimated_cost_usd, 0),
+      vendorRes.body.overall.estimated_cost_usd,
+      1e-9,
+    );
+    for (const vendor of vendorRes.body.vendors) {
+      expect(vendor.models.reduce((sum, m) => sum + m.total_tokens, 0)).toBe(vendor.total_tokens);
+      approx(vendor.models.reduce((sum, m) => sum + m.estimated_cost_usd, 0), vendor.estimated_cost_usd, 1e-9);
+    }
+  });
+
+  it('applies harness, device, model and vendor filters consistently to the overview endpoints', async () => {
+    const h = newHarness();
+    await seedMatrix(h);
+    const qs = 'range=custom&from=2026-06-15&to=2026-06-15';
+    const byHarness = await h.json<ModelOverviewResponse>('/api/v1/matrix/model-overview?harness=claude-code&' + qs, {
+      headers: h.adminHeaders,
+    });
+    expect(byHarness.status).toBe(200);
+    expect(byHarness.body.overall.total_tokens).toBe(3900);
+    expect(byHarness.body.models.map((m) => m.total_tokens)).toEqual([3900]);
+    expect(byHarness.body.models[0]?.vendor_count).toBe(2);
+    expect(byHarness.body.models[0]?.vendors.map((v) => v.provider_vendor)).toEqual(['bedrock', 'openrouter']);
+    expect(byHarness.body.models[0]?.vendors.map((v) => v.harnesses)).toEqual([['claude-code'], ['claude-code']]);
+
+    const byDevice = await h.json<VendorOverviewResponse>(
+      '/api/v1/matrix/vendor-overview?device=' + '2'.repeat(64) + '&' + qs,
+      { headers: h.adminHeaders },
+    );
+    expect(byDevice.status).toBe(200);
+    expect(byDevice.body.overall.total_tokens).toBe(2300);
+    expect(byDevice.body.vendors.map((v) => v.provider_vendor)).toEqual(['anthropic', 'openrouter']);
+    expect(byDevice.body.vendors.map((v) => v.total_tokens)).toEqual([1200, 1100]);
+    expect(byDevice.body.vendors[1]?.model_count).toBe(1);
+    expect(byDevice.body.vendors[1]?.models.map((m) => m.canonical_model)).toEqual(['gpt-5']);
+
+    const byModel = await h.json<ModelOverviewResponse>('/api/v1/matrix/model-overview?model=gpt-5&' + qs, {
+      headers: h.adminHeaders,
+    });
+    expect(byModel.status).toBe(200);
+    expect(byModel.body.overall.total_tokens).toBe(1100);
+    expect(byModel.body.models.map((m) => m.canonical_model)).toEqual(['gpt-5']);
+
+    const byVendor = await h.json<VendorOverviewResponse>('/api/v1/matrix/vendor-overview?vendor=bedrock&' + qs, {
+      headers: h.adminHeaders,
+    });
+    expect(byVendor.status).toBe(200);
+    expect(byVendor.body.overall.total_tokens).toBe(2300);
+    expect(byVendor.body.vendors.map((v) => v.provider_vendor)).toEqual(['bedrock']);
+
+    const modelMatrix = await h.json<ModelVendorsResponse>(
+      '/api/v1/matrix/model-vendors?canonical_model=claude-sonnet-4&' + qs,
+      { headers: h.adminHeaders },
+    );
+    const modelOverview = await h.json<ModelOverviewResponse>('/api/v1/matrix/model-overview?' + qs, {
+      headers: h.adminHeaders,
+    });
+    expect(modelOverview.body.models[0]?.vendors.map((v) => [v.provider_vendor, v.total_tokens, v.estimated_cost_usd])).toEqual(
+      modelMatrix.body.vendors.map((v) => [v.provider_vendor, v.total_tokens, v.estimated_cost_usd]),
+    );
+    expect(modelOverview.body.models[0]?.total_tokens).toBe(modelMatrix.body.overall.total_tokens);
   });
 });
 

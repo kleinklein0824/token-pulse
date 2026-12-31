@@ -98,6 +98,86 @@ export interface ModelVendorsResponse {
   generated_at: string;
 }
 
+/** Query parameters accepted by GET /api/v1/matrix/model-overview. */
+export interface ModelOverviewQuery {
+  range?: TimeRange;
+  from?: string;
+  to?: string;
+  tz_offset_minutes?: number;
+  harness?: string;
+  model?: string;
+  vendor?: string;
+  device?: string;
+}
+
+/** One vendor's share of a single canonical model (breakdown inside ModelOverviewItem). */
+export interface ModelVendorBreakdown extends Aggregates {
+  provider_vendor: string;
+  provider_type: ProviderType;
+  /** This vendor's total_tokens / the model's total_tokens (0..1). */
+  token_share: number;
+  effective_cost_per_mtok: number | null;
+  harnesses: string[];
+}
+
+/** One canonical model aggregated across every vendor, with its exact vendor breakdown. */
+export interface ModelOverviewItem extends Aggregates {
+  canonical_model: string;
+  model_family: string | null;
+  /** This model's total_tokens / overall total_tokens (0..1). */
+  token_share: number;
+  /** Number of distinct vendors that served this model (equals vendors.length). */
+  vendor_count: number;
+  vendors: ModelVendorBreakdown[];
+}
+
+export interface ModelOverviewResponse {
+  range: RangeInfo;
+  overall: Aggregates;
+  models: ModelOverviewItem[];
+  generated_at: string;
+}
+
+/** Query parameters accepted by GET /api/v1/matrix/vendor-overview. */
+export interface VendorOverviewQuery {
+  range?: TimeRange;
+  from?: string;
+  to?: string;
+  tz_offset_minutes?: number;
+  harness?: string;
+  model?: string;
+  vendor?: string;
+  device?: string;
+}
+
+/** One model's share of a single vendor (breakdown inside VendorOverviewItem). */
+export interface VendorModelBreakdown extends Aggregates {
+  canonical_model: string;
+  model_family: string | null;
+  /** This model's total_tokens / the vendor's total_tokens (0..1). */
+  token_share: number;
+  effective_cost_per_mtok: number | null;
+  harnesses: string[];
+}
+
+/** One vendor aggregated across every model, with its exact model breakdown. */
+export interface VendorOverviewItem extends Aggregates {
+  provider_vendor: string;
+  provider_type: ProviderType;
+  /** This vendor's total_tokens / overall total_tokens (0..1). */
+  token_share: number;
+  /** Number of distinct canonical models served by this vendor (equals models.length). */
+  model_count: number;
+  models: VendorModelBreakdown[];
+}
+
+export interface VendorOverviewResponse {
+  range: RangeInfo;
+  overall: Aggregates;
+  vendors: VendorOverviewItem[];
+  generated_at: string;
+}
+
 /** Query parameters accepted by GET /api/v1/matrix/harness-overview. */
 export interface HarnessOverviewQuery {
   range?: TimeRange;

@@ -29,18 +29,23 @@ import type {
   IngestBatchResponse,
   IngestRejectedEvent,
   LiveUsageEvent,
+  ModelOverviewResponse,
   ModelVendorsResponse,
   SummaryResponse,
   TokenListResponse,
   TrendPoint,
   UsageEvent,
+  VendorOverviewResponse,
 } from '@token-pulse/shared';
 import {
   aggregateForWhere,
   buildHarnessOverview,
+  buildModelOverview,
   buildModelVendors,
+  buildVendorOverview,
   queryGroups,
   trendsFromGroups,
+  type PairHarnessRow,
 } from './aggregates.js';
 import {
   authorize,
@@ -158,6 +163,8 @@ const ROUTE_METHODS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'POST', pattern: /^\/api\/v1\/ingest\/batch$/ },
   { method: 'GET', pattern: /^\/api\/v1\/summary$/ },
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/model-vendors$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/matrix\/model-overview$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/matrix\/vendor-overview$/ },
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/harness-overview$/ },
   { method: 'GET', pattern: /^\/api\/v1\/heatmap$/ },
   { method: 'GET', pattern: /^\/api\/v1\/config\/catalog$/ },
@@ -590,6 +597,66 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       range: parsed.range,
       overall: comp.overall,
       harnesses: comp.harnesses,
+      generated_at: now.toISOString(),
+    };
+    return c.json(response);
+  });
+
+  app.get('/api/v1/matrix/model-overview', (c) => {
+    authorize(c, authDeps, 'read');
+    const now = deps.now();
+    const query = c.req.query();
+    const parsed = parseRange(query, now);
+    const filters = parseFilters(query);
+    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date);
+    const catalog = loadCatalog(deps.sqlite);
+    const rows = queryGroups(deps.sqlite, {
+      whereClause: where.clause,
+      whereParams: where.params,
+      groupBy: 'canonical_model, provider_vendor, pricing_tier',
+    });
+    const harnessRows = deps.sqlite
+      .prepare(
+        'SELECT canonical_model AS canonical_model, provider_vendor AS provider_vendor, harness_id AS harness_id, SUM(total_tokens) AS total_tokens FROM usage_events WHERE ' +
+          where.clause +
+          ' GROUP BY canonical_model, provider_vendor, harness_id',
+      )
+      .all(...where.params) as PairHarnessRow[];
+    const comp = buildModelOverview(rows, catalog, harnessRows);
+    const response: ModelOverviewResponse = {
+      range: parsed.range,
+      overall: comp.overall,
+      models: comp.models,
+      generated_at: now.toISOString(),
+    };
+    return c.json(response);
+  });
+
+  app.get('/api/v1/matrix/vendor-overview', (c) => {
+    authorize(c, authDeps, 'read');
+    const now = deps.now();
+    const query = c.req.query();
+    const parsed = parseRange(query, now);
+    const filters = parseFilters(query);
+    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date);
+    const catalog = loadCatalog(deps.sqlite);
+    const rows = queryGroups(deps.sqlite, {
+      whereClause: where.clause,
+      whereParams: where.params,
+      groupBy: 'canonical_model, provider_vendor, pricing_tier',
+    });
+    const harnessRows = deps.sqlite
+      .prepare(
+        'SELECT canonical_model AS canonical_model, provider_vendor AS provider_vendor, harness_id AS harness_id, SUM(total_tokens) AS total_tokens FROM usage_events WHERE ' +
+          where.clause +
+          ' GROUP BY canonical_model, provider_vendor, harness_id',
+      )
+      .all(...where.params) as PairHarnessRow[];
+    const comp = buildVendorOverview(rows, catalog, harnessRows);
+    const response: VendorOverviewResponse = {
+      range: parsed.range,
+      overall: comp.overall,
+      vendors: comp.vendors,
       generated_at: now.toISOString(),
     };
     return c.json(response);

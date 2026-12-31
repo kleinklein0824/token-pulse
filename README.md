@@ -34,7 +34,7 @@
 | OpenCode | `opencode.db`（SQLite） | message 表的 tokens 字段 |
 | Kimi Code | `~/.kimi-code/sessions/**/wire.jsonl`（回退 `~/.kimi/sessions`） | `usage.record` 行的 `inputOther` / `output` / `inputCacheRead` / `inputCacheCreation` |
 | MiniMax | `~/.minimax/v2/sqlite/runtime-state.sqlite` 的 `local_runtime_token_usage` 表 | input / output / reasoning / cache read / cache write |
-| Antigravity | `~/.gemini/...`、`~/.t3/<channel>/providers/antigravity` 的 conversations | 尽力解析 protobuf 的 usage；schema 不符时降级为 `antigravity-unknown` |
+| Antigravity | `~/.gemini/...`、`~/.t3/<channel>/providers/antigravity` 的 conversations | 读取 `gen_metadata` 中真实的 `StepUsage`（input / output / cache read / cache write / reasoning）与生成模型；忽略限额配置与 metadata 字段名，解析不到真实模型时跳过该条 |
 | 任意支持 command hook 的 Harness | `token-pulse ingest-hook --harness <id>` 的 stdin（单轮 JSON） | hook 负载中的 usage |
 
 - 最原始的数字确实源自厂商 API 响应里的 usage，但**是 Harness 把它记录到本地**；TokenPulse 只读取 Harness 写下的内容，从不向厂商拉账单或补数据。
@@ -51,12 +51,18 @@
 
 再匹配内置的 28 项厂商表（`packages/shared/src/vendors.ts`，含 `provider_type`：official / aggregator / cloud_platform / relay / local）与用户自定义映射（`token-pulse vendor-map add`）。优先级：`vendor_map`（host → prefix → hint）> `magpie` 网关特殊处理（路由前缀优先，再回落 `magpie / local`）> 其他 provider hint 别名 > 非环回 endpoint host > 模型路由前缀 > 环回本地规则 > `relay-custom` > `unknown`（详见 `docs/DESIGN.md` §6.4）。
 
-### 3. 网络出口与成本口径
 
+### 3. 双视角统计：按模型统一 / 按厂商拆分
+
+- `Models × Vendors` Tab 默认「按模型统一统计」（`GET /api/v1/matrix/model-overview`）：每个归一化模型一行总 Token/成本，并在卡片内精确列出**该模型实际用过的每家厂商**的 Token 与占该模型比例；切换「按厂商统计」（`GET /api/v1/matrix/vendor-overview`）：每家厂商一行总 Token/成本/占比，并精确拆出该厂商下各模型的 Token 与占该厂商比例，点模型可进入跨厂商对比矩阵。
+- 两接口均支持 `range`、`tz_offset_minutes` 与 `harness/model/vendor/device` 过滤，分组 Token 与成本合计恒等于同条件 `/summary`；同一个「模型 × 厂商」组合在 overview、`/matrix/model-vendors` 与 `/summary` 之间口径一致。
+- 口径示例：`claude-sonnet-4` 经 Claude Code（anthropic）用 50K、经 Codex（openrouter）用 24K，按模型统一统计为 74K / 2 家厂商；按厂商统计则 anthropic 75000 中包含该模型的 50K，openrouter 24000 包含该模型的 24K。不会把同一 Harness 下其他模型的厂商算到该模型头上。
+
+### 4. 网络出口与成本口径
 - **网络出口唯一**：Collector 唯一的 HTTP 目标是 `config.server_url`（用户自己的云端），不访问任何厂商域名，不调用 Billing API，不读密钥，无 OAuth；`docs/DESIGN.md` 的安全验收项明确要求这一点，测试用 mock fetch 断言全部请求都以 `server_url` 为前缀。
 - **成本是估算**：看板上的 `estimated_cost_usd` 是按内置/可热更新的定价表算出的等效成本，不是厂商账单金额；无费率记 0。`seed-mock` 生成的是 4 Harness × 3 canonical 模型 × 4 厂商 × 30 天的仿真数据，仅用于 UI 联调，不代表真实用量。
 
-### 4. 由此带来的两个限制
+### 5. 由此带来的两个限制
 
 - 私人中转若日志里没有暴露上游（无 provider hint、非环回 host、无可识别前缀），会归到 `relay-custom`；用 `token-pulse vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 补映射即可修正。
 - Harness 没记录到的用量（例如它没有写 usage 的请求），TokenPulse 看不到，也不会去厂商补数据。
@@ -435,6 +441,7 @@ cd apps/ios_flutter && flutter analyze && flutter test
 - Token 量口径：`input` 不含 cache read/write；`output` 含 reasoning（`reasoning_tokens` 为其中已单列的子集）；`total = input + output + cache_read + cache_write`，缺明细时保留上报总值并标 `is_unclassified_breakdown`。Claude Code 同一 `message.id` 的多条 content-block 行按最大 usage 快照合并（服务端对同一 `event_id` 收到更大 total 时自动修正原事件并保留最早时间），避免中间行 `output_tokens=0` 少计；MiniMax `custom_provider:magpie/<upstream>~<model>` 会拆出上游渠道归因。
 - 非内置（`planned`）Harness 可通过 `harness add --adapter <builtin> --path <glob>` 复用内置解析器，或通过 `ingest-hook` 实时推送；若其日志格式与任何内置适配器都不兼容，需要新增适配器。
 - 归一化规则的默认 patterns 区分大小写（`cleanModelName` 会先转小写）；自定义规则如匹配原始大小写文本请显式加 `flags: "i"`。
+- **更新到本版本后需重刷一次历史**：Antigravity 解析器升级为 v2（修复旧布局误读限额参数与 metadata 字段名产生的伪模型），归一化也会剥离推理强度后缀（`-low/-medium/-high/-xhigh/-tiered-*`）。服务端升级后请执行 `bash repair-history.sh`（在部署包根目录），再在每台电脑执行 `token-pulse rescan --json`，旧事件才会按新口径重建；只升级服务端不重刷时，旧事件仍保留旧的模型名/伪模型。
 - 本机未安装 Docker CLI，Docker Compose 镜像构建未在本机实跑；Node 侧构建与所有 API 集成测试、SSE 实测均已通过。
 - 无签名 IPA 需自行重签安装；WidgetKit 真机运行需要在 Xcode 中配置你自己的 Team、Bundle ID 与 App Group。
 - Web 端已通过 `flutter build web --release` 编译与跨平台代码路径的单测；浏览器运行时的 CORS / SSE 联调需先按第 5 节配置 `CORS_ORIGIN`。浏览器 `EventSource` 无法读取 401 响应体，Web 端 SSE 鉴权失败统一下发为连接错误并自动重连。Web 端安全存储由浏览器实现（WebCrypto / 本地存储）提供，不等同于 iOS Keychain。

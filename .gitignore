@@ -10,7 +10,8 @@ Thumbs.db
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-data/
+/data/
+packages/server/data/
 .token-pulse/
 apps/ios_flutter/build/
 apps/ios_flutter/.dart_tool/

@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/models/devices.dart';
 import '../../data/models/harness_overview.dart';
 import '../../data/models/heatmap.dart';
+import '../../data/models/model_overview.dart';
 import '../../data/models/summary.dart';
 import '../../data/repository.dart';
 import '../../providers/core_providers.dart';
@@ -47,11 +48,13 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
     ref.invalidate(todaySummaryProvider);
     ref.invalidate(summaryRangeProvider);
     ref.invalidate(harnessOverviewProvider);
+    ref.invalidate(modelOverviewProvider);
     ref.invalidate(todayHeatmapProvider);
     ref.invalidate(devicesProvider);
     await Future.wait<void>(<Future<void>>[
       _ignore(ref.read(todaySummaryProvider.future)),
       _ignore(ref.read(harnessOverviewProvider.future)),
+      _ignore(ref.read(modelOverviewProvider.future)),
       _ignore(ref.read(todayHeatmapProvider.future)),
       _ignore(ref.read(devicesProvider.future)),
       if (range != AppConstants.defaultRange) _ignore(ref.read(summaryRangeProvider(range).future)),
@@ -70,10 +73,11 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
     // Derive directly from the latest overview payload instead of provider
     // caches: a listener can fire before dependent providers are recomputed.
     final overview = ref.read(harnessOverviewProvider).value?.data;
+    final modelOverview = ref.read(modelOverviewProvider).value?.data;
     final snapshot = buildWidgetSnapshot(
       summary: summaryResult.data,
       harnesses: rankHarnessesFromOverview(overview),
-      models: aggregateModelsFromOverview(overview),
+      models: aggregateModelsFromModelOverview(modelOverview),
       fetchedAt: summaryResult.fetchedAt,
     );
     final signature = '${snapshot.todayTokens}|${snapshot.todayCostUsd}|${snapshot.todayCacheHitRate}|${snapshot.topHarnessId}|${snapshot.topHarnessTokens}|${snapshot.topModelName}|${snapshot.topModelTokens}';
@@ -87,6 +91,7 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
     final palette = context.palette;
     final summaryAsync = ref.watch(todaySummaryProvider);
     final overviewAsync = ref.watch(harnessOverviewProvider);
+    final modelOverviewAsync = ref.watch(modelOverviewProvider);
     final heatmapAsync = ref.watch(todayHeatmapProvider);
     final devicesAsync = ref.watch(devicesProvider);
     final ranked = ref.watch(rankedHarnessesProvider);
@@ -102,6 +107,13 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
       final summary = ref.read(todaySummaryProvider).value;
       if (summary != null && !summary.stale) _syncWidget(summary);
     });
+    ref.listen<AsyncValue<RepositoryResult<ModelOverviewResponse>>>(modelOverviewProvider, (previous, next) {
+      final result = next.value;
+      if (result == null || result.stale) return;
+      final summary = ref.read(todaySummaryProvider).value;
+      final overview = ref.read(harnessOverviewProvider).value;
+      if (summary != null && !summary.stale && overview != null && !overview.stale) _syncWidget(summary);
+    });
 
     DateTime? staleAt;
     void consider<T>(AsyncValue<RepositoryResult<T>> value) {
@@ -113,6 +125,7 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
 
     consider<SummaryResponse>(summaryAsync);
     consider<HarnessOverviewResponse>(overviewAsync);
+    consider<ModelOverviewResponse>(modelOverviewAsync);
     consider<HeatmapResponse>(heatmapAsync);
 
     final onlineHarnessIds = <String>{};
