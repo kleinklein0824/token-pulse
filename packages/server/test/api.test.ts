@@ -125,6 +125,58 @@ describe('health and authentication matrix', () => {
     });
     expect(blankLabel.status).toBe(422);
   });
+
+  it('lets only the admin delete one device\'s stored events for re-ingestion', async () => {
+    const h = newHarness();
+    const read = await h.createReadToken('ios');
+    const device = await h.createDeviceToken();
+    const deviceId = 'a'.repeat(64);
+    const events = [
+      makeEvent({ deviceId, deviceName: 'Workstation-Win', sourceKey: 'repair-1' }),
+      makeEvent({ deviceId, deviceName: 'Workstation-Win', sourceKey: 'repair-2', timestamp: '2026-06-15T09:31:00.000Z' }),
+      makeEvent({ deviceId: 'b'.repeat(64), deviceName: 'Other', sourceKey: 'repair-other' }),
+    ];
+    const twoEvents = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', {
+      method: 'POST',
+      headers: { ...bearer(device.token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema_version: 1, events: events.slice(0, 2) }),
+    });
+    expect(twoEvents.status).toBe(200);
+    expect(twoEvents.body.inserted).toBe(2);
+    const adminOther = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', {
+      method: 'POST',
+      headers: h.adminHeaders,
+      body: JSON.stringify({ schema_version: 1, events: [events[2]] }),
+    });
+    expect(adminOther.status).toBe(200);
+
+    const path = '/api/v1/admin/devices/' + deviceId + '/events';
+    expect((await h.fetch(path, { method: 'DELETE' })).status).toBe(401);
+    expect((await h.fetch(path, { method: 'DELETE', headers: bearer(read.token) })).status).toBe(401);
+    expect((await h.fetch(path, { method: 'DELETE', headers: bearer(device.token) })).status).toBe(401);
+    const invalid = await h.fetch('/api/v1/admin/devices/not-a-device/events', { method: 'DELETE', headers: h.adminHeaders });
+    expect(invalid.status).toBe(422);
+
+    const removed = await h.json<{ ok: boolean; device_id: string; deleted_events: number }>(path, {
+      method: 'DELETE',
+      headers: h.adminHeaders,
+    });
+    expect(removed.status).toBe(200);
+    expect(removed.body).toEqual({ ok: true, device_id: deviceId, deleted_events: 2 });
+    const before = await h.json<SummaryResponse>('/api/v1/summary?range=today', { headers: bearer(read.token) });
+    expect(before.body.totals.total_tokens).toBeGreaterThan(0);
+    expect(before.body.totals.event_count).toBe(1);
+    const again = await h.json<{ deleted_events: number }>(path, { method: 'DELETE', headers: h.adminHeaders });
+    expect(again.body.deleted_events).toBe(0);
+
+    // Clearing local collector state and rescanning re-inserts the same event ids.
+    const reingest = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', {
+      method: 'POST',
+      headers: { ...bearer(device.token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema_version: 1, events: events.slice(0, 2) }),
+    });
+    expect(reingest.body.inserted).toBe(2);
+  });
 });
 
 function deviceTokenHeaders(token: string): Record<string, string> {
@@ -170,6 +222,60 @@ describe('ingest idempotency and validation', () => {
       { inserted_count: 0, deduplicated_count: 1 },
       { inserted_count: 1, deduplicated_count: 1 },
     ]);
+  });
+
+  it('upgrades an existing event when a larger usage snapshot arrives for the same event_id', async () => {
+    const h = newHarness();
+    const device = await h.createDeviceToken('Device A');
+    const deviceId = device.deviceId as string;
+    const partial = makeEvent({
+      deviceId,
+      deviceName: 'Device A',
+      sourceKey: 'msg_split',
+      timestamp: '2026-06-15T02:00:00.000Z',
+      tokens: { input: 20, output: 0, cacheRead: 100, cacheWrite: 4 },
+    });
+    const full = makeEvent({
+      deviceId,
+      deviceName: 'Device A',
+      sourceKey: 'msg_split',
+      timestamp: '2026-06-15T02:00:05.000Z',
+      tokens: { input: 20, output: 120, cacheRead: 100, cacheWrite: 4 },
+    });
+    expect(full.event_id).toBe(partial.event_id);
+
+    const first = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([partial], device.token));
+    expect(first.body).toEqual({ inserted: 1, deduplicated: 0, rejected: [] });
+    const upgrade = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([full], device.token));
+    expect(upgrade.body).toEqual({ inserted: 0, deduplicated: 1, corrected: 1, rejected: [] });
+
+    const row = h.ctx.deps.sqlite
+      .prepare('SELECT input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, estimated_cost_usd, timestamp_utc, local_date FROM usage_events WHERE event_id = ?')
+      .get(full.event_id) as Record<string, unknown>;
+    expect(row.input_tokens).toBe(20);
+    expect(row.output_tokens).toBe(120);
+    expect(row.cache_read_tokens).toBe(100);
+    expect(row.cache_write_tokens).toBe(4);
+    expect(row.total_tokens).toBe(244);
+    // Request start (first content block) is preserved for time-of-day pricing and local date.
+    expect(row.timestamp_utc).toBe('2026-06-15T02:00:00.000Z');
+    expect(row.local_date).toBe('2026-06-15');
+    approx(row.estimated_cost_usd as number, 0.001905, 1e-9);
+
+    const summary = await h.json<SummaryResponse>('/api/v1/summary?range=custom&from=2026-06-15&to=2026-06-15', {
+      headers: h.adminHeaders,
+    });
+    expect(summary.body.totals.event_count).toBe(1);
+    expect(summary.body.totals.total_tokens).toBe(244);
+    approx(summary.body.totals.estimated_cost_usd, 0.001905, 1e-9);
+
+    // A stale retry with the smaller snapshot never downgrades the stored row.
+    const stale = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([partial], device.token));
+    expect(stale.body).toEqual({ inserted: 0, deduplicated: 1, rejected: [] });
+    const summaryAgain = await h.json<SummaryResponse>('/api/v1/summary?range=custom&from=2026-06-15&to=2026-06-15', {
+      headers: h.adminHeaders,
+    });
+    expect(summaryAgain.body.totals.total_tokens).toBe(244);
   });
 
   it('rejects invalid events individually while accepting valid ones', async () => {
@@ -477,5 +583,63 @@ describe('model x vendor and harness matrices', () => {
     );
     expect(filtered.body.overall.total_tokens).toBe(3900);
     expect(filtered.body.harnesses.map((x) => x.harness_id)).toEqual(['claude-code']);
+  });
+});
+
+describe('time-of-day official pricing', () => {
+  it('prices DeepSeek Flash at peak and off-peak rates by event timestamp and aggregates the mix', async () => {
+    const h = newHarness();
+    const deviceId = 'a'.repeat(64);
+    const peak = makeEvent({
+      deviceId,
+      sourceKey: 'ds-peak',
+      rawModel: 'deepseek/deepseek-flash',
+      timestamp: '2026-12-31T02:00:00.000Z',
+      localDate: '2026-12-31',
+      vendor: { provider_vendor: 'deepseek', provider_type: 'official' },
+      tokens: { input: 1_000_000, output: 0 },
+    });
+    const offPeak = makeEvent({
+      deviceId,
+      sourceKey: 'ds-offpeak',
+      rawModel: 'deepseek/deepseek-flash',
+      timestamp: '2026-12-31T15:00:00.000Z',
+      localDate: '2026-12-31',
+      vendor: { provider_vendor: 'deepseek', provider_type: 'official' },
+      tokens: { input: 1_000_000, output: 0 },
+    });
+    expect(peak.canonical_model).toBe('deepseek-flash');
+    expect(peak.estimated_cost_usd).toBe(0.3);
+    const post = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', {
+      method: 'POST',
+      headers: h.adminHeaders,
+      body: JSON.stringify({ schema_version: 1, events: [peak, offPeak] }),
+    });
+    expect(post.status).toBe(200);
+    expect(post.body.inserted).toBe(2);
+
+    const rows = h.ctx.deps.sqlite
+      .prepare('SELECT pricing_tier, estimated_cost_usd FROM usage_events ORDER BY timestamp_utc')
+      .all() as Array<{ pricing_tier: string; estimated_cost_usd: number }>;
+    expect(rows).toEqual([
+      { pricing_tier: 'peak', estimated_cost_usd: 0.3 },
+      { pricing_tier: 'default', estimated_cost_usd: 0.15 },
+    ]);
+
+    const summary = await h.json<SummaryResponse>('/api/v1/summary?range=custom&from=2026-12-31&to=2026-12-31', {
+      headers: h.adminHeaders,
+    });
+    expect(summary.status).toBe(200);
+    expect(summary.body.totals.total_tokens).toBe(2_000_000);
+    approx(summary.body.totals.estimated_cost_usd, 0.45);
+    approx(summary.body.trend.daily[0]?.estimated_cost_usd ?? 0, 0.45);
+
+    const vendors = await h.json<ModelVendorsResponse>(
+      '/api/v1/matrix/model-vendors?canonical_model=deepseek-flash&range=custom&from=2026-12-31&to=2026-12-31',
+      { headers: h.adminHeaders },
+    );
+    expect(vendors.status).toBe(200);
+    expect(vendors.body.vendors).toHaveLength(1);
+    approx(vendors.body.vendors[0]?.estimated_cost_usd ?? 0, 0.45);
   });
 });

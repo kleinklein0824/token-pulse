@@ -44,6 +44,7 @@ token-pulse [--config <dir|config.json>] <command> [options]
 | `doctor [--json]` | 诊断配置、数据目录权限、Harness 路径可读性、厂商映射、目录版本、outbox 与连通性（输出中 token/salt 始终掩码） |
 | `status [--json]` | 配置摘要、outbox（pending / sent / quarantined）、最近扫描/同步/心跳时间、`last_error`、cursors、catalog 来源与 daemon 状态 |
 | `scan --once [--harness <id>] [--dry-run] [--no-sync] [--json]` | 单轮增量扫描；`--dry-run` 只解析不写状态不同步；默认完成后同步 outbox 并发送心跳 |
+| `rescan [--json]` | 云端历史重置/归因规则升级后使用：若 daemon 在运行先停止 → 删除 `collector-state.sqlite*`（游标与 outbox）→ 全量重扫所有 Harness 并上传 → 若原本在运行则重启 daemon |
 | `daemon start` / `daemon stop` / `daemon status [--json]` / `daemon run` | 后台守护：`start` 以 detached 子进程运行 `daemon run`（按 `interval_seconds` 循环扫描并同步，默认 30 秒）；`run` 为前台模式，供 systemd / launchd / 任务计划程序托管 |
 | `harness list [--json]` | 列出内置 36 项（标注 enabled/disabled，planned 项默认 disabled）+ 自定义 Harness |
 | `harness add <id> --adapter <base> [--path <glob>]... [--name <display>] [--json]` | 添加/更新自定义 Harness（或覆盖内置项的扫描路径）；`--adapter` 为 8 个内置适配器之一 |
@@ -55,12 +56,19 @@ token-pulse [--config <dir|config.json>] <command> [options]
 
 退出码：`0` 成功；`1` 运行错误（例如 `not_initialized`）；`2` 用法或参数校验错误。
 
+### 为什么需要常驻，以及如何开机自启
+
+云端与手机 App 只读取已经上传的用量，**随时打开即可渲染**；但新的用量必须由本机 Collector 读取各 Harness 写入的本地日志（这是零密钥、零账单 API 约束下唯一可靠的事实源）。多数模型厂商与中转站并不提供「按模型返回 token 用量」的公开接口，若存在也通常需要账号级密钥或账单权限，会破坏本项目的零密钥与隐私边界，因此不采用直连厂商接口的方案。
+
+`token-pulse daemon start` 启动的后台进程默认每 30 秒增量扫描并上传，断网期间写入本地 outbox，恢复后自动补传。要长期无人值守，请按根 [README 的「Collector 开机自启」](../../README.md#collector-开机自启) 配置 Windows 任务计划程序、macOS launchd 或 Linux systemd（统一用前台 `daemon run` 交给系统托管）。
+
 ### 模块化示例
 
 ```bash
 token-pulse init --server-url https://pulse.example.com --device-token <DEVICE_TOKEN> --device-name <DEVICE_NAME>
 token-pulse doctor --json
 token-pulse scan --once --json
+token-pulse rescan --json
 token-pulse harness add my-tool --adapter generic-hook --path '~/my-tool/logs/*.jsonl' --name 'My Tool' --json
 echo '{"model":"claude-opus-4-1","usage":{"input_tokens":100,"output_tokens":20}}' | token-pulse ingest-hook --harness my-tool --sync
 token-pulse vendor-map add --host api.my-relay.example --vendor relay-a --provider-type relay --multiplier 1.5 --json
@@ -74,12 +82,12 @@ token-pulse daemon stop
 
 | 适配器 / Harness | 默认日志来源（`~` 为用户主目录） | 说明 |
 | --- | --- | --- |
-| `claude-code` | `~/.claude/projects/**/*.jsonl` | 读取 assistant 消息的 `message.usage`（input / output / cache_creation / cache_read / thinking）；读取 `~/.claude/settings*.json` 中仅 `ANTHROPIC_BASE_URL` 归因厂商（其余字段忽略） |
+| `claude-code` | `~/.claude/projects/**/*.jsonl` | 读取 assistant 消息的 `message.usage`（input / output / cache_creation / cache_read / thinking）；同一 `message.id` 的多个 content-block 行在同批按最大 total 合并（保留首条时间，避免中间行 `output_tokens=0` 少计），跨批更晚到达的更大快照由服务端修正；读取 `~/.claude/settings*.json` 中仅 `ANTHROPIC_BASE_URL` 归因厂商（其余字段忽略） |
 | `codex` | `~/.codex/sessions/**`、`~/.codex/archived_sessions/**` | 解析 `token_usage_record`、`event_msg` 的 `token_usage_record` / `token_count`；同一 `response_id` 去重；读取 `~/.codex/config.toml` 的 `model_provider` 与 `[model_providers.*]` 仅用于厂商归因 |
-| `deepseek-harness` | `~/.dsh/sessions/**` | 解析 DSH 会话用量记录（缺少明细时按未分类 token 处理） |
+| `deepseek-harness` | `~/.dsh/sessions/**` | 解析 DSH 会话用量记录（缺少明细时按未分类 token 处理）；读取 `model` 路由前缀（如 `bailian-token-plan/...`、`d1/...`、`workbuddy-ai/...`）配合 provider 归因上游渠道 |
 | `opencode` | `opencode.db`（`$XDG_DATA_HOME/opencode/`、`~/.local/share/opencode/`、macOS `~/Library/Application Support/opencode/`） | 读取 SQLite 会话/消息用量（默认回溯 30 天）；schema 不匹配时降级并告警 |
-| `kimi-code` | `~/.kimi-code/sessions/**`、`~/.kimi/sessions/**` | 解析其 session 用量记录 |
-| `minimax` | 本机 MiniMax 用量 SQLite 数据库 | 读取 SQLite 用量记录（默认回溯 90 天）；可用 `--path` 覆盖 |
+| `kimi-code` | `~/.kimi-code/sessions/**`、`~/.kimi/sessions/**` | 解析其 session 用量记录（`usageScope=turn` 为单轮增量，模型名中的 `magpie/<上游>/<模型>` 路由前缀参与厂商归因） |
+| `minimax` | 本机 MiniMax 用量 SQLite 数据库 | 读取 SQLite 用量记录（默认回溯 90 天）；可用 `--path` 覆盖；`custom_provider:magpie/<上游>~<模型>` 会拆出上游渠道（如 `workbuddy`）与模型名 |
 | `antigravity`（实验性） | 本机 Antigravity 日志目录（内置默认根路径） | 仅按已知 protobuf 结构解析；schema 不匹配时标记 degraded 且不产出事件，建议改用 `generic-hook` |
 | `generic-hook` | 由 Harness 的 command hook 调用 `ingest-hook` | 支持任意可配置命令 Hook 的工具（含 `custom` 自定义 Harness） |
 

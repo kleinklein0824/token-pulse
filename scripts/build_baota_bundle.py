@@ -36,6 +36,7 @@ BAOTA_FILES = [
     "deploy.sh",
     "create-token.sh",
     "nginx-baota-snippet.conf",
+    "repair-history.sh",
 ]
 
 WORKSPACE_PACKAGES = ["shared", "server", "collector"]

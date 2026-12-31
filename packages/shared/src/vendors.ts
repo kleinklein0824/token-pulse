@@ -60,7 +60,7 @@ export const BUILTIN_VENDORS: VendorDefinition[] = [
   {
     vendor: 'openrouter',
     provider_type: 'aggregator',
-    aliases: ['openrouter', 'openrouter-ai'],
+    aliases: ['openrouter', 'openrouter-ai', 'op'],
     hosts: ['openrouter.ai'],
   },
   {
@@ -84,7 +84,7 @@ export const BUILTIN_VENDORS: VendorDefinition[] = [
   {
     vendor: 'deepseek',
     provider_type: 'official',
-    aliases: ['deepseek'],
+    aliases: ['deepseek', 'deepseek-official', 'deepseek-account', 'deepseek-platform'],
     hosts: ['api.deepseek.com'],
   },
   {
@@ -114,8 +114,51 @@ export const BUILTIN_VENDORS: VendorDefinition[] = [
   {
     vendor: 'alibaba',
     provider_type: 'cloud_platform',
-    aliases: ['alibaba', 'alibaba-cloud', 'aliyun', 'dashscope', 'qwen'],
+    aliases: ['alibaba', 'alibaba-cloud', 'aliyun', 'dashscope', 'qwen', 'bailian', 'bailian-token-plan', 'aliyun-bailian'],
     hosts: ['dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com'],
+  },
+  {
+    // Aliyun Bailian Token Plan is a separate subscription product (Credits, no public per-token price).
+    // It is registered as its own vendor so usage is not mixed with regular DashScope API billing.
+    vendor: 'bailian-token-plan',
+    provider_type: 'cloud_platform',
+    aliases: ['bailian-token-plan', 'bailian-token'],
+    hosts: [],
+  },
+  {
+    // Third-party New API relay at d1api.xin; resells models with its own multipliers. Never an official model API.
+    vendor: 'd1',
+    provider_type: 'relay',
+    aliases: ['d1', 'd1-gpt', 'd1-api'],
+    hosts: ['d1api.xin'],
+  },
+  {
+    // OpenDesign Router (go.opendesign.cn): coding-plan quota plus public CNY per-token pricing.
+    vendor: 'opendesign-go',
+    provider_type: 'aggregator',
+    aliases: ['opendesign-go', 'opendesign', 'opendesign-router'],
+    hosts: ['go.opendesign.cn', 'router.open-design.ai', 'api.opendesign.cn'],
+  },
+  {
+    // Tencent WorkBuddy: first-party AI agent subscription billed in Credits (no public per-token price).
+    vendor: 'workbuddy',
+    provider_type: 'cloud_platform',
+    aliases: ['workbuddy', 'workbuddy-ai', 'workbuddy-cn', 'tencent-workbuddy'],
+    hosts: [],
+  },
+  {
+    // Magpie is a local routing gateway (MIT, 127.0.0.1:3425). It is only reported when the upstream
+    // route cannot be resolved to a known provider through the model routing prefix.
+    vendor: 'magpie',
+    provider_type: 'local',
+    aliases: ['magpie', 'local-magpie'],
+    hosts: [],
+  },
+  {
+    vendor: 'local-llamacpp',
+    provider_type: 'local',
+    aliases: ['llamacpp', 'llama-cpp', 'local-llamacpp'],
+    hosts: [],
   },
   {
     vendor: 'mistral',
@@ -250,7 +293,11 @@ export function extractModelPrefix(rawModel: string | null | undefined): string 
   let value = rawModel.trim();
   if (!value) return '';
   value = value.replace(/^custom_provider:/i, '');
-  const first = value.split(/[/~]/)[0] ?? '';
+  const parts = value.split(/[/~]/).map((part) => part.trim()).filter(Boolean);
+  let first = parts[0] ?? '';
+  // Magpie routes are often nested (`magpie/workbuddy/kimi-k3.2-flash`, `magpie/d1~model`): the
+  // first segment names the local gateway, the next one is the upstream billing channel.
+  if (/^(magpie|local-magpie)$/i.test(first) && parts.length > 1) first = parts[1] ?? first;
   return normalizeHint(first);
 }
 
@@ -281,20 +328,26 @@ function contextFromDefinition(definition: VendorDefinition, matchedBy: VendorMa
   return { provider_vendor: definition.vendor, provider_type: definition.provider_type, matched_by: matchedBy };
 }
 
-function resolveVendorMapEntry(entry: VendorMapEntry, endpoint: EndpointHint | null, hint: string, prefix: string): ResolvedVendorContext | null {
+type VendorMapStage = 'host' | 'prefix' | 'hint';
+
+function resolveVendorMapEntry(entry: VendorMapEntry, endpoint: EndpointHint | null, hint: string, prefix: string, stage: VendorMapStage): ResolvedVendorContext | null {
   if (!entry || typeof entry !== 'object') return null;
   if (typeof entry.vendor !== 'string' || !entry.vendor.trim()) return null;
   if (!isProviderType(entry.provider_type)) return null;
   let matched = false;
-  if (entry.host && endpoint) {
+  if (stage === 'host' && entry.host && endpoint) {
     const entryEndpoint = parseEndpointHint(entry.host);
     if (entryEndpoint && entryEndpoint.host === endpoint.host) {
       if (entryEndpoint.port === null || entryEndpoint.port === endpoint.port) matched = true;
     }
   }
-  if (!matched && entry.alias) {
+  if (stage === 'prefix' && entry.alias && prefix) {
     const alias = normalizeHint(entry.alias);
-    if (alias && (alias === hint || alias === prefix)) matched = true;
+    if (alias && alias === prefix) matched = true;
+  }
+  if (stage === 'hint' && entry.alias && hint) {
+    const alias = normalizeHint(entry.alias);
+    if (alias && alias === hint) matched = true;
   }
   if (!matched) return null;
   const result: ResolvedVendorContext = {
@@ -310,11 +363,11 @@ function resolveVendorMapEntry(entry: VendorMapEntry, endpoint: EndpointHint | n
 
 /**
  * Infer the provider vendor / provider type for a usage record from non-sensitive hints only:
- *   1. user vendor-map (host[:port] or alias) → friendly vendor;
+ *   1. user vendor-map, in evidence order: endpoint host[:port] → model routing prefix → provider hint;
  *   2. built-in provider hint aliases (e.g. `openrouter`, `bedrock`, `vertex`);
  *   3. built-in public endpoint hosts;
- *   4. loopback endpoints → known local inference ports/aliases (ollama / lmstudio) else relay;
- *   5. built-in routing prefix of the model name (only when no hint/endpoint exists);
+ *   4. built-in routing prefix of the model name (e.g. a gateway route such as `bailian-token-plan/`);
+ *   5. loopback endpoints → known local inference ports/aliases (ollama / lmstudio) else relay;
  *   6. unrecognized hint / endpoint / prefix → `relay-custom` (provider_type `relay`);
  *   7. nothing known → `unknown` / `unknown`.
  */
@@ -331,13 +384,30 @@ export function inferVendorContext(input: InferVendorInput = {}): ResolvedVendor
   const hint = normalizeHint(rawHint);
   const prefix = extractModelPrefix(input.modelPrefix ?? '');
 
-  // 1. User-defined vendor map wins (explicit local configuration).
-  for (const entry of input.vendorMap ?? []) {
-    const resolved = resolveVendorMapEntry(entry, endpoint, hint, prefix);
-    if (resolved) return resolved;
+  // 1. User-defined vendor map wins (explicit local configuration). A concrete endpoint host is the
+  // strongest evidence; then a routing prefix so gateways can route several channels under one
+  // provider hint (for example DSH provider `magpie` with model `d1/...`); then the plain hint.
+  for (const stage of ['host', 'prefix', 'hint'] as const) {
+    for (const entry of input.vendorMap ?? []) {
+      const resolved = resolveVendorMapEntry(entry, endpoint, hint, prefix, stage);
+      if (resolved) return resolved;
+    }
   }
 
-  // 2. Built-in provider hint alias.
+  // 2. Built-in provider hint alias. `magpie` is a transparent local gateway: a model routing
+  // prefix such as `bailian-token-plan/...`, `d1/...` or `workbuddy-ai/...` names the real
+  // upstream channel and must be resolved before falling back to `magpie` itself.
+  if (hint === 'magpie') {
+    if (prefix) {
+      const definition = BUILTIN_ALIAS_INDEX.get(prefix);
+      if (definition && definition.vendor !== 'magpie') return contextFromDefinition(definition, 'model_prefix');
+    }
+    if (endpoint && !endpoint.is_loopback) {
+      const hostDefinition = matchBuiltinVendorByHost(endpoint.host);
+      if (hostDefinition) return contextFromDefinition(hostDefinition, 'endpoint_host');
+    }
+    return { provider_vendor: 'magpie', provider_type: 'local', matched_by: 'provider_hint' };
+  }
   if (hint) {
     const definition = BUILTIN_ALIAS_INDEX.get(hint);
     if (definition) return contextFromDefinition(definition, 'provider_hint');
@@ -349,7 +419,14 @@ export function inferVendorContext(input: InferVendorInput = {}): ResolvedVendor
     if (definition) return contextFromDefinition(definition, 'endpoint_host');
   }
 
-  // 4. Loopback: known local inference servers, otherwise relay (an unknown hint still means a relay).
+  // 4. Routing prefix of the model name, even when a (gateway) hint is present. A loopback endpoint is
+  // left to the local-inference rules below so a local proxy is never mistaken for a public vendor.
+  if (prefix && !endpoint?.is_loopback) {
+    const definition = BUILTIN_ALIAS_INDEX.get(prefix);
+    if (definition) return contextFromDefinition(definition, 'model_prefix');
+  }
+
+  // 5. Loopback: known local inference servers, otherwise relay (an unknown hint still means a relay).
   if (endpoint?.is_loopback) {
     const combined = `${hint} ${prefix}`;
     if ((endpoint.port !== null && OLLAMA_PORTS.has(endpoint.port)) || /ollama/.test(combined)) {
@@ -362,12 +439,6 @@ export function inferVendorContext(input: InferVendorInput = {}): ResolvedVendor
       return { provider_vendor: 'local-proxy', provider_type: 'relay', matched_by: 'loopback' };
     }
     return { provider_vendor: 'relay-custom', provider_type: 'relay', matched_by: 'fallback' };
-  }
-
-  // 5. Routing prefix of the model name, only when no provider hint / endpoint exists.
-  if (!hint && !endpoint && prefix) {
-    const definition = BUILTIN_ALIAS_INDEX.get(prefix);
-    if (definition) return contextFromDefinition(definition, 'model_prefix');
   }
 
   // 6. Something exists but nothing matched → generic custom relay.

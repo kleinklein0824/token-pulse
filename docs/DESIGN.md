@@ -220,7 +220,7 @@ export function buildUsageEvent(input: BuildUsageEventInput): UsageEvent;
 ```
 
 - `normalizeTokenCounts`：非数/≤0 归 0、向下取整、上限 10^12；`inputIncludesCached` 时 `input = max(0, input - cacheRead - cacheWrite)`；`reasoningIncludedInOutput === false` 时 `output += reasoning`，否则 `output = max(output, reasoning)`；`reasoning_tokens = min(reasoning, output)`；`total_tokens = unclassified ? max(reportedTotal, 四分量和) : 四分量和`；`is_unclassified_breakdown = (unclassified === true)`。
-- `buildUsageEvent`：校验并 trim `deviceId / harnessId / sourceKey / sessionHash / projectHash / deviceName`（空则抛错）；`harnessVersion` 缺省 `unknown`（≤64）、`rawModel` 缺省 `unknown`（≤200）、`localDate` 缺省由 `timestamp + utcOffsetMinutes`（默认 0）推导；未提供 `canonicalModel` 时调用 `normalizeModel(rawModel, catalog.normalization)`（`catalog` 缺省 `DEFAULT_CATALOG`）；未提供 `vendor` 时调用 `inferVendorContext({ endpointUrl, providerHint, modelPrefix, vendorMap })`；成本调用 `estimateUsageCost(catalog, canonical_model, provider_vendor, tokens, { multiplier })`；最后用 `computeEventId` 生成 `event_id`。
+- `buildUsageEvent`：校验并 trim `deviceId / harnessId / sourceKey / sessionHash / projectHash / deviceName`（空则抛错）；`harnessVersion` 缺省 `unknown`（≤64）、`rawModel` 缺省 `unknown`（≤200）、`localDate` 缺省由 `timestamp + utcOffsetMinutes`（默认 0）推导；未提供 `canonicalModel` 时调用 `normalizeModel(rawModel, catalog.normalization)`（`catalog` 缺省 `DEFAULT_CATALOG`）；未提供 `vendor` 时调用 `inferVendorContext({ endpointUrl, providerHint, modelPrefix, vendorMap })`；成本调用 `estimateUsageCost(catalog, canonical_model, provider_vendor, tokens, { multiplier, at: date })`——传入事件时间戳，DeepSeek `deepseek-flash` / `deepseek-v4-pro` 会按 UTC 峰谷窗口 + `excluded_dates` 选择 `peak` 档，其余模型按 `default`；最后用 `computeEventId` 生成 `event_id`。本地 `estimated_cost_usd` 为采集器参考估算；服务端入库时会按同目录重算权威成本并记录 `pricing_tier`（见 §8.3 / §9.4）。
 - Zod 导出：`UsageEventSchema`、`UsageEventObjectSchema`（内部）、`parseUsageEvent`、`safeParseUsageEvent`、`parseCatalogConfig`、`parseCatalogUpdateRequest`、`parseIngestBatchRequest`、`parseIngestBatchResponse`、`parseVendorMapEntry`、`parseModelRates`、`DeviceHeartbeatRequestSchema`、`CreateTokenRequestSchema`、`parseDeviceHeartbeatRequest`、`parseCreateTokenRequest`，以及 `HEX64_RE / DATE_RE / ISO_UTC_RE`、`ProviderTypeSchema / TimeRangeSchema / TokenKindSchema / HarnessIdSchema / CanonicalModelSchema / ModelFamilySchema / VendorNameSchema`。
 
 ---
@@ -275,51 +275,107 @@ export function buildUsageEvent(input: BuildUsageEventInput): UsageEvent;
 
 > 例：`deepseek-chat` → `deepseek-chat` / family `deepseek-v3`；`deepseek-reasoner` → `deepseek-reasoner` / family `deepseek-r1`。表中另有同名的正则规则，exact 优先。
 
-### 5.4 默认正则规则（`DEFAULT_NORMALIZATION.rules`，共 **39** 条，按 priority 升序；全部未写 flags（默认 `""`）、全部 enabled）
+### 5.4 默认正则规则（`DEFAULT_NORMALIZATION.rules`，共 **95** 条，按 priority 升序；未显式写 flags 的规则区分大小写）
 
-| id | priority | pattern | canonical_model | model_family |
-| --- | ---: | --- | --- | --- |
-| `claude-opus-4.5` | 10 | `^claude-opus-4[.-]5$` | `claude-opus-4.5` | `claude-4` |
-| `claude-opus-4.1` | 11 | `^claude-opus-4[.-]1$` | `claude-opus-4.1` | `claude-4` |
-| `claude-opus-4` | 12 | `^claude-opus-4$` | `claude-opus-4` | `claude-4` |
-| `claude-sonnet-4.5` | 13 | `^claude-sonnet-4[.-]5$` | `claude-sonnet-4.5` | `claude-4` |
-| `claude-sonnet-4` | 14 | `^claude-sonnet-4$` | `claude-sonnet-4` | `claude-4` |
-| `claude-haiku-4.5` | 15 | `^claude-haiku-4[.-]5$` | `claude-haiku-4.5` | `claude-4` |
-| `claude-3.5-sonnet` | 16 | `^claude-3[.-]5-sonnet$` | `claude-3.5-sonnet` | `claude-3.5` |
-| `claude-3.7-sonnet` | 17 | `^claude-3[.-]7-sonnet$` | `claude-3.7-sonnet` | `claude-3.7` |
-| `claude-3-opus` | 18 | `^claude-3-opus$` | `claude-3-opus` | `claude-3` |
-| `gpt-4o-mini` | 20 | `^gpt-4o-mini$` | `gpt-4o-mini` | `gpt-4o` |
-| `gpt-4o` | 21 | `^gpt-4o$` | `gpt-4o` | `gpt-4o` |
-| `gpt-4.1-nano` | 22 | `^gpt-4\.1-nano$` | `gpt-4.1-nano` | `gpt-4.1` |
-| `gpt-4.1-mini` | 23 | `^gpt-4\.1-mini$` | `gpt-4.1-mini` | `gpt-4.1` |
-| `gpt-4.1` | 24 | `^gpt-4\.1$` | `gpt-4.1` | `gpt-4.1` |
-| `gpt-5-mini` | 25 | `^gpt-5-mini$` | `gpt-5-mini` | `gpt-5` |
-| `gpt-5-codex` | 26 | `^gpt-5-codex$` | `gpt-5-codex` | `gpt-5` |
-| `gpt-5` | 27 | `^gpt-5$` | `gpt-5` | `gpt-5` |
-| `o3-mini` | 28 | `^o3-mini$` | `o3-mini` | `o-series` |
-| `o4-mini` | 29 | `^o4-mini$` | `o4-mini` | `o-series` |
-| `o3` | 30 | `^o3$` | `o3` | `o-series` |
-| `gemini-2.5-flash-lite` | 31 | `^gemini-2\.5-flash-lite(?:-preview.*)?$` | `gemini-2.5-flash-lite` | `gemini-2.5` |
-| `gemini-2.5-flash` | 32 | `^gemini-2\.5-flash(?:-preview.*)?$` | `gemini-2.5-flash` | `gemini-2.5` |
-| `gemini-2.5-pro` | 33 | `^gemini-2\.5-pro(?:-preview.*)?$` | `gemini-2.5-pro` | `gemini-2.5` |
-| `gemini-2.0-flash` | 34 | `^gemini-2\.0-flash(?:-001)?$` | `gemini-2.0-flash` | `gemini-2.0` |
-| `deepseek-v4.1-flash` | 40 | `^deepseek-v4\.1-flash$` | `deepseek-v4.1-flash` | `deepseek-v4` |
-| `deepseek-v3.1` | 41 | `^deepseek-v3\.1$` | `deepseek-v3.1` | `deepseek-v3` |
-| `deepseek-v3` | 42 | `^deepseek-v3$` | `deepseek-v3` | `deepseek-v3` |
-| `deepseek-r1` | 43 | `^deepseek-r1$` | `deepseek-reasoner` | `deepseek-r1` |
-| `deepseek-chat` | 44 | `^deepseek-chat$` | `deepseek-chat` | `deepseek-v3` |
-| `deepseek-reasoner` | 45 | `^deepseek-reasoner$` | `deepseek-reasoner` | `deepseek-r1` |
-| `kimi-k3.2-flash` | 50 | `^kimi-k3\.2-flash$` | `kimi-k3.2-flash` | `kimi-k3` |
-| `kimi-k2-thinking` | 51 | `^kimi-k2(?:-\d{4})?-thinking$` | `kimi-k2-thinking` | `kimi-k2` |
-| `kimi-k2` | 52 | `^kimi-k2(?:-\d{4})?(?:-preview)?$` | `kimi-k2` | `kimi-k2` |
-| `qwen3-coder` | 60 | `^qwen3-coder(?:-.*)?$` | `qwen3-coder` | `qwen3` |
-| `qwen3-max` | 61 | `^qwen3-max(?:-.*)?$` | `qwen3-max` | `qwen3` |
-| `glm-4.6` | 70 | `^glm-4\.6$` | `glm-4.6` | `glm-4` |
-| `glm-4.5` | 71 | `^glm-4\.5$` | `glm-4.5` | `glm-4` |
-| `minimax-m2` | 80 | `^minimax-m2$` | `minimax-m2` | `minimax-m2` |
-| `grok-4` | 90 | `^grok-4$` | `grok-4` | `grok-4` |
+| id | priority | pattern | flags | canonical_model | model_family |
+| --- | ---: | --- | --- | --- | --- |
+| `claude-opus-5.6` | 5 | `^claude-opus-5[.-]6$` | `` | `claude-opus-5.6` | `claude-5` |
+| `claude-sonnet-5.6` | 5 | `^claude-sonnet-5[.-]6$` | `` | `claude-sonnet-5.6` | `claude-5` |
+| `claude-opus-5.5` | 6 | `^claude-opus-5[.-]5$` | `` | `claude-opus-5.5` | `claude-5` |
+| `claude-sonnet-5.5` | 6 | `^claude-sonnet-5[.-]5$` | `` | `claude-sonnet-5.5` | `claude-5` |
+| `claude-opus-5` | 7 | `^claude-opus-5$` | `` | `claude-opus-5` | `claude-5` |
+| `claude-sonnet-5` | 7 | `^claude-sonnet-5$` | `` | `claude-sonnet-5` | `claude-5` |
+| `claude-haiku-5.5` | 8 | `^claude-haiku-5[.-]5$` | `` | `claude-haiku-5.5` | `claude-5` |
+| `claude-fable-5.2` | 9 | `^claude-fable-5[.-]2$` | `` | `claude-fable-5.2` | `claude-5` |
+| `claude-fable-5.1` | 10 | `^claude-fable-5[.-]1$` | `` | `claude-fable-5.1` | `claude-5` |
+| `claude-opus-4.5` | 10 | `^claude-opus-4[.-]5$` | `` | `claude-opus-4.5` | `claude-4` |
+| `grok-4.20-multi-agent` | 10 | `^grok-4[.-]20-multi-agent(?:-0309)?$` | `` | `grok-4.20-multi-agent` | `grok-4` |
+| `grok-4.3` | 10 | `^grok-4[.-]3$` | `` | `grok-4.3` | `grok-4` |
+| `grok-4.5` | 10 | `^grok-4[.-]5$` | `` | `grok-4.5` | `grok-4` |
+| `grok-4.6` | 10 | `^grok-4[.-]6$` | `` | `grok-4.6` | `grok-4` |
+| `grok-4.7` | 10 | `^grok-4[.-]7$` | `` | `grok-4.7` | `grok-4` |
+| `claude-fable-5` | 11 | `^claude-fable-5$` | `` | `claude-fable-5` | `claude-5` |
+| `claude-opus-4.1` | 11 | `^claude-opus-4[.-]1$` | `` | `claude-opus-4.1` | `claude-4` |
+| `grok-4.20-0309-non-reasoning` | 11 | `^grok-4[.-]20-0309-non-reasoning$` | `` | `grok-4.20-0309-non-reasoning` | `grok-4` |
+| `grok-4.20-0309-reasoning` | 11 | `^grok-4[.-]20-0309-reasoning$` | `` | `grok-4.20-0309-reasoning` | `grok-4` |
+| `claude-opus-4` | 12 | `^claude-opus-4$` | `` | `claude-opus-4` | `claude-4` |
+| `gpt-6.2-astra` | 12 | `^gpt-6[.-]2-astra$` | `` | `gpt-6.2-astra` | `gpt-6.2` |
+| `gpt-6.3-astra` | 12 | `^gpt-6[.-]3-astra$` | `` | `gpt-6.3-astra` | `gpt-6.3` |
+| `claude-sonnet-4.5` | 13 | `^claude-sonnet-4[.-]5$` | `` | `claude-sonnet-4.5` | `claude-4` |
+| `gpt-6.2-cyber` | 13 | `^gpt-6[.-]2-cyber$` | `` | `gpt-6.2-cyber` | `gpt-6.2` |
+| `gpt-6.2-sol` | 13 | `^gpt-6[.-]2-sol$` | `` | `gpt-6.2-sol` | `gpt-6.2` |
+| `claude-sonnet-4` | 14 | `^claude-sonnet-4$` | `` | `claude-sonnet-4` | `claude-4` |
+| `gpt-6.1-sol` | 14 | `^gpt-6[.-]1-sol$` | `` | `gpt-6.1-sol` | `gpt-6.1` |
+| `gpt-6.1-terra` | 14 | `^gpt-6[.-]1-terra$` | `` | `gpt-6.1-terra` | `gpt-6.1` |
+| `claude-haiku-4.5` | 15 | `^claude-haiku-4[.-]5$` | `` | `claude-haiku-4.5` | `claude-4` |
+| `gpt-6-luna` | 15 | `^gpt-6-luna$` | `` | `gpt-6-luna` | `gpt-6` |
+| `gpt-6-sol` | 15 | `^gpt-6-sol$` | `` | `gpt-6-sol` | `gpt-6` |
+| `claude-3.5-sonnet` | 16 | `^claude-3[.-]5-sonnet$` | `` | `claude-3.5-sonnet` | `claude-3.5` |
+| `gpt-6-astra` | 16 | `^gpt-6-astra$` | `` | `gpt-6-astra` | `gpt-6` |
+| `gpt-6-cyber` | 16 | `^gpt-6-cyber$` | `` | `gpt-6-cyber` | `gpt-6` |
+| `claude-3.7-sonnet` | 17 | `^claude-3[.-]7-sonnet$` | `` | `claude-3.7-sonnet` | `claude-3.7` |
+| `gpt-5.6-cyber` | 17 | `^gpt-5[.-]6-cyber$` | `` | `gpt-5.6-cyber` | `gpt-5` |
+| `gpt-5.6-luna` | 17 | `^gpt-5[.-]6-luna$` | `` | `gpt-5.6-luna` | `gpt-5` |
+| `gpt-5.6-sol` | 17 | `^gpt-5[.-]6-sol$` | `` | `gpt-5.6-sol` | `gpt-5` |
+| `gpt-5.6-terra` | 17 | `^gpt-5[.-]6-terra$` | `` | `gpt-5.6-terra` | `gpt-5` |
+| `claude-3-opus` | 18 | `^claude-3-opus$` | `` | `claude-3-opus` | `claude-3` |
+| `gpt-5.4-mini` | 18 | `^gpt-5[.-]4-mini$` | `` | `gpt-5.4-mini` | `gpt-5` |
+| `gpt-5.5` | 18 | `^gpt-5[.-]5$` | `` | `gpt-5.5` | `gpt-5` |
+| `gpt-5.2` | 19 | `^gpt-5[.-]2$` | `` | `gpt-5.2` | `gpt-5` |
+| `gpt-5.4` | 19 | `^gpt-5[.-]4$` | `` | `gpt-5.4` | `gpt-5` |
+| `gpt-4o-mini` | 20 | `^gpt-4o-mini$` | `` | `gpt-4o-mini` | `gpt-4o` |
+| `gpt-4o` | 21 | `^gpt-4o$` | `` | `gpt-4o` | `gpt-4o` |
+| `gpt-4.1-nano` | 22 | `^gpt-4\.1-nano$` | `` | `gpt-4.1-nano` | `gpt-4.1` |
+| `gpt-4.1-mini` | 23 | `^gpt-4\.1-mini$` | `` | `gpt-4.1-mini` | `gpt-4.1` |
+| `gpt-4.1` | 24 | `^gpt-4\.1$` | `` | `gpt-4.1` | `gpt-4.1` |
+| `gpt-5-mini` | 25 | `^gpt-5-mini$` | `` | `gpt-5-mini` | `gpt-5` |
+| `gpt-5-codex` | 26 | `^gpt-5-codex$` | `` | `gpt-5-codex` | `gpt-5` |
+| `gpt-5` | 27 | `^gpt-5$` | `` | `gpt-5` | `gpt-5` |
+| `o3-mini` | 28 | `^o3-mini$` | `` | `o3-mini` | `o-series` |
+| `o4-mini` | 29 | `^o4-mini$` | `` | `o4-mini` | `o-series` |
+| `o3` | 30 | `^o3$` | `` | `o3` | `o-series` |
+| `gemini-2.5-flash-lite` | 31 | `^gemini-2\.5-flash-lite(?:-preview.*)?$` | `` | `gemini-2.5-flash-lite` | `gemini-2.5` |
+| `gemini-2.5-flash` | 32 | `^gemini-2\.5-flash(?:-preview.*)?$` | `` | `gemini-2.5-flash` | `gemini-2.5` |
+| `gemini-2.5-pro` | 33 | `^gemini-2\.5-pro(?:-preview.*)?$` | `` | `gemini-2.5-pro` | `gemini-2.5` |
+| `gemini-2.0-flash` | 34 | `^gemini-2\.0-flash(?:-001)?$` | `` | `gemini-2.0-flash` | `gemini-2.0` |
+| `gemini-4-neon` | 35 | `^gemini-4-neon$` | `` | `gemini-4-neon` | `gemini-4` |
+| `gemini-4-hydrogen` | 36 | `^gemini-4-hydrogen$` | `` | `gemini-4-hydrogen` | `gemini-4` |
+| `gemini-4-carbon` | 37 | `^gemini-4-carbon$` | `` | `gemini-4-carbon` | `gemini-4` |
+| `gemini-helium` | 38 | `^gemini-helium$` | `` | `gemini-helium` | `gemini-4` |
+| `deepseek-v4-pro` | 39 | `^deepseek-v4-pro$` | `` | `deepseek-v4-pro` | `deepseek-v4` |
+| `deepseek-v4.1-flash` | 40 | `^(?:deepseek-v4[.-]1-flash\|deepseek-v4-flash(?:-vision-exp)?\|deepseek-flash)$` | `` | `deepseek-flash` | `deepseek-v4` |
+| `deepseek-v3.1` | 41 | `^deepseek-v3\.1$` | `` | `deepseek-v3.1` | `deepseek-v3` |
+| `deepseek-v3` | 42 | `^deepseek-v3$` | `` | `deepseek-v3` | `deepseek-v3` |
+| `deepseek-r1` | 43 | `^deepseek-r1$` | `` | `deepseek-reasoner` | `deepseek-r1` |
+| `deepseek-chat` | 44 | `^deepseek-chat$` | `` | `deepseek-chat` | `deepseek-v3` |
+| `deepseek-reasoner` | 45 | `^deepseek-reasoner$` | `` | `deepseek-reasoner` | `deepseek-r1` |
+| `kimi-k3.1-pro-highspeed` | 49 | `^kimi-k3[.-]1-pro-highspeed$` | `` | `kimi-k3.1-pro-highspeed` | `kimi-k3` |
+| `kimi-k3.1-pro` | 50 | `^kimi-k3[.-]1-pro$` | `` | `kimi-k3.1-pro` | `kimi-k3` |
+| `kimi-k3.2-flash` | 51 | `^kimi-k3[.-]2-flash$` | `` | `kimi-k3.2-flash` | `kimi-k3` |
+| `kimi-k3` | 52 | `^kimi-k3$` | `` | `kimi-k3` | `kimi-k3` |
+| `kimi-k2.7-code-highspeed` | 53 | `^kimi-k2[.-]7-code-highspeed$` | `` | `kimi-k2.7-code-highspeed` | `kimi-k2` |
+| `kimi-k2.7-code` | 54 | `^kimi-k2[.-]7-code$` | `` | `kimi-k2.7-code` | `kimi-k2` |
+| `kimi-k2.6` | 55 | `^kimi-k2[.-]6$` | `` | `kimi-k2.6` | `kimi-k2` |
+| `kimi-k2-thinking` | 56 | `^kimi-k2(?:-\d{4})?-thinking$` | `` | `kimi-k2-thinking` | `kimi-k2` |
+| `kimi-k2` | 57 | `^kimi-k2(?:-\d{4})?(?:-preview)?$` | `` | `kimi-k2` | `kimi-k2` |
+| `qwen4-max` | 58 | `^qwen4[_-]max$` | `` | `qwen4-max` | `qwen4` |
+| `qwen3-coder-flash` | 59 | `^qwen3-coder-flash$` | `` | `qwen3-coder-flash` | `qwen3` |
+| `qwen3.7-max` | 59 | `^qwen3[.-]7-max$` | `` | `qwen3.7-max` | `qwen3` |
+| `qwen3.8-max` | 59 | `^qwen3[.-]8-max$` | `` | `qwen3.8-max` | `qwen3` |
+| `qwen3-coder` | 60 | `^qwen3-coder(?:-.*)?$` | `` | `qwen3-coder` | `qwen3` |
+| `qwen3-max` | 61 | `^qwen3-max(?:-.*)?$` | `` | `qwen3-max` | `qwen3` |
+| `glm-5.4` | 68 | `^glm-5[.-]4$` | `` | `glm-5.4` | `glm-5` |
+| `glm-5.3-flash` | 69 | `^glm-5[.-]3-flash$` | `` | `glm-5.3-flash` | `glm-5` |
+| `glm-4.6` | 70 | `^glm-4[.-]6$` | `` | `glm-4.6` | `glm-4` |
+| `glm-4.5` | 71 | `^glm-4[.-]5$` | `` | `glm-4.5` | `glm-4` |
+| `minimax-m4` | 78 | `^minimax-m4$` | `` | `minimax-m4` | `minimax-m4` |
+| `minimax-m3.1-flash` | 79 | `^minimax-m3[.-]1-flash$` | `` | `minimax-m3.1-flash` | `minimax-m3` |
+| `minimax-m2` | 80 | `^minimax-m2$` | `` | `minimax-m2` | `minimax-m2` |
+| `hy4-flash` | 85 | `^hy4-flash$` | `` | `hy4-flash` | `hy4` |
+| `hy4` | 86 | `^hy4$` | `` | `hy4` | `hy4` |
+| `grok-4` | 90 | `^grok-4$` | `` | `grok-4` | `grok-4` |
 
-> 说明：pattern 列为实际字符串（未做额外转义）；无规则设置 `flags`（编译后为 `""`，区分大小写，输入已小写）。`kimi-k3\.2-flash` 规则存在但 `DEFAULT_PRICING` 暂无对应费率行（未定价，`pricing_matched=false`），待确认是否补价。规则可经 `PUT /api/v1/config/catalog` 热更新；采集器每轮同步前若发现 `catalog.version` 变化则拉取新目录覆盖本地缓存。**最终实现以 `packages/shared/src/catalog.ts` 为准**。
+> 规则表由 `node scripts/sync_design.mjs` 从编译产物 `packages/shared/dist/index.js` 生成，与 `DEFAULT_CATALOG.normalization` 同步；exact 表见 §5.3（4 项）。
 
 ### 5.5 fallback family 派生 `deriveModelFamily(canonicalModel)`（按实际代码顺序）
 
@@ -382,8 +438,8 @@ export function deriveModelFamily(canonicalModel: string): string;
 
 // catalog.ts
 export const DEFAULT_NORMALIZATION: NormalizationConfig;
-export const DEFAULT_CATALOG_UPDATED_AT = '2026-01-01T00:00:00.000Z';
-export const DEFAULT_CATALOG: CatalogConfig; // { version: 1, updated_at, normalization, pricing }
+export const DEFAULT_CATALOG_UPDATED_AT = '2026-12-31T00:00:00.000Z';
+export const DEFAULT_CATALOG: CatalogConfig; // { version: 1, updated_at, normalization, pricing }export const DEFAULT_CATALOG: CatalogConfig; // { version: 1, updated_at, normalization, pricing }
 export function normalizeModelWithDefault(rawModel: string): { canonical_model: string; model_family: string };
 ```
 
@@ -393,7 +449,7 @@ export function normalizeModelWithDefault(rawModel: string): { canonical_model: 
 
 实现位置：`packages/shared/src/vendors.ts`（纯函数，无网络调用、不读取密钥）。输出 `VendorContext / ResolvedVendorContext`：`{ provider_vendor, provider_type, matched_by, multiplier? }`，直接对应 `UsageEvent.provider_vendor / provider_type`。
 
-### 6.1 内置厂商表 `BUILTIN_VENDORS`（22 项，顺序即表顺序；含 local / relay / unknown）
+### 6.1 内置厂商表 `BUILTIN_VENDORS`（28 项，顺序即表顺序；含 local / relay / unknown）
 
 | vendor | provider_type | 别名（`aliases`，小写连字符形式） | 主机识别（精确 `hosts` / 后缀 `*host_suffixes` / 正则 `host_regexes`） |
 | --- | --- | --- | --- |
@@ -403,16 +459,22 @@ export function normalizeModelWithDefault(rawModel: string): { canonical_model: 
 | `vertex` | `cloud_platform` | `vertex`, `vertex-ai`, `vertexai`, `google-vertex` | `aiplatform.googleapis.com`<br>regex `^[a-z0-9-]+-aiplatform\.googleapis\.com$` |
 | `azure` | `cloud_platform` | `azure`, `azure-openai`, `azureai`, `azure-ai` | `models.inference.ai.azure.com`<br>*`.openai.azure.com`<br>*`.cognitiveservices.azure.com`<br>*`.services.ai.azure.com` |
 | `bedrock` | `cloud_platform` | `bedrock`, `aws-bedrock`, `aws` | regex `^bedrock(?:-runtime)?\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$`<br>regex `^bedrock\.amazonaws\.com(?:\.cn)?$` |
-| `openrouter` | `aggregator` | `openrouter`, `openrouter-ai` | `openrouter.ai` |
+| `openrouter` | `aggregator` | `openrouter`, `openrouter-ai`, `op` | `openrouter.ai` |
 | `together` | `aggregator` | `together`, `together-ai`, `togetherai` | `api.together.xyz`<br>`api.together.ai` |
 | `fireworks` | `aggregator` | `fireworks`, `fireworks-ai`, `fireworksai` | `api.fireworks.ai` |
 | `groq` | `cloud_platform` | `groq` | `api.groq.com` |
-| `deepseek` | `official` | `deepseek` | `api.deepseek.com` |
+| `deepseek` | `official` | `deepseek`, `deepseek-official`, `deepseek-account`, `deepseek-platform` | `api.deepseek.com` |
 | `moonshot` | `official` | `moonshot`, `moonshot-ai`, `kimi` | `api.moonshot.cn`<br>`api.moonshot.ai` |
 | `minimax` | `official` | `minimax`, `minimaxi`, `minimax-ai` | `api.minimax.chat`<br>`api.minimaxi.com`<br>`api.minimax.io` |
 | `xai` | `official` | `xai`, `x-ai`, `xai-grok`, `grok` | `api.x.ai` |
 | `zhipu` | `official` | `zhipu`, `zhipu-ai`, `bigmodel`, `z-ai`, `zai`, `glm` | `open.bigmodel.cn`<br>`api.z.ai` |
-| `alibaba` | `cloud_platform` | `alibaba`, `alibaba-cloud`, `aliyun`, `dashscope`, `qwen` | `dashscope.aliyuncs.com`<br>`dashscope-intl.aliyuncs.com` |
+| `alibaba` | `cloud_platform` | `alibaba`, `alibaba-cloud`, `aliyun`, `dashscope`, `qwen`, `bailian`, `bailian-token-plan`, `aliyun-bailian` | `dashscope.aliyuncs.com`<br>`dashscope-intl.aliyuncs.com` |
+| `bailian-token-plan` | `cloud_platform` | `bailian-token-plan`, `bailian-token` | — |
+| `d1` | `relay` | `d1`, `d1-gpt`, `d1-api` | `d1api.xin` |
+| `opendesign-go` | `aggregator` | `opendesign-go`, `opendesign`, `opendesign-router` | `go.opendesign.cn`<br>`router.open-design.ai`<br>`api.opendesign.cn` |
+| `workbuddy` | `cloud_platform` | `workbuddy`, `workbuddy-ai`, `workbuddy-cn`, `tencent-workbuddy` | — |
+| `magpie` | `local` | `magpie`, `local-magpie` | — |
+| `local-llamacpp` | `local` | `llamacpp`, `llama-cpp`, `local-llamacpp` | — |
 | `mistral` | `official` | `mistral`, `mistralai`, `mistral-ai` | `api.mistral.ai` |
 | `local-ollama` | `local` | `ollama`, `local-ollama` | — |
 | `local-lmstudio` | `local` | `lmstudio`, `lm-studio`, `local-lmstudio` | — |
@@ -420,7 +482,7 @@ export function normalizeModelWithDefault(rawModel: string): { canonical_model: 
 | `relay-custom` | `relay` | `relay-custom`, `relay` | — |
 | `unknown` | `unknown` | —（无别名） | — |
 
-> 校验：`VendorNameSchema = ^[\p{L}\p{N}][\p{L}\p{N}._-]{0,79}$`（`u` 标志）——允许 Unicode 字母/数字（可中文）、不允许空白，1–80 字符；自定义 vendor（经 `vendor_map`）也要满足它。`provider_type` 只允许 `official / cloud_platform / aggregator / relay / local / unknown`。
+> 表由 `node scripts/sync_design.mjs` 从 `BUILTIN_VENDORS` 生成。2026-12-31 新增渠道归因项：`bailian-token-plan`（阿里百炼 Token Plan，`cloud_platform`）、`d1`（含 `d1-gpt` 等别名，`relay`）、`opendesign-go`（`aggregator`）、`workbuddy`（腾讯 WorkBuddy，`cloud_platform`）、`magpie`（本地网关，`local`）、`local-llamacpp`（`local`）；`openrouter` 增加别名 `op`；`deepseek` 增加官方渠道别名 `deepseek-official` / `deepseek-account` / `deepseek-platform`；`alibaba` 增加 `bailian` 等别名。
 
 ### 6.2 本地 / 环回判定
 
@@ -434,14 +496,15 @@ export function normalizeModelWithDefault(rawModel: string): { canonical_model: 
 - `canonicalizeHost(endpoint)` → `string | null`：解析 endpoint 并返回规范化 host，失败或空返回 `null`。
 - 内部辅助 `normalizeHint(value)`（未导出）：非字符串→`''`；`trim` + 小写；去首尾引号（`"` / `'`）；空白与下划线连续段 `[\s_]+` → `-`；去尾部 `/`。
 - 内部辅助 `looksLikeHost(value)`（未导出）：匹配 `^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?(?:\/.*)?$` 且包含 `.`。
-- `extractModelPrefix(raw)`：`trim` → 去前缀 `^custom_provider:`（不区分大小写）→ 按 `/` 或 `~` 切段取首段 → `normalizeHint`（用于「未配置 vendor_map 时的模型前缀回退」与 vendor_map 的 alias 比对）。
+- `extractModelPrefix(raw)`：`trim` → 去前缀 `^custom_provider:`（不区分大小写）→ 按 `/` 或 `~` 切段、`trim` 并过滤空段 → 取首段；若首段是 `magpie` 或 `local-magpie`（不区分大小写）且还有后续段，则改取第二段（例如 `magpie/bailian-token-plan/deepseek-v4.1-flash-1214` → `bailian-token-plan`，`magpie/d1~deepseek-flash` → `d1`）→ `normalizeHint`。
+- `matchBuiltinVendorByAlias(alias)`、`matchBuiltinVendorByHost(host)`、`getBuiltinVendor(vendor)`、`isProviderType(value)` 均按字面实现；`resolveVendorMapEntry(entry, endpoint, hint, prefix, stage)` 为模块内部函数，`VendorMapStage = 'host' | 'prefix' | 'hint'` 按阶段只验证对应证据。
 - `matchBuiltinVendorByAlias(alias)`：经 `normalizeHint` 后查内置别名表 → 命中返回定义，否则 undefined。
 - `matchBuiltinVendorByHost(host)`：小写；环回→undefined；按表顺序逐条匹配 `hosts` 精确等值、`host_suffixes` 后缀（`.endsWith`）、`host_regexes` 新建正则匹配；首个命中返回定义。
 - `getBuiltinVendor(vendor)`、`isProviderType(value)`。
 
 ### 6.4 归因决策顺序 `inferVendorContext(input = {})`
 
-输入：`InferVendorInput { endpointUrl?, providerHint?, modelPrefix?, vendorMap? }`。先做预处理：
+输入：`InferVendorInput { endpointUrl?, providerHint?, modelPrefix?, vendorMap? }`（见 `packages/shared/src/vendors.ts`）。先做预处理：
 1. `endpoint = parseEndpointHint(input.endpointUrl)`（非法即 null）。
 2. `rawHint = trim(providerHint)`；若没有 `endpoint` 且 `rawHint` 非空：尝试 `asEndpoint = parseEndpointHint(rawHint)`，若解析成功且（`rawHint` 含 `:` 或 `/`，或 `looksLikeHost(rawHint)`）则把它当作 `endpoint` 并把 `rawHint` 置空。
 3. `hint = normalizeHint(rawHint)`；`prefix = extractModelPrefix(input.modelPrefix ?? "")`。
@@ -450,15 +513,16 @@ export function normalizeModelWithDefault(rawModel: string): { canonical_model: 
 
 | 顺序 | 条件 | 结果（`provider_vendor / provider_type / matched_by`） |
 | ---: | --- | --- |
-| ① | `vendorMap` 按数组顺序逐条（内部函数 `resolveVendorMapEntry`，未导出）：条目 `vendor` 非空且 `provider_type` 合法；若条目有 `host` 且存在 `endpoint`：`parseEndpointHint(entry.host)` 的 host 与 endpoint.host 相同，且（条目未指定端口，或端口相同）→ 命中；否则（无论 `endpoint` 是否存在）若条目有 `alias`：`normalizeHint(alias)` 等于 `hint` 或等于 `prefix` → 命中 | 条目的 `vendor.trim()` / `provider_type` / `vendor_map`；若条目带有限且 >0 的 `multiplier`，一并返回 |
-| ② | `hint` 非空 | 内置别名表查 `hint` → 命中返回该厂商 / `provider_hint`；未命中继续（不直接 fallback） |
-| ③ | `endpoint` 存在且非 loopback | `matchBuiltinVendorByHost(endpoint.host)` → 命中返回该厂商 / `endpoint_host` |
-| ④ | `endpoint.is_loopback` 为真 | `combined = hint + " " + prefix`：端口 ∈ {11434} 或 `/ollama/.test(combined)` → `local-ollama / local / loopback`；否则端口 ∈ {1234} 或 `/lm-?studio/.test(combined)` → `local-lmstudio / local / loopback`；否则若 `!hint && !prefix` → `local-proxy / relay / loopback`；否则 → `relay-custom / relay / fallback` |
-| ⑤ | 无 `hint`、无 `endpoint`、`prefix` 非空 | 内置别名表查 `prefix` → 命中返回该厂商 / `model_prefix` |
-| ⑥ | `hint`、`endpoint`、`prefix` 任一非空但以上均未命中 | `relay-custom / relay / fallback` |
-| ⑦ | 全部为空 | `unknown / unknown / fallback` |
+| ① | `vendorMap` 按阶段 `host` → `prefix` → `hint` 逐阶段、每阶段按数组顺序检查条目（`resolveVendorMapEntry`）：条目 `vendor` 非空且 `provider_type` 合法。`host` 阶段：条目有 `host` 且存在 `endpoint`，`parseEndpointHint(entry.host).host === endpoint.host` 且（条目未指定端口或端口相等）。`prefix` 阶段：条目有 `alias` 且 `normalizeHint(alias) === prefix`（prefix 非空）。`hint` 阶段：条目有 `alias` 且 `normalizeHint(alias) === hint`（hint 非空） | 条目的 `vendor.trim()` / `provider_type` / `vendor_map`；若条目带有限且 >0 的 `multiplier`，一并返回 |
+| ② | `hint === "magpie"`（本机 Magpie 网关）：先用 `prefix` 查内置别名表，命中且 `vendor !== "magpie"` 时优先按路由前缀归因；否则若存在非环回 `endpoint` 且 `matchBuiltinVendorByHost(endpoint.host)` 命中；否则回落 Magpie 自身 | 前缀命中 → 该厂商 / `model_prefix`；非环回 host 命中 → 该厂商 / `endpoint_host`；都未命中 → `magpie / local / provider_hint` |
+| ③ | `hint` 非空（且非 `magpie`） | 内置别名表查 `hint` → 命中返回该厂商 / `provider_hint`；未命中继续（不直接 fallback） |
+| ④ | `endpoint` 存在且非 loopback | `matchBuiltinVendorByHost(endpoint.host)` → 命中返回该厂商 / `endpoint_host` |
+| ⑤ | `prefix` 非空且 `endpoint?.is_loopback` 不为真（允许未知网关 hint 被内置前缀覆盖） | 内置别名表查 `prefix` → 命中返回该厂商 / `model_prefix` |
+| ⑥ | `endpoint?.is_loopback` 为真 | `combined = hint + " " + prefix`：端口 ∈ {11434} 或 `/ollama/.test(combined)` → `local-ollama / local / loopback`；否则端口 ∈ {1234} 或 `/lm-?studio/.test(combined)` → `local-lmstudio / local / loopback`；否则若 `!hint && !prefix` → `local-proxy / relay / loopback`；否则 → `relay-custom / relay / fallback` |
+| ⑦ | `hint`、`endpoint`、`prefix` 任一非空但以上均未命中 | `relay-custom / relay / fallback` |
+| ⑧ | 全部为空 | `unknown / unknown / fallback` |
 
-**优先级要点**：`vendor_map` 最高；内置别名（`providerHint`，如 `openrouter`、`anthropic`）**优先于**公网 endpoint host 的匹配；公网 endpoint 仅在第 ③ 步参与；环回 endpoint 在第 ④ 步处理。`inferVendorContext` 本身在无任何输入时返回 `unknown / unknown`；各适配器应提供自己的 `providerHint` 默认值（如 claude-code 无 `base_url` 时 `anthropic`、codex 无 `model_provider` 时 `openai`、Gemini CLI 为 `google`、opencode 取 `providerID`、deepseek-harness 默认 `deepseek`），再由本函数兜底。
+**优先级要点**：`vendor_map` 最高（host → prefix → hint 三阶段）；`magpie` hint 是特殊网关：优先按模型路由前缀辨认真实上游渠道（`bailian-token-plan`、`d1`、`d1-gpt`、`opendesign-go`、`workbuddy` / `workbuddy-ai` 等），前缀无法识别再看非环回 host，最后才归 `magpie / local`；其余 `providerHint` 内置别名（如 `openrouter`、`anthropic`、`deepseek-official`、`deepseek-account`、`op`、`d1`）优先于公网 endpoint host；非环回时内置模型路由前缀也能覆盖未知网关 hint；环回 endpoint 只走 ⑥（本地 Ollama / LM Studio / 本机代理）而不被归到公网厂商；带未知 hint/endpoint/prefix 一律 `relay-custom / relay`；全空 `unknown / unknown`。各适配器应提供自己的 `providerHint` 默认值（如 claude-code 无 `base_url` 时 `anthropic`、codex 无 `model_provider` 时 `openai`、Gemini CLI 为 `google`、opencode 取 `providerID`、deepseek-harness 默认 `deepseek`），再由本函数兜底。
 
 **multiplier 语义**：`VendorMapEntry.multiplier`（校验为 > 0 且 ≤ 1000 的有限正数；缺省 1）只用于 `buildUsageEvent` 计算 `estimated_cost_usd`（`estimateUsageCost(..., { multiplier })`，即 `calculateTokenCost(rates, tokens, multiplier)`），**不写入** `UsageEvent`（schema 无此字段），也不改变 token 数。
 
@@ -467,8 +531,10 @@ export function normalizeModelWithDefault(rawModel: string): { canonical_model: 
 ```ts
 export type ProviderType = 'official' | 'cloud_platform' | 'aggregator' | 'relay' | 'local' | 'unknown';
 export type VendorMatchSource = 'vendor_map' | 'provider_hint' | 'endpoint_host' | 'model_prefix' | 'loopback' | 'fallback';
+// 模块内部：type VendorMapStage = 'host' | 'prefix' | 'hint';
 // VendorMapEntrySchema：strict；host 1–255 可选、alias 1–80 可选，但至少提供 host 或 alias 之一；
-// vendor 满足 VendorNameSchema（^[\p{L}\p{N}][\p{L}\p{N}._-]{0,79}$/u）；multiplier 有限数 >0 且 ≤1000
+// vendor 满足 VendorNameSchema：先 trim，再匹配 /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._()（）\[\]【】·/&+\-]{0,79}$/u
+// （允许 Unicode 字母/数字、空格、点、下划线、括号、间隔号、/、&、+、-；如「Magpie 网关」「百炼 Token Plan」）；multiplier 有限数 >0 且 ≤1000
 export interface VendorMapEntry { host?: string; alias?: string; vendor: string; provider_type: ProviderType; multiplier?: number }
 export interface VendorContext { provider_vendor: string; provider_type: ProviderType }
 export interface InferVendorInput { endpointUrl?: string | null; providerHint?: string | null; modelPrefix?: string | null; vendorMap?: VendorMapEntry[] | null }
@@ -477,10 +543,17 @@ export interface VendorDefinition { vendor: string; provider_type: ProviderType;
 export const BUILTIN_VENDORS: readonly VendorDefinition[];
 export interface EndpointHint { host: string; port: number | null; is_loopback: boolean }
 export function inferVendorContext(input?: InferVendorInput): ResolvedVendorContext;
+export function extractModelPrefix(rawModel: string | null | undefined): string;
+export function matchBuiltinVendorByAlias(alias: string): VendorDefinition | undefined;
+export function matchBuiltinVendorByHost(host: string): VendorDefinition | undefined;
+export function getBuiltinVendor(vendor: string): VendorDefinition | undefined;
+export function isProviderType(value: unknown): value is ProviderType;
 export function parseEndpointHint(endpoint: string | null | undefined): EndpointHint | null;
 export function canonicalizeHost(endpoint: string | null | undefined): string | null;
 export function isLoopbackHost(host: string): boolean;
 ```
+
+
 
 ---
 
@@ -509,9 +582,21 @@ export interface ModelRates {
   cache_read_per_mtok: number;
   cache_write_per_mtok: number;
 }
+export interface PricingTimeWindow {
+  days: number[];        // ISO 周几 1=周一 … 7=周日
+  start_utc: string;     // 'HH:MM'（UTC）
+  end_utc: string;       // 'HH:MM' 或 '24:00'（UTC），必须 > start_utc
+}
+export interface PricingTimeTier {
+  id: string;            // ^[a-z0-9][a-z0-9_-]*$，1–32 字符，单模型内唯一
+  windows: PricingTimeWindow[]; // 1–16 个 UTC 窗口
+  excluded_dates?: string[];    // 'YYYY-MM-DD'，最多 200 个（中国法定节假日）
+  rates: ModelRates;
+}
 export interface ModelPricing {
-  default: ModelRates;
+  default: ModelRates;   // 谷价/标准价（顶层标量）
   vendors?: Record<string, ModelRates>; // key = provider_vendor，厂商级覆盖
+  time_tiers?: PricingTimeTier[];       // 最多 8 个分时档；当前仅 DeepSeek peak 使用
 }
 export interface CatalogUpdateRequest {
   normalization: NormalizationConfig; // { exact: Record<string, NormalizationAlias>; rules: NormalizationRule[] }
@@ -519,7 +604,7 @@ export interface CatalogUpdateRequest {
 }
 export interface CatalogConfig {
   version: number;           // 正整数，每次 PUT 成功递增
-  updated_at: string;        // ISO 8601；DEFAULT_CATALOG 为 '2026-01-01T00:00:00.000Z'
+  updated_at: string;        // ISO 8601；DEFAULT_CATALOG 为 '2026-12-31T00:00:00.000Z'
   normalization: NormalizationConfig;
   pricing: Record<string, ModelPricing>;
 }
@@ -530,7 +615,7 @@ export interface CatalogConfig {
 ```json
 {
   "version": 1,
-  "updated_at": "2026-01-01T00:00:00.000Z",
+  "updated_at": "2026-12-31T00:00:00.000Z",
   "normalization": {
     "exact": {
       "deepseek-chat": {
@@ -577,73 +662,135 @@ export interface CatalogConfig {
 }
 ```
 
-> `DEFAULT_CATALOG.updated_at = '2026-01-01T00:00:00.000Z'`（常量 `DEFAULT_CATALOG_UPDATED_AT`）、`version = 1`，含全部 39 条默认规则、4 条 exact 与 34 个模型费率；默认费率均只有 `default`、未配置 `vendors` 覆盖。`validateCatalogConfig(catalog)` → `{ ok: boolean; errors: string[] }` 校验项：非对象报错；`version` 正整数；`updated_at` 可被 `Date.parse`（否则 "updated_at must be an ISO-8601 timestamp"）；`compileNormalization` 不抛错；`pricing` 为对象且每个键匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`（`i`）；每个 `ModelPricing` 为对象、`default` 为四费率齐全且均为有限数 0..1_000_000 的对象、`vendors` 若存在则为对象且其每个值同样校验。
+> 样例仅作结构示意（非完整默认目录）。`DEFAULT_CATALOG.updated_at = '2026-12-31T00:00:00.000Z'`（常量 `DEFAULT_CATALOG_UPDATED_AT`）、`version = 1`，含全部 95 条默认规则、4 条 exact 与 85 个模型费率；默认费率多数只有 `default`、未配置 `vendors` 覆盖，`deepseek-flash` 与 `deepseek-v4-pro` 额外含 `time_tiers: [peak]`（见 7.3 与 §16）。`validateCatalogConfig(catalog)` → `{ ok: boolean; errors: string[] }` 校验项：非对象报错；`version` 正整数；`updated_at` 可被 `Date.parse`；`compileNormalization` 不抛错；`pricing` 为对象且每个键匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`（`i`）；每个 `ModelPricing` 为对象、`default` 为四费率齐全且均为有限数 0..1_000_000 的对象、`vendors` 若存在则为对象且其每个值同样校验；`time_tiers` 若存在须为 ≤8 项且 id 唯一、每档 `windows` 1..16 项（days 1..7、UTC `HH:MM` 起止、`end_utc > start_utc`，允许 `24:00`）、`excluded_dates` 为 `YYYY-MM-DD`（≤200）、`rates` 四费率合法。
 
-### 7.3 默认定价表 `DEFAULT_PRICING`（**34** 个 canonical_model；USD / 1M tokens；全部仅有 `default`）
+### 7.3 默认定价表 `DEFAULT_PRICING`（共 **85** 个 canonical_model；USD / 1M tokens；`default` 为谷价/标准价，DeepSeek 另有 `time_tiers`）
 
-| canonical_model | model_family（按默认归一化） | input_per_mtok | output_per_mtok | cache_read_per_mtok | cache_write_per_mtok | 备注 |
+| canonical_model | model_family（按默认归一化） | input_per_mtok | output_per_mtok | cache_read_per_mtok | cache_write_per_mtok | 分时 / 厂商覆盖 |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| `claude-sonnet-4` | `claude-4` | 3 | 15 | 0.3 | 3.75 | — |
-| `claude-sonnet-4.5` | `claude-4` | 3 | 15 | 0.3 | 3.75 | — |
+| `claude-3-opus` | `claude-3` | 15 | 75 | 1.5 | 18.75 | — |
+| `claude-3.5-sonnet` | `claude-3.5` | 3 | 15 | 0.3 | 3.75 | — |
+| `claude-3.7-sonnet` | `claude-3.7` | 3 | 15 | 0.3 | 3.75 | — |
+| `claude-fable-5` | `claude-5` | 10 | 50 | 1 | 12.5 | — |
+| `claude-fable-5.1` | `claude-5` | 10 | 50 | 0.25 | 12.5 | — |
+| `claude-fable-5.2` | `claude-5` | 8 | 40 | 0.2 | 10 | — |
+| `claude-haiku-4.5` | `claude-4` | 1 | 5 | 0.1 | 1.25 | — |
+| `claude-haiku-5.5` | `claude-5` | 0.1 | 0.5 | 0.01 | 0.125 | — |
 | `claude-opus-4` | `claude-4` | 15 | 75 | 1.5 | 18.75 | — |
 | `claude-opus-4.1` | `claude-4` | 15 | 75 | 1.5 | 18.75 | — |
 | `claude-opus-4.5` | `claude-4` | 5 | 25 | 0.5 | 6.25 | — |
-| `claude-haiku-4.5` | `claude-4` | 1 | 5 | 0.1 | 1.25 | — |
-| `claude-3.5-sonnet` | `claude-3.5` | 3 | 15 | 0.3 | 3.75 | — |
-| `claude-3.7-sonnet` | `claude-3.7` | 3 | 15 | 0.3 | 3.75 | — |
-| `claude-3-opus` | `claude-3` | 15 | 75 | 1.5 | 18.75 | — |
-| `gpt-4o` | `gpt-4o` | 2.5 | 10 | 1.25 | 2.5 | — |
-| `gpt-4o-mini` | `gpt-4o` | 0.15 | 0.6 | 0.075 | 0.15 | — |
-| `gpt-4.1` | `gpt-4.1` | 2 | 8 | 0.5 | 2 | — |
-| `gpt-4.1-mini` | `gpt-4.1` | 0.4 | 1.6 | 0.1 | 0.4 | — |
-| `gpt-4.1-nano` | `gpt-4.1` | 0.1 | 0.4 | 0.025 | 0.1 | — |
-| `gpt-5` | `gpt-5` | 1.25 | 10 | 0.125 | 1.25 | — |
-| `gpt-5-mini` | `gpt-5` | 0.25 | 2 | 0.025 | 0.25 | — |
-| `gpt-5-codex` | `gpt-5` | 1.25 | 10 | 0.125 | 1.25 | — |
-| `o3` | `o-series` | 2 | 8 | 0.5 | 2 | — |
-| `o4-mini` | `o-series` | 1.1 | 4.4 | 0.275 | 1.1 | — |
-| `gemini-2.5-pro` | `gemini-2.5` | 1.25 | 10 | 0.3125 | 1.25 | — |
-| `gemini-2.5-flash` | `gemini-2.5` | 0.3 | 2.5 | 0.075 | 0.3 | — |
-| `gemini-2.0-flash` | `gemini-2.0` | 0.1 | 0.4 | 0.025 | 0.1 | — |
-| `deepseek-v4.1-flash` | `deepseek-v4` | 0.27 | 1.1 | 0.07 | 0 | 占位示例价（同 deepseek-v3.1），待确认 |
-| `deepseek-chat` | `deepseek-v3` | 0.27 | 1.1 | 0.07 | 0 | — |
+| `claude-opus-5` | `claude-5` | 5 | 25 | 0.5 | 6.25 | — |
+| `claude-opus-5.5` | `claude-5` | 4 | 20 | 0.2 | 5 | — |
+| `claude-opus-5.6` | `claude-5` | 4 | 20 | 0.2 | 5 | — |
+| `claude-sonnet-4` | `claude-4` | 3 | 15 | 0.3 | 3.75 | — |
+| `claude-sonnet-4.5` | `claude-4` | 3 | 15 | 0.3 | 3.75 | — |
+| `claude-sonnet-5` | `claude-5` | 2 | 10 | 0.2 | 2.5 | — |
+| `claude-sonnet-5.5` | `claude-5` | 2 | 10 | 0.1 | 2.5 | — |
+| `claude-sonnet-5.6` | `claude-5` | 2 | 10 | 0.1 | 2.5 | — |
+| `deepseek-chat` | `deepseek` | 0.27 | 1.1 | 0.07 | 0 | — |
+| `deepseek-flash` | `deepseek-v4` | 0.15 | 0.6 | 0.003 | 0 | 分时档：`peak` |
 | `deepseek-reasoner` | `deepseek-r1` | 0.55 | 2.19 | 0.14 | 0 | — |
 | `deepseek-v3` | `deepseek-v3` | 0.27 | 1.1 | 0.07 | 0 | — |
 | `deepseek-v3.1` | `deepseek-v3` | 0.27 | 1.1 | 0.07 | 0 | — |
-| `kimi-k2` | `kimi-k2` | 0.6 | 2.5 | 0.15 | 0.6 | — |
-| `kimi-k2-thinking` | `kimi-k2` | 0.6 | 2.5 | 0.15 | 0.6 | — |
-| `qwen3-coder` | `qwen3` | 0.3 | 1.2 | 0.03 | 0.3 | — |
-| `qwen3-max` | `qwen3` | 1.2 | 6 | 0.24 | 1.2 | — |
-| `glm-4.6` | `glm-4` | 0.6 | 2.2 | 0.11 | 0.6 | — |
-| `minimax-m2` | `minimax-m2` | 0.3 | 1.2 | 0.03 | 0.3 | — |
+| `deepseek-v4-pro` | `deepseek-v4` | 0.66 | 1.98 | 0.022 | 0 | 分时档：`peak` |
+| `gemini-2.0-flash` | `gemini-2.0` | 0.1 | 0.4 | 0.025 | 0.1 | — |
+| `gemini-2.5-flash` | `gemini-2.5` | 0.3 | 2.5 | 0.075 | 0.3 | — |
+| `gemini-2.5-pro` | `gemini-2.5` | 1.25 | 10 | 0.3125 | 1.25 | — |
+| `gemini-4-carbon` | `gemini-4` | 4 | 20 | 0.2 | 0 | — |
+| `gemini-4-hydrogen` | `gemini-4` | 1.5 | 7.5 | 0.075 | 0 | — |
+| `gemini-4-neon` | `gemini-4` | 3 | 15 | 0.15 | 0 | — |
+| `gemini-helium` | `gemini` | 1.5 | 7.5 | 0.075 | 0 | — |
+| `glm-4.6` | `glm-4` | 0.6 | 2.2 | 0.11 | 0 | — |
+| `glm-5.3-flash` | `glm-5` | 0.119424 | 0.417985 | 0.034335 | 0 | — |
+| `glm-5.4` | `glm-5` | 1.194244 | 4.179853 | 0.298561 | 0 | — |
+| `gpt-4.1` | `gpt-4.1` | 2 | 8 | 0.5 | 2 | — |
+| `gpt-4.1-mini` | `gpt-4.1` | 0.4 | 1.6 | 0.1 | 0.4 | — |
+| `gpt-4.1-nano` | `gpt-4.1` | 0.1 | 0.4 | 0.025 | 0.1 | — |
+| `gpt-4o` | `gpt-4o` | 2.5 | 10 | 1.25 | 2.5 | — |
+| `gpt-4o-mini` | `gpt-4o` | 0.15 | 0.6 | 0.075 | 0.15 | — |
+| `gpt-5` | `gpt-5` | 1.25 | 10 | 0.125 | 1.25 | — |
+| `gpt-5-codex` | `gpt-5` | 1.25 | 10 | 0.125 | 1.25 | — |
+| `gpt-5-mini` | `gpt-5` | 0.25 | 2 | 0.025 | 0.25 | — |
+| `gpt-5.2` | `gpt-5` | 1.75 | 14 | 0.175 | 0 | — |
+| `gpt-5.4` | `gpt-5` | 2.5 | 15 | 0.25 | 0 | — |
+| `gpt-5.4-mini` | `gpt-5` | 0.75 | 4.5 | 0.075 | 0 | — |
+| `gpt-5.5` | `gpt-5` | 5 | 30 | 0.5 | 0 | — |
+| `gpt-5.6-cyber` | `gpt-5` | 12.5 | 75 | 1.25 | 15.625 | — |
+| `gpt-5.6-luna` | `gpt-5` | 0.2 | 1.2 | 0.02 | 0.25 | — |
+| `gpt-5.6-sol` | `gpt-5` | 5 | 30 | 0.5 | 6.25 | — |
+| `gpt-5.6-terra` | `gpt-5` | 2 | 12 | 0.2 | 2.5 | — |
+| `gpt-6-astra` | `gpt-6` | 10 | 50 | 1 | 12.5 | — |
+| `gpt-6-cyber` | `gpt-6` | 20 | 100 | 2 | 25 | — |
+| `gpt-6-luna` | `gpt-6` | 0.1 | 0.5 | 0.01 | 0.125 | — |
+| `gpt-6-sol` | `gpt-6` | 2 | 10 | 0.2 | 2.5 | — |
+| `gpt-6.1-sol` | `gpt-6.1` | 2 | 10 | 0.1 | 2.5 | — |
+| `gpt-6.1-terra` | `gpt-6.1` | 1 | 5 | 0.05 | 1.25 | — |
+| `gpt-6.2-astra` | `gpt-6.2` | 8 | 40 | 0.4 | 10 | — |
+| `gpt-6.2-cyber` | `gpt-6.2` | 40 | 200 | 2 | 50 | — |
+| `gpt-6.2-sol` | `gpt-6.2` | 2 | 10 | 0.1 | 2.5 | — |
+| `gpt-6.3-astra` | `gpt-6.3` | 8 | 40 | 0.4 | 10 | — |
 | `grok-4` | `grok-4` | 3 | 15 | 0.75 | 3 | — |
+| `grok-4.20-0309-non-reasoning` | `grok-4` | 1.25 | 2.5 | 0.2 | 0 | — |
+| `grok-4.20-0309-reasoning` | `grok-4` | 1.25 | 2.5 | 0.2 | 0 | — |
+| `grok-4.20-multi-agent` | `grok-4` | 1.25 | 2.5 | 0.2 | 0 | — |
+| `grok-4.3` | `grok-4` | 1.25 | 2.5 | 0.2 | 0 | — |
+| `grok-4.5` | `grok-4` | 2 | 6 | 0.3 | 0 | — |
+| `grok-4.6` | `grok-4` | 2 | 6 | 0.5 | 0 | — |
+| `grok-4.7` | `grok-4` | 2 | 6 | 0.5 | 0 | — |
+| `hy4` | `hy4` | 0.895683 | 2.687048 | 0.044784 | 0 | — |
+| `hy4-flash` | `hy4` | 0.07464 | 0.298561 | 0.002986 | 0 | — |
+| `kimi-k2.6` | `kimi-k2` | 0.95 | 4 | 0.16 | 0 | — |
+| `kimi-k2.7-code` | `kimi-k2` | 0.95 | 4 | 0.19 | 0 | — |
+| `kimi-k2.7-code-highspeed` | `kimi-k2` | 1.9 | 8 | 0.38 | 0 | — |
+| `kimi-k3` | `kimi-k3` | 3 | 15 | 0.3 | 3 | — |
+| `kimi-k3.1-pro` | `kimi-k3` | 2 | 10 | 0.2 | 2 | — |
+| `kimi-k3.1-pro-highspeed` | `kimi-k3` | 4 | 20 | 0.2 | 4 | — |
+| `kimi-k3.2-flash` | `kimi-k3` | 0.3 | 1.2 | 0.006 | 0.3 | — |
+| `minimax-m3.1-flash` | `minimax-m3` | 0.15 | 0.6 | 0.015 | 0 | — |
+| `minimax-m4` | `minimax-m4` | 0.8 | 3.1 | 0.05 | 0 | — |
+| `o3` | `o-series` | 2 | 8 | 0.5 | 2 | — |
+| `o4-mini` | `o-series` | 1.1 | 4.4 | 0.275 | 1.1 | — |
+| `qwen3.7-max` | `qwen3` | 1.791366 | 5.374097 | 0.179137 | 2.239207 | — |
+| `qwen3.8-max` | `qwen3` | 1.791366 | 5.374097 | 0.179137 | 2.239207 | — |
+| `qwen4-max` | `qwen4` | 1.492805 | 4.478414 | 0.14928 | 1.866006 | — |
 
-> 说明：`deepseek-v4.1-flash` 为新增模型，当前费率（0.27 / 1.10 / 0.07 / 0）是**暂按 `deepseek-v3.1` 填写的占位示例价**，已在 §15 列为待确认项；`kimi-k3.2-flash` 有归一化规则但暂无费率行，命中它的事件为未定价（`pricing_matched=false`）。所有费率均为示例默认值，正式定价以用户确认后的 catalog 为准；服务端允许通过 `PUT /api/v1/config/catalog` 调整并保留版本号。
+**分时档（`time_tiers`）**：
+
+- `deepseek-flash` → `peak`：input 0.3 / output 1.2 / cache_read 0.006 / cache_write 0；窗口：周一周二周三周四周五 01:00–04:00 UTC、周一周二周三周四周五 06:00–10:00 UTC（不含中国法定节假日，`excluded_dates` 共 62 个日期，覆盖 2026–2027）；该档内 `default` 为谷价，档外按 `default` 计价。
+- `deepseek-v4-pro` → `peak`：input 1.32 / output 3.96 / cache_read 0.044 / cache_write 0；窗口：周一周二周三周四周五 01:00–04:00 UTC、周一周二周三周四周五 06:00–10:00 UTC（不含中国法定节假日，`excluded_dates` 共 62 个日期，覆盖 2026–2027）；该档内 `default` 为谷价，档外按 `default` 计价。
+
+> 表由 `node scripts/sync_design.mjs` 从 `DEFAULT_PRICING` 生成。2026-12-31 同步的官方目录共 85 个模型（CNY 原价按 CFETS 2026-12-31 中间价 6.6988 折算为 USD）；`deepseek-chat` / `deepseek-reasoner` / `deepseek-v3` / `deepseek-v3.1` 等为保留的历史费率（官方已停用或旧版，不应作为现行 DeepSeek 计费）；旧占位 `deepseek-v4.1-flash` 已删除，统一归一化为 `deepseek-flash`。分时档在入库时按事件 `timestamp_utc` 选择并写入 `usage_events.pricing_tier`，聚合时按 `pricing_tier` 分组重算权威成本。详细来源、折算与局限见 §16。
 
 ### 7.4 接口契约（`packages/shared` 真实导出）
 
 ```ts
-// pricing.ts
+// pricing.ts（完整导出）
 export interface ResolvedRates { rates: ModelRates; basis: 'vendor_override' | 'model_default' }
-export function resolveRates(catalog: CatalogConfig, canonicalModel: string, vendor?: string | null): ResolvedRates | null;
+export interface ResolvedRatesAt extends ResolvedRates { tier_id: string }
+export function resolveRates(catalog: CatalogConfig, canonicalModel: string, vendor?: string | null): ResolvedRates | null; // vendor override → model default
+export function resolveRatesForTier(catalog: CatalogConfig, canonicalModel: string, vendor: string | null | undefined, tierId?: string | null): ResolvedRates | null;
+export function resolveRatesAt(catalog: CatalogConfig, canonicalModel: string, vendor: string | null | undefined, at: string | Date): ResolvedRatesAt | null;
 export function describeRates(rates: ModelRates): string; // 人类可读费率描述
+export function utcClockMinutes(value: string): number | null; // UTC "HH:MM" 或 "24:00" → 分钟数 0..1440
+export function tierMatchesInstant(tier: PricingTimeTier, at: Date): boolean; // UTC 日期排除 + ISO 周几(1..7) + [start,end) 分钟窗口
+export function activePricingTier(entry: ModelPricing, at: string | Date): string; // 首个命中的 time_tier id，否则 'default'
 export function calculateTokenCost(rates: ModelRates, tokens: TokenTotals, multiplier?: number): number;
 export function estimateUsageCost(
   catalog: CatalogConfig, canonicalModel: string, vendor: string | null | undefined,
-  tokens: TokenTotals, options?: { multiplier?: number }
+  tokens: TokenTotals, options?: { multiplier?: number; at?: string | Date; tierId?: string }
 ): CostEstimate; // { estimated_cost_usd: number; pricing_matched: boolean; pricing_basis: 'vendor_override' | 'model_default' | 'unclassified_approx' | 'unmatched' }
 export function effectiveCostPerMillion(costUsd: number, totalTokens: number): number | null; // round6(cost / totalTokens * 1e6)，非有限或 total<=0 → null
-export function cacheHitRate(input: number, cacheRead: number, cacheWrite: number): number | null; // cacheRead / (input + cacheRead + cacheWrite)，分母<=0 → null
+export function cacheHitRate(input: number, cacheRead: number, cacheWrite: number): number | null; // cacheRead / (input + cacheRead + cacheWrite)，分母<=0 → nullexport function cacheHitRate(input: number, cacheRead: number, cacheWrite: number): number | null; // cacheRead / (input + cacheRead + cacheWrite)，分母<=0 → null
 export function inputOutputRatio(input: number, output: number): number | null; // input / output，output<=0 → null
 
 // catalog.ts
-export const DEFAULT_CATALOG_UPDATED_AT = '2026-01-01T00:00:00.000Z';
+export const DEFAULT_CATALOG_UPDATED_AT = '2026-12-31T00:00:00.000Z';
 export const DEFAULT_NORMALIZATION: NormalizationConfig;
 export const DEFAULT_PRICING: Record<string, ModelPricing>;
 export const DEFAULT_CATALOG: CatalogConfig;
 export function normalizeModelWithDefault(rawModel: string): { canonical_model: string; model_family: string };
 export interface CatalogValidationResult { ok: boolean; errors: string[] }
-export function validateCatalogConfig(catalog: CatalogConfig): CatalogValidationResult;
+export function validateCatalogConfig(catalog: CatalogConfig): CatalogValidationResult;export function validateCatalogConfig(catalog: CatalogConfig): CatalogValidationResult;
 ```
 
 - `resolveRates(catalog, canonicalModel, vendor?)`：`pricing[canonicalModel]` 不存在或没有 `default` → `null`；当 `vendor` 为非空字符串且 `entry.vendors[vendor]` 存在（且费率对象有效）→ `{ rates: override, basis: "vendor_override" }`；否则 `{ rates: entry.default, basis: "model_default" }`。
@@ -665,7 +812,7 @@ PRAGMA wal_autocheckpoint = 1000;
 
 数据库文件位于数据卷 `/data/tokenpulse.sqlite`（`DATABASE_PATH` 可覆盖），WAL/SHM 同目录，备份时整体拷贝 `/data` 卷。
 
-### 8.2 DDL 草案（迁移 0001_init.sql；另有 0002_device_name_hint.sql 为 `api_tokens` 增加 `device_name_hint` 列）
+### 8.2 DDL 草案（迁移 0001_init.sql；0002_device_name_hint.sql 为 `api_tokens` 增加 `device_name_hint` 列；0003_pricing_tier.sql 为 `usage_events` 增加 `pricing_tier` 列）
 
 ```sql
 CREATE TABLE IF NOT EXISTS usage_events (
@@ -693,6 +840,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
   is_unclassified_breakdown INTEGER NOT NULL DEFAULT 0 CHECK (is_unclassified_breakdown IN (0,1)),
   estimated_cost_usd      REAL NOT NULL DEFAULT 0,
   pricing_matched         INTEGER NOT NULL DEFAULT 0 CHECK (pricing_matched IN (0,1)),
+  pricing_tier            TEXT NOT NULL DEFAULT 'default',       -- 0003 迁移：入库时按 timestamp_utc 选中的分时档（如 'peak' / 'default'）
   ingested_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   -- 与 UsageEventSchema.superRefine 一致的不变量（分类完整事件必须四分量求和；未分类事件例外）
   CHECK (is_unclassified_breakdown = 1 OR total_tokens = input_tokens + output_tokens + cache_read_tokens + cache_write_tokens),
@@ -758,10 +906,12 @@ CREATE INDEX IF NOT EXISTS idx_ingest_log_device ON ingest_log (device_id, recei
 
 1. 用 `parseIngestBatchRequest`（`packages/shared/src/schemas.ts`）校验请求体外层：必须是对象 `{ schema_version?: 1, batch_id?: string, events: UsageEvent[] }`（`.strict()`：不允许多余字段）；`schema_version` 只能是字面量 `1`（缺省亦可）；`batch_id` 可选、字符串 1–128 字符；`events` 为数组且长度 1..1000（`MAX_INGEST_BATCH_EVENTS`）。外层不合法或超限 → 整批 422 `validation_error`。
 2. 对 `events` 逐条用 `UsageEventSchema` 校验（`.strict()` + 不变量）：不合法事件记录 `{ index, code, message }` 进入 `rejected`（`index` 为该事件在 `events` 数组中的下标，从 0 开始），合法事件继续写入——**逐条校验、部分接受**，整批不因单条失败而回滚。
-3. 在单个 `BEGIN IMMEDIATE` 事务内，对每条合法事件执行预编译 `INSERT OR IGNORE INTO usage_events (...) VALUES (...)`。每条执行后读取 `changes`（better-sqlite3 为 `stmt.run(...).changes`）：1 → `inserted++`；0 → `deduplicated++`。
-4. 同一批内重复 `event_id` 也只会插入一次（后续计入 deduplicated）。`event_id` 是主键，重试天然幂等。
-5. 事务提交后：更新 `devices.last_sync_at`（`last_heartbeat_at` 由心跳更新）、写入 `ingest_log`（含 `batch_id`、`catalog_version`、`inserted/deduplicated/rejected` 计数）、向 SSE hub 广播本次新增事件摘要（`LiveUsageEvent`，见 9.5.9）；返回 `IngestBatchResponse`：`{ inserted, deduplicated, rejected: [ { index, code, message } ] }`（`packages/shared/src/api.ts` / `types.ts`）。
-6. 写入的 23 个业务字段与 `UsageEvent` 一一对应，另由服务端写入 `ingested_at`；服务端不得信任客户端上报的 `estimated_cost_usd` 用于查询展示（查询时按当前 catalog 重算，见第 9 节）。
+3. 服务端按当前 catalog 重新归一化模型（`resolveModel`）并按 `resolveRatesAt(catalog, canonicalModel, event.provider_vendor, event.timestamp_utc)` 选出 `pricing_tier`（无分时则 `'default'`），再 `estimateUsageCost(catalog, canonicalModel, event.provider_vendor, totals, { tierId: pricingTier })` 计算权威 `estimated_cost_usd / pricing_matched`；不直接采用客户端上报的 `estimated_cost_usd`（客户端 `vendor_map.multiplier` 只影响本地参考值，服务端不计入）。
+4. 在单个 `BEGIN IMMEDIATE` 事务内，对每条合法事件执行 `INSERT ... ON CONFLICT(event_id) DO NOTHING`（Drizzle `onConflictDoNothing()`）：
+   - 插入成功（`changes > 0`）→ `inserted++`；
+   - 已存在（`changes = 0`）→ `deduplicated++`；若传入行的 `total_tokens` **严格大于**已存行的 `total_tokens`，则用新行覆盖 `raw_model / canonical_model / model_family / provider_vendor / provider_type / input..total token 各列 / is_unclassified_breakdown / estimated_cost_usd / pricing_matched / pricing_tier / ingested_at`，**保留原始 `timestamp_utc` 与 `local_date`**，并 `corrected++`（用于修复 Claude Code 流式分块先到的小 usage 行）。同一批内重复 `event_id` 也按此规则处理；重试天然幂等。
+5. 事务提交后：更新 `devices.last_sync_at`（`last_heartbeat_at` 由心跳更新）、写入 `ingest_log`（含 `batch_id`、`catalog_version`、`inserted/deduplicated/rejected` 计数）、向 SSE hub 广播本次新增/修正事件摘要（`LiveUsageEvent`，见 9.5.9）；返回 `IngestBatchResponse`：`{ inserted, deduplicated, rejected: [ { index, code, message } ], corrected? }`（`corrected` 仅在大于 0 时出现；见 `packages/shared/src/api.ts` / `types.ts`）。
+6. 写入的 23 个业务字段与 `UsageEvent` 一一对应，另由服务端写入 `ingested_at` 与 `pricing_tier`；服务端不得信任客户端上报的 `estimated_cost_usd` 用于查询展示（入库时按当时 catalog 计算，查询时按当前 catalog 重算，见第 9 节）。
 
 ### 8.4 Drizzle 映射
 
@@ -835,14 +985,15 @@ Drizzle schema 与上述表一一对应（`usageEvents`、`devices`、`apiTokens
 | `reasoning_tokens` | `SUM(reasoning_tokens)`（信息性，output 子集） | 0 |
 | `unclassified_tokens` | `SUM(total_tokens) WHERE is_unclassified_breakdown = 1` | 0 |
 | `event_count` | `COUNT(*)` | 0 |
-| `estimated_cost_usd` | 按**当前** catalog 对每组 `(canonical_model, provider_vendor)` 重算：分类事件 `(in*rin + out*rout + cr*rcr + cw*rcw)/1e6`；未分类事件 `total*rin/1e6`；无费率按 0（服务端重算不含采集器本地 `vendor_map` 的 `multiplier`——该乘数只影响采集器写入的参考 `estimated_cost_usd`，服务端公式中 `multiplier=1`） | 0 |
+| `estimated_cost_usd` | 按**当前** catalog 对每组 `(canonical_model, provider_vendor, pricing_tier)` 用 `resolveRatesForTier(catalog, model, vendor, tier)` 取费率后重算：分类事件 `(in*rin + out*rout + cr*rcr + cw*rcw)/1e6`；未分类事件 `total*rin/1e6`；无费率按 0（服务端重算不含采集器本地 `vendor_map` 的 `multiplier`——该乘数只影响采集器写入的参考 `estimated_cost_usd`，服务端公式中 `multiplier=1`）。同一厂商多个 tier 的行先合并再汇总到 `ModelVendorCell`；`pricing_tier` 由入库时 `resolveRatesAt(catalog, model, vendor, timestamp_utc)` 决定（DeepSeek `deepseek-flash` / `deepseek-v4-pro` 峰时为 `peak`，其余 `default`） | 0 |
 | `priced_event_count` | `canonical_model` 在 catalog 中命中费率行（`vendors[vendor]` 或 `default`）的事件数（`api.ts` 注释口径） | 0 |
 | `cache_hit_rate` | `SUM(cache_read_tokens) / (SUM(input_tokens) + SUM(cache_read_tokens) + SUM(cache_write_tokens))` | 分母 0 → `null` |
 | `input_output_ratio` | `SUM(input_tokens) / SUM(output_tokens)` | 输出 0 → `null` |
 | `effective_cost_per_mtok`（**仅** `ModelVendorCell`；`Aggregates`/`HarnessOverviewItem` 无此字段） | `effective_cost_per_mtok(estimated_cost_usd, total_tokens)` = `round6(cost / total_tokens * 1e6)` | `total_tokens=0` → `null` |
 | `token_share` | 行 `total_tokens / overall.total_tokens` | 分母 0 → 0 |
 
-- 聚合 SQL 只做分组求和与计数；成本与比率在应用层按当前 catalog 计算并汇总，保证 `PUT /config/catalog` 后历史数据即时按新价重算。
+- 聚合 SQL 只做分组（`daily/hourly`、matrix、harness-overview、heatmap 均在分组维度中包含 `pricing_tier`）求和与计数；成本与比率在应用层按当前 catalog 与对应 `pricing_tier` 的费率计算并汇总，保证 `PUT /config/catalog` 后历史数据即时按新价重算（分时档归属仍以入库时记录为准）。
+- 新入库事件写入 `usage_events.pricing_tier`（迁移 0003，旧行默认 `'default'`），`resolveRatesForTier` 对未知 tier id 回退该模型 `default`。
 - 所有比率与成本四舍五入到 6 位小数；金额一律 USD。
 
 ### 9.5 端点明细
@@ -1112,8 +1263,8 @@ export interface HarnessCollector {
 
 - **扫描**：默认 `~/.claude/projects` 递归深度 ≤ 6，仅 `*.jsonl`（含子代理与 workflow 子目录）；按 mtime 新→旧。
 - **计入行**：`type === "assistant"` 且 `message.usage` 存在且 `message.model` 非空/非 `<synthetic>` 且计算出的 `total_tokens > 0`。
-- **去重**：同一 `message.id` 在单文件及跨文件（子代理日志复制、fork）只计一次——`source_key = message.id`，`event_id` 天然去重；缺失时 `sha256(sessionId + ":" + uuid)`。
-- **降级**：`message.usage` 缺失/全零 → 跳过该行；`cache_*` 字段缺失按 0；同一 `message.id` 后续行出现更大 usage（流式更新）→ 以**首次出现**为准（`event_id` 已去重，不更新）。
+- **去重与折叠**：同一 `message.id` 在单文件（流式多行）及跨文件（子代理日志复制、fork）只计一次——`source_key = message.id`，`event_id` 天然去重；缺失时 `sha256(sessionId + ":" + uuid)`。适配器在一次扫描内用 pending Map 按 `source_key` 折叠同一消息的多条记录：保留 `total_tokens` 最大的那条 usage 与**最早**时间戳，扫描结束统一产出。服务端若收到相同 `event_id` 且新记录 `total_tokens` 严格更大，会修正旧行（token/模型/厂商/成本/pricing_tier，保留原始请求时间与 local_date），计入 `IngestBatchResponse.corrected`。
+- **降级**：`message.usage` 缺失/全零 → 跳过该行；`cache_*` 字段缺失按 0；`reasoning_tokens = usage.output_tokens_details.thinking_tokens`（缺省 0，属于 output 子集，不重复计入 total）；`total = input + output + cacheRead + cacheWrite`。
 - **厂商**：读取 `~/.claude/settings.json`、`~/.claude/settings.local.json` 的 `env.ANTHROPIC_BASE_URL`（若有）+ 进程 env `ANTHROPIC_BASE_URL`；配置了 base URL → 解析 host 归类；日志中 `type:"api-request-route"` 的 `provider` 字段（非敏感）为 `customEndpoint` 等非内置值时按 base URL host 归类，否则按 provider 名映射；未设置 → `anthropic`/`official`。
 - **不读**：`.credentials.json`、`.claude.json` 的 `userID / machineID / customApiKeyResponses / projects` 等；`api-request` / `api-request-blob` 行的 `params` / `message` 内容。
 
@@ -1167,7 +1318,7 @@ export interface HarnessCollector {
 - **DB**：`~/.minimax/v2/sqlite/runtime-state.sqlite`（只读）；`scan_roots.minimax` 可覆盖；文件不存在但 `~/.minimax` 存在 → detect 返回 `degraded`。
 - **查询**：`SELECT id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens FROM local_runtime_token_usage WHERE id > ? ORDER BY id`（`kv` 存最后 `id`；首次限制最近 90 天）。**不选择 `raw`、`cost_usd` 列。**
 - **映射**：直取同名列；`total_tokens = input + output + cache_read + cache_write`；`reasoning_tokens` 视为 output 子集（若 `output_tokens = 0` 而 `reasoning_tokens > 0`，令 `output_tokens = reasoning_tokens` 保持不变量）。
-- **模型/厂商**：`model` 形如 `custom_provider:<alias>/<model>`：去前缀；`<alias>` → provider id（vendor-map/内置，否则 `relay-custom`）；`raw_model` 为剩余部分；`builtin:<vendor>/...` 取 vendor。
+- **模型/厂商**：`model` 形如 `custom_provider:<alias>/<model>`：去前缀；若首段是 `magpie` / `local-magpie`，解析为 `vendorHint='magpie'`、`modelPrefix=<上游渠道>`、`raw_model=<模型>`（如 `custom_provider:magpie/workbuddy~minimax-m4` → `modelPrefix='workbuddy'`、`raw_model='minimax-m4'`；无 `~` 时支持 `magpie/<upstream>/<model>`，无上游段时 `raw_model=<剩余>`）。其他 `<alias>/<model>` → `modelPrefix=<alias>`、`raw_model=<model>`；`builtin:<vendor>/<model>` → `vendorHint=<vendor>`、`raw_model=<model>`（`builtin:` 前缀不计入 model_prefix）。随后由 shared `inferVendorContext` 把路由前缀归到真实渠道（如 `workbuddy` / `bailian-token-plan` / `d1`），未命中再按 `magpie / local` 或 `relay-custom` 兜底。
 - **source_key**：`"{session_id}:{turn_id}:{id}"`；`session_hash = hash(session_id)`；`project_hash = ""`（表中无路径列）；`harness_version = framework_type` 或 `unknown`；`local_date` 由 `ts` 按本机时区换算。
 
 ### 10.10 antigravity 细则（实验性）
@@ -1290,14 +1441,14 @@ CREATE TABLE IF NOT EXISTS seen_sources (
    - 适配器以 `input.tokens` 形式传入 token（如 `{ input, output, cacheRead, cacheWrite, reasoning, inputIncludesCached, reasoningIncludedInOutput, unclassified: record.is_unclassified_breakdown, reportedTotal: record.total_tokens }`）；内部 `normalizeTokenCounts` 规范化为 `TokenTotals`；
    - 未预解析模型时 `normalizeModel(rawModel, catalog.normalization)` → `canonical_model / model_family`；
    - 未显式传入 `vendor` 时 `inferVendorContext({ endpointUrl, providerHint, modelPrefix, vendorMap: config.vendor_map })` → `provider_vendor / provider_type / multiplier`；适配器若有确定厂商（见 10.4–10.11）也可直接传 `vendor: { provider_vendor, provider_type, multiplier? }`；
-   - 内部 `estimateUsageCost(catalog, canonical_model, provider_vendor, tokens, { multiplier })` → `estimated_cost_usd / pricing_matched`（`pricing_basis` 只在估算结果中，不写入 `UsageEvent`；未分类事件按 `total_tokens × input 费率 × multiplier` 估算）；成本估算用当前 catalog（未提供时 `DEFAULT_CATALOG`）；
+   - 内部 `estimateUsageCost(catalog, canonical_model, provider_vendor, tokens, { multiplier, at: timestamp })` → `estimated_cost_usd / pricing_matched`（按事件时间选择 DeepSeek 峰/谷 tier；`pricing_basis` / `tier_id` 只在估算结果中，不写入 `UsageEvent`；未分类事件按 `total_tokens × input 费率 × multiplier` 估算）；成本估算用当前 catalog（未提供时 `DEFAULT_CATALOG`）；服务端入库时会按同目录重算权威成本并写入 `pricing_tier`（见 §8.3）；
    - `session_hash = saltedSha256(salt, session_raw)`、`project_hash = saltedSha256(salt, project_raw)`（即 `sha256Hex(salt + ":" + 原文)`）；
    - `event_id = computeEventId(device_id, harness_id, source_key)` = `sha256(device_id + ":" + harness_id + ":" + source_key)`；
    - 通过 `UsageEventSchema`（Zod，`.strict()`）校验并只序列化 **23** 个白名单字段（`JSON.stringify(UsageEventSchema.parse(event))`）。
 7. 同一 SQLite 事务内：`INSERT OR IGNORE INTO outbox(event_id, payload_json, created_at)` + 更新 `file_cursors`（新 `byte_offset`、`line_offset`、stamp、`hot_on_last_scan`）+ `seen_sources`。cursor 只在事务提交后推进——崩溃时重放会产生相同 `event_id`，安全。
 8. 同步阶段：取 `outbox WHERE sent_at IS NULL AND (next_retry_at IS NULL OR next_retry_at <= now) ORDER BY created_at LIMIT config.batch_size`（≤ 1000）→ 请求体 `{ schema_version: 1, batch_id: <uuid>, events: [...] }` → `gzipSync` → `POST {server_url}/api/v1/ingest/batch`，头 `Authorization: Bearer <device_token>`、`Content-Type: application/json`、`Content-Encoding: gzip`、`X-Client-Version`。
 9. 成功（2xx）：`UPDATE outbox SET sent_at = now WHERE event_id IN (...)`；`kv["last_sync_at"] = now`；同步更新 `devices.last_sync_at`（服务端在 ingest 时自动更新）。失败：`attempts = attempts + 1`、`next_retry_at = now + min(300, 5 * 2^attempts) * 1000 + jitter(0..1000)`（5s、10s、20s… 封顶 300s）；`last_error` 仅保存错误码/状态行（不含响应体中的敏感信息）。断网时队列持续累积，恢复后按 `created_at` 顺序自动补传。
-10. 每轮扫描完成后若距上次心跳 ≥ 60s，调用 `POST {server_url}/api/v1/devices/heartbeat`（Device Token），body 为 `DeviceHeartbeatRequest`：`{ harnesses: [已启用 id...], collector_version?, platform? }`；每轮扫描开始前若 `GET {server_url}/api/v1/config/catalog` 的 `If-None-Match` 返回 200 新版本则更新 `cache/catalog.json` 并用于后续事件（已入 outbox 的旧事件不回溯重算，服务端查询时按最新 catalog 重算成本与归一化）。
+10. 每轮扫描完成后若距上次心跳 ≥ 60s，调用 `POST {server_url}/api/v1/devices/heartbeat`（Device Token），body 为 `DeviceHeartbeatRequest`：`{ harnesses: [已启用 id...], collector_version?, platform? }`；每轮扫描开始前若 `GET {server_url}/api/v1/config/catalog` 的 `If-None-Match` 返回 200 新版本则更新 `cache/catalog.json` 并用于后续事件（已入 outbox 的旧事件不回溯重算；服务端入库时按当时 catalog 归一化模型并计价，查询时按最新 catalog 重算成本）。
 
 ### 11.4 CLI 命令
 
@@ -1310,6 +1461,7 @@ CREATE TABLE IF NOT EXISTS seen_sources (
 | `token-pulse harness remove <id>` | 从 `custom_harnesses` 移除自定义项（内置项不可移除，返回提示） |
 | `token-pulse vendor-map add (--host <host> \| --alias <alias>) --vendor <name> --provider-type official\|cloud_platform\|aggregator\|relay\|local\|unknown [--multiplier 1.0]` / `list [--json]` / `remove (--host <host> \| --alias <alias>)` | 编辑 `config.vendor_map`（`VendorMapEntry[]`，至少 host/alias 之一；host 可为 host[:port]，alias 为模型前缀/别名；校验 `provider_type` 合法、`multiplier` >0 且 ≤1000）；不涉及任何密钥 |
 | `token-pulse scan --once [--harness <id>] [--dry-run] [--json]` | 执行一轮扫描（`--dry-run` 只打印将产生的事件计数与字段摘要，不入队）；随后尝试同步（`--no-sync` 跳过） |
+| `token-pulse rescan [--json]` | 历史数据重刷：若 daemon 在运行则先停止；删除本地 `collector-state.sqlite`（含 `-wal/-shm/-journal`）清空游标与 outbox；执行一轮全量扫描/同步（`catalogTimeoutMs=3000`）；若原先 daemon 在运行则自动重启。输出清理文件、本轮扫描/同步计数与 daemon 是否重启；重启失败返回退出码 1。用于厂商归因/官方定价升级后让服务端按新口径重算 |
 | `token-pulse ingest-hook [--harness <id>] [--sync] [--json <payload>]` | 通用 Hook 入口（generic-hook，可指向任意内置/自定义 `<id>`）：从 stdin 读一条 JSON（10.11），白名单校验后入 `outbox`（`--sync` 立即上报）；供 Claude Code / Codex / dsh / Qwen Code / TRAE 等任意工具的 command hook 调用 |
 | `token-pulse daemon start` / `daemon stop` / `daemon status` | `start` 以 detached 子进程运行 `daemon run` 并写 `daemon.pid`；`stop` 读取 pid 发送终止信号；`status` 显示 pid/存活、最后扫描/同步时间、outbox 待发数量 |
 | `token-pulse status [--json]` | 展示配置摘要（token 掩码）、各 Harness 最近游标、outbox 积压、上次错误 |
@@ -1420,21 +1572,71 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 
 ## 15. 待确认事项
 
-请在进入 Phase 1 前确认或调整以下各项（默认值已写入 `packages/shared`）：
+以下为 Phase 0 时列出的待确认项及截至 2026-12-31 的落实状态。默认目录已按公开官方定价与精准渠道归因更新（详见 §16），如仍需调整可通过手机 Catalog 编辑器或 `PUT /api/v1/config/catalog` 热更新：
 
 | # | 事项 | 当前默认 | 需要你确认的点 |
 | --- | --- | --- | --- |
 | 1 | 支持的 Harness 清单与优先级 | `HARNESS_CATALOG` 36 项（全球 23 + 国内 12 + generic-hook 1）；第一批内置适配器：`claude-code、codex、deepseek-harness、opencode、kimi-code、minimax` + 实验性 `antigravity` + `generic-hook`；其余 `planned` 可用 generic-hook 或 `harness add --path` 绑定采集；支持 `harness add` 手动添加任意自定义 id | 是否需要增删（如更多国内外工具）；是否接受 Antigravity 以实验性方式先上线并在失败时降级 |
-| 2 | 默认厂商列表与 `provider_type` | 见 6.1 的 22 个内置厂商（official / cloud_platform / aggregator / relay / local / unknown） | 是否需要增加/调整；环回 endpoint 按端口/提示识别 `local-ollama` / `local-lmstudio`，无 hint 且无模型前缀时归 `local-proxy`（relay），带 hint/前缀但未命中时归 `relay-custom`（relay）；是否接受该细分 |
-| 3 | 厂商识别策略 | 实际顺序（6.4）：用户 `vendor-map` > `providerHint` 内置别名 > 非环回 endpoint host 内置匹配 > 环回规则 > 模型前缀（仅当无 hint/endpoint）> `relay-custom` > `unknown`；各内置适配器在无显式配置时给出默认官方 `providerHint`（Claude→`anthropic`、Codex→`openai`、Gemini CLI→`google`、dsh→`deepseek` 等） | 你日常如何在多个中转/聚合商间切换（环境变量 / 路由配置文件）；若使用自定义别名，是否希望在 `vendor-map` 中（`alias` 条目）绑定为友好名称 |
-| 4 | 默认定价表 | 7.3 的 **34** 个 canonical_model 费率（示例默认价；其中 `deepseek-v4.1-flash` 为占位示例价，见第 10 项） | 是否采用；单位和精度（USD / 1M tokens）；是否需要为特定 vendor 单独设价（如 `bedrock` / `vertex`）；`PUT /config/catalog` 后**是否重算历史**（当前设计：是） |
-| 5 | 模型归一化规则与 family | `packages/shared/src/catalog.ts` 为最终实现（`gpt-4o`/`gpt-4o-mini` → family `gpt-4o`；`gpt-4.1` → `gpt-4.1`；`gpt-5` → `gpt-5`；o 系列 → `o-series`；`deepseek-v4.1-flash` → `deepseek-v4`） | 是否有你常用的私有/中转模型名需要加入 `exact` 别名或规则；未知模型回退为清洗名是否正确 |
+| 2 | 默认厂商列表与 `provider_type` | **已更新（2026-12-31）**：6.1 共 28 个内置厂商；新增 `bailian-token-plan`（cloud_platform）、`d1`（relay）、`opendesign-go`（aggregator）、`workbuddy`（cloud_platform）、`magpie`（local）、`local-llamacpp`（local）；`openrouter` 增加别名 `op`，`deepseek` 增加 `deepseek-official` / `deepseek-account` / `deepseek-platform`，`alibaba` 增加 `bailian` / `bailian-token-plan` 等别名 | 已实现；如需把私人中转命名为其他厂商/类型，用 `token-pulse vendor-map add` 映射一次（支持 Unicode/空格名称，如「百炼 Token Plan」） |
+| 3 | 厂商识别策略 | **已更新（2026-12-31）**：实际顺序见 §6.4：`vendor_map`（host → prefix → hint）> `magpie` 网关特殊处理（模型路由前缀优先于 host，再回落 `magpie/local`）> 其他 `providerHint` 内置别名 > 非环回 endpoint host > 非环回模型路由前缀内置别名 > 环回规则 > `relay-custom` > `unknown`；适配器默认官方 `providerHint`（Claude→`anthropic`、Codex→`openai`、Gemini CLI→`google`、dsh→`deepseek` 等） | 已实现。日志未暴露上游的私人中转仍会归 `relay-custom`，请在电脑上用 `vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 手动补一次 |
+| 4 | 默认定价表 | **已更新（2026-12-31）**：7.3 共 **85** 个 canonical_model，默认目录按各厂商官方公开价同步（USD / 1M tokens；CNY 按 CFETS 2026-12-31 中间价 6.6988 折算）；DeepSeek `deepseek-flash` / `deepseek-v4-pro` 含 UTC 峰谷 `time_tiers`（含 62 个中国法定节假日）；旧占位 `deepseek-v4.1-flash` 已删除并归一化为 `deepseek-flash` | 已实现；`PUT /config/catalog` 后聚合按当前 catalog 与入库记录的 `pricing_tier` 重算成本；历史事件的厂商/模型归属需按 §16.4 清事件 + `token-pulse rescan` 重刷。未建模的 Batch/Flex/Priority、阶梯价与订阅额度见 §16.5 |
+| 5 | 模型归一化规则与 family | **已更新（2026-12-31）**：`packages/shared/src/catalog.ts`（由 `scripts/update_catalog.mjs` 生成）为最终实现：95 条正则规则 + 4 条 exact；Claude 5.x → `claude-5`，DeepSeek `deepseek-flash` / `deepseek-v4-pro` / `deepseek-v4.1-flash*` → `deepseek-flash` / `deepseek-v4-pro` 且 family `deepseek-v4`，Gemini 4 系列、Kimi K3/K2.7/K2.6、Qwen4 / Qwen3.8 / Qwen3.7、GLM-5.4 / 5.3-flash、MiniMax M4 / M3.1-flash 等均有规则；family 表见 7.3 | 已实现；私有/中转模型名可在手机 Catalog 编辑器加 exact 别名或正则规则；未命中规则回退为清洗后的模型名（`pricing_matched=false`） |
 | 6 | 时区口径 | Server 缺省 `tz_offset_minutes=0`（UTC）；Flutter 端发送设备时区偏移；日桶用采集端 `local_date` | 是否接受；或希望日桶也按服务端/客户端时区重算 |
 | 7 | 未分类事件成本 | 按 `input` 费率 × `total_tokens` 估算，并单列 `unclassified_tokens` | 是否接受该近似，或希望标记为 `estimated_cost_usd=0` 并 `pricing_matched=false` |
 | 8 | GitHub 仓库名与描述、是否公开 | 见 14.3 建议；默认私有 | 确认仓库名、描述、公开/私有后再上传；IPA 是否走无签名工作流 |
 | 9 | iOS Bundle ID 与 App Group | 占位 `com.example.tokenpulse` / `group.com.example.tokenpulse` | 你希望使用的 Bundle ID 前缀与 App Group ID（真实签名与真机安装时必需） |
-| 10 | `deepseek-v4.1-flash` 定价 | `DEFAULT_PRICING` 中已按 §5 规则归一化为 canonical_model `deepseek-v4.1-flash`（family `deepseek-v4`），费率暂用**占位示例价**：input `0.27` / output `1.10` / cache_read `0.07` / cache_write `0`（USD / 1M tokens，与 `deepseek-v3.1` 相同） | 请确认该模型的真实官方单价，或确认按上述示例价先上线；未确认前看板中该模型费用仅为示例（已在 §7.3 标注） |
+| 10 | DeepSeek 现行定价（原 `deepseek-v4.1-flash` 占位项） | **已解决（2026-12-31）**：官方 USD 页确认 `deepseek-flash`（DeepSeek-V4.1-Flash-1214；legacy `deepseek-v4-flash` 等按 Flash 计费）谷价 `0.15 / 0.60 / 0.003 / 0`、峰价 `0.30 / 1.20 / 0.006 / 0`；`deepseek-v4-pro` 谷价 `0.66 / 1.98 / 0.022 / 0`、峰价 `1.32 / 3.96 / 0.044 / 0`。峰值窗口 UTC 周一至周五 01:00–04:00、06:00–10:00（不含中国法定节假日）；所有 `deepseek-v4.1-flash*` 归一化为 `deepseek-flash` | 已按官方目录替换占位价并启用 `pricing_tier` 分时计费；`deepseek-chat` / `deepseek-reasoner` 已于 2026-07-24 停用，仅保留旧费率供历史事件 |
 
 ---
 
-*文档结束。本文档为 Phase 0 契约基线；后续任何字段、公式或口径变更须同步更新本文件与 `packages/shared` 并重新跑全部测试。*
+*文档结束。本文档为 Phase 0 契约基线并持续同步（最新厂商归因与官方定价见 §16）；后续任何字段、公式或口径变更须同步更新本文件与 `packages/shared` 并重新跑全部测试。*
+
+## 16. 2026-12-31 厂商归因与官方定价同步（历史重刷说明）
+
+本节记录 2026-12-31 将默认目录从早期占位示例价升级为公开官方定价、并补齐渠道归因后的口径；上文章节中如与本节冲突，以本节和 `packages/shared/dist` 为准。
+
+### 16.1 同步结果
+
+- 默认 catalog：`updated_at = 2026-12-31T00:00:00.000Z`，`version = 1`；`DEFAULT_NORMALIZATION.rules` 95 条 + `exact` 4 条；`DEFAULT_PRICING` 85 个模型；`BUILTIN_VENDORS` 28 项。
+- Server 启动时 `ensureDefaultCatalog` 会把**未被 API 修改过**的旧默认行（`version=1` 且 `updated_at=2026-01-01T00:00:00.000Z`）自动升级为新默认目录；用户通过 `PUT /api/v1/config/catalog` 修改过的行保留不动。
+- 已入库的旧事件不会自动改写厂商/成本，需要清空事件后重扫（见 16.4）。
+
+### 16.2 官方定价来源与折算
+
+- **Anthropic Claude**：官方定价页（USD / 1M tokens，标准按量，缓存按 5 分钟写）：Opus 5.6 / Opus 5.5 `4 / 20 / 0.2 / 5`，Opus 5 `5 / 25 / 0.5 / 6.25`；Sonnet 5.6 / 5.5 `2 / 10 / 0.1 / 2.5`，Sonnet 5 `2 / 10 / 0.2 / 2.5`；Haiku 5.5 `0.1 / 0.5 / 0.01 / 0.125`（>100k 输入分档未建模）；Fable 5.2 `8 / 40 / 0.2 / 10`、5.1 `10 / 50 / 0.25 / 12.5`、5 `10 / 50 / 1 / 12.5`。旧 Claude 4.x / 3.x 保留历史价。Batch 5 折、Fast 2x、data residency 1.1x 不在默认模型内（按 standard 估算）。
+- **DeepSeek**：官方 USD 页（2026-12-31 抓取）：`deepseek-flash`（DeepSeek-V4.1-Flash-1214；legacy `deepseek-v4-flash`、`deepseek-v4-flash-vision-exp` 按 Flash 计费）谷价 `0.15 / 0.60 / 0.003 / 0`，峰价 `0.30 / 1.20 / 0.006 / 0`；`deepseek-v4-pro`（V4-Pro-0813）谷价 `0.66 / 1.98 / 0.022 / 0`，峰价 `1.32 / 3.96 / 0.044 / 0`。峰值窗口：UTC 周一至周五 01:00–04:00 与 06:00–10:00，不含中国法定节假日（`excluded_dates` 62 个，2026–2027），其余为谷时。缓存写入官方未单列（0）；官方中文 CNY 价与 USD 页为各自本币，目录取 USD 页而不混算。`deepseek-chat` / `deepseek-reasoner` 官方已于 2026-07-24 15:59 UTC 停用，仅保留旧费率供历史事件，不应再作为现行计费。
+- **Google Gemini 4 系列**：1,048,576 ctx，无长上下文加价；`gemini-4-neon` `3 / 15 / 0.15 / 0`、`gemini-4-hydrogen` 与 `gemini-helium` `1.5 / 7.5 / 0.075 / 0`、`gemini-4-carbon` `4 / 20 / 0.20 / 0`；缓存写入 0 仅到 2027-01-12（之后 Standard cache write 为输入价 1.25x，需后续更新）。Batch/Flex 5 折、Priority 1.8x 未建模。output 已含 thinking tokens。
+- **Moonshot Kimi**（官方 USD 国际站）：`kimi-k3.2-flash` `0.30 / 1.20 / 0.006 / 5m 写 0.30`（1h 写 0.60 未建模）；`kimi-k3.1-pro` `2 / 10 / 0.20 / 2`；`kimi-k3.1-pro-highspeed` `4 / 20 / 0.20 / 4`；`kimi-k3` `3 / 15 / 0.30 / 3`；K2 系列 deprecated（`kimi-k2.7-code` `0.95 / 4 / 0.19 / 0`、`kimi-k2.7-code-highspeed` `1.9 / 8 / 0.38 / 0`、`kimi-k2.6` `0.95 / 4 / 0.16 / 0`）。思考 token 计入输出；Batch 60% 仅 pro/k3 未建模。
+- **阿里百炼（CNY 原价 ÷ 6.6988）**：`qwen4-max` CNY 10 / 30，缓存命中按显式缓存通用示例 10%（约 1），5m 写 12.5；`qwen3.8-max` 与 `qwen3.7-max` 12 / 36（缓存按通用比例 10% / 125% 近似为 1.2 / 15）；`qwen3-coder-flash` 按单次请求输入总量阶梯（0–32K 1/4、32–128K 1.5/6、128–256K 2.5/10、256K–1M 5/25 CNY，阶梯未建模，目录取首档）；`qwen4-35b-a3b` 0.4 / 2.4；`qwen3-max`、非 flash `qwen3-coder` 当前官方定价页无现价，已从默认目录移除。Batch 50% 与缓存互斥未建模。
+- **智谱**：`glm-5.4` CNY 8 / 28 / 缓存 2 / 写 0；`glm-5.3-flash` CNY 0.8 / 2.8 / 0.23 / 0；`glm-4.6` 仅 Z.AI 国际站官方 USD `0.6 / 2.2 / 0.11 / 0`。缓存存储限时免费，当前无写入费。
+- **MiniMax**：`minimax-m4` 国际站 USD `0.80 / 3.10 / 0.05 / 0`；`minimax-m3.1-flash` `0.15 / 0.60 / 0.015 / 0`；`MiniMax-M2` 已下线，从默认目录移除；无 cache write 单独费用。
+- **OpenAI / xAI / 腾讯混元（`hy4` / `hy4-flash`）**：费率来自对应官方定价页（GPT-6.x / GPT-5.x、grok-4.x 等，明细见 `packages/shared/src/catalog.ts` 与 `scripts/update_catalog.mjs`）。OpenAI 长上下文（>272K）与 Pro 缓存分档、xAI 缓存写入/长上下文、腾讯混元限时优惠等特殊口径未逐一建模，按标准公开价估算。
+- **CNY → USD 折算**：按 CFETS 2026-12-31 中间价 1 USD = 6.6988 CNY 折算（`cny(v) = round6(v / 6.6988)`），仅用于统一 USD 展示；官方如有 USD 页优先取 USD 页。汇率与官方价会变化，以官方页和 `PUT /api/v1/config/catalog` 热更新为准。
+
+### 16.3 厂商/渠道归因口径
+
+`inferVendorContext` 证据优先级：
+
+1. `vendor_map`（最高，用户自定义）：先按 `host` 匹配 endpoint，再按 `alias` 匹配模型路由前缀 `model_prefix`，再匹配 `providerHint`（`resolveVendorMapEntry`，`VendorMapStage = 'host' | 'prefix' | 'hint'`）。
+2. 当 `providerHint === 'magpie'`（本机 Magpie 网关）时：优先按模型路由前缀（如 `bailian-token-plan/...`、`d1/...`、`opendesign-go/...`、`workbuddy-ai/...`、`d1-gpt/...`）匹配内置别名；前缀未命中再看非环回 host；最后回落 `magpie / local`。
+3. 其他情况的 `providerHint` 直接匹配内置别名（如 `deepseek-official` → `deepseek / official`、`deepseek-account` → `deepseek / official`、`op` → `openrouter / aggregator`、`d1` / `d1-gpt` → `d1 / relay`、`bailian-token-plan` → `bailian-token-plan / cloud_platform`、`workbuddy-ai` → `workbuddy / cloud_platform`、`opendesign-go` → `opendesign-go / aggregator`）。
+4. 非环回 endpoint 的内置 host 匹配。
+5. 模型路由前缀匹配内置别名（仅当 endpoint 非环回；可覆盖未知网关 hint）。
+6. 环回 endpoint：端口/hint/prefix 判定 Ollama / LM Studio / 其他本机代理 `local-proxy` / 未知 hint 归 `relay-custom`。
+7. 有 hint/endpoint/prefix 但未命中 → `relay-custom / relay`；全空 → `unknown / unknown`。
+
+`extractModelPrefix` 会先剥离 `magpie/`、`local-magpie/` 等本机网关前缀再取真实上游路由段；DeepSeek Harness（`assistant/message` 与 `compaction/summary`）、Kimi Code（`usageScope=turn`）与 MiniMax（`custom_provider:magpie/<upstream>~<model>`）适配器均会把路由前缀写入 `model_prefix`，从而把 `magpie/bailian-token-plan/deepseek-v4.1-flash-1214`、`d1/kimi-k3.2-flash` 等准确归到对应渠道，而不是笼统的 `relay-custom`。`VendorNameSchema` 放宽为允许 Unicode 及空格、下划线、括号、`·`、`&`、`+` 等（如「Magpie 网关」「百炼 Token Plan」）。无法从日志/配置确定的私人中转，仍需通过 `token-pulse vendor-map add --host <host> --vendor <name> --provider-type <type> [--multiplier <n>]` 映射一次。
+
+### 16.4 历史数据重刷（升级后必须执行一次）
+
+1. 更新并重启 Server。启动时自动把旧默认 catalog 升级为新默认目录（API 改过的 catalog 保留）；如希望强制重置为内置目录，用 `bash deploy/baota/repair-history.sh`（默认会重置 catalog 并删除所有设备的 `usage_events`；`--device <device_id>` 仅删某设备事件；`--keep-catalog` 保留当前 catalog 只删事件）。脚本先备份后执行，设备/Token/审计日志保留。
+2. 在每台装了 Collector 的电脑上更新代码并构建后执行 `token-pulse rescan --json`（等价：`daemon stop` → 删除 `~/.token-pulse/collector-state.sqlite*` → `scan --once` → `daemon start`），全量重读本机日志并按新归因与官方定价重新上传。重扫完成前看板为空属正常。
+3. Server 端 `PUT /api/v1/config/catalog` 只影响之后入库事件的成本计算；旧事件的 `provider_vendor / canonical_model / estimated_cost_usd` 不会自动重算，因此推荐按上述步骤重刷。
+
+### 16.5 已知限制
+
+- 所有金额为按公开定价与日志 token 数计算的估算值，不包含 Batch / Flex / Priority / Fast / 区域附加费、阶梯价（qwen3-coder-flash、Claude Haiku >100K、OpenAI >272K）、长上下文加价、订阅/Credits 套餐、赠送额度、汇率浮动与税费。
+- DeepSeek 分时依赖事件 `timestamp_utc` 与节假日日历；2028 年及以后节假日不在 `excluded_dates` 内，需更新 catalog。
+- 厂商归因仅依据本机日志中出现的模型路由前缀、provider hint、非敏感 endpoint host 与 `vendor_map`，不探测网络、不读取任何 API Key；日志未暴露上游的代理/中转只能归为 `relay-custom` 或由用户手动映射。
+- Claude Code 同一 `message.id` 的流式多条记录在适配器侧折叠（保留最大 total 与最早时间戳）；服务端在重复 `event_id` 收到更大 `total_tokens` 时会修正旧行并重算成本（`IngestBatchResponse.corrected`）。
+- 旧的 `usage_events.pricing_tier` 列默认 `'default'`；新入库事件按 `resolveRatesAt` 写入 `peak` / `default`，聚合查询按 `pricing_tier` 分组后使用 `resolveRatesForTier` 重算。

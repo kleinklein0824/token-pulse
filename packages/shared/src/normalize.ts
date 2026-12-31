@@ -75,6 +75,7 @@ function sanitizeModelId(value: string): string {
 export function deriveModelFamily(canonicalModel: string): string {
   const s = canonicalModel.trim().toLowerCase();
   if (!s || s === 'unknown') return 'unknown';
+  if (/^claude-(?:sonnet|opus|haiku|fable)-5/.test(s) || /^claude-5/.test(s)) return 'claude-5';
   if (/^claude-(?:sonnet|opus|haiku)-4/.test(s) || /^claude-4/.test(s)) return 'claude-4';
   if (/^claude-3[.-]5/.test(s)) return 'claude-3.5';
   if (/^claude-3[.-]7/.test(s)) return 'claude-3.7';
@@ -93,6 +94,7 @@ export function deriveModelFamily(canonicalModel: string): string {
   if (/^gemini/.test(s)) return 'gemini';
   const deepseekV = /^deepseek-v(\d+)/.exec(s);
   if (deepseekV) return `deepseek-v${deepseekV[1]}`;
+  if (/^deepseek-(?:flash|pro)/.test(s)) return 'deepseek-v4';
   if (/^deepseek-(?:reasoner|r1)/.test(s)) return 'deepseek-r1';
   if (/^deepseek/.test(s)) return 'deepseek';
   const kimiK = /^kimi-k(\d+)/.exec(s);

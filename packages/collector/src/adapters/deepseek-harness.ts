@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
+import { extractModelPrefix } from '@token-pulse/shared';
 import { BaseAdapter, asRecord, toIsoTimestamp } from './base.js';
 import { num, readHeadText, readJsonlChunk, resolveScanTargets, safeJsonParse, statStamp, str, walkFiles } from './fsutil.js';
 import type {
@@ -394,6 +395,7 @@ function parseDshLines(lines: string[], header: Record<string, unknown> | null, 
         reasoning_tokens: extracted.usage.reasoning,
         is_unclassified_breakdown: false,
         vendor_hint: provider || 'deepseek',
+        model_prefix: extractModelPrefix(model) || undefined,
       };
       if (sessionId) record.session_raw = sessionId;
       if (cwd) record.project_raw = cwd;
@@ -429,6 +431,7 @@ function parseDshLines(lines: string[], header: Record<string, unknown> | null, 
         reasoning_tokens: extracted.usage.reasoning,
         is_unclassified_breakdown: false,
         vendor_hint: provider || 'deepseek',
+        model_prefix: extractModelPrefix(model) || undefined,
       };
       if (sessionId) record.session_raw = sessionId;
       if (cwd) record.project_raw = cwd;

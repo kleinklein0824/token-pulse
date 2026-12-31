@@ -10,22 +10,42 @@ import type Database from 'better-sqlite3';
 import { ZodError } from 'zod';
 import { ApiError, zodIssueDetails } from './errors.js';
 
-/** Insert the default catalog row when the single-row table is empty. */
+/** Timestamp of the catalog bundled before the 2026-12-31 pricing/channel sync. */
+const LEGACY_DEFAULT_UPDATED_AT = '2026-01-01T00:00:00.000Z';
+
+/**
+ * Insert the default catalog row when the single-row table is empty, and upgrade
+ * the untouched original bundled default (version 1, legacy timestamp) to the
+ * current bundled catalog. Catalogs edited through the API carry a newer
+ * updated_at and are always preserved.
+ */
 export function ensureDefaultCatalog(sqlite: Database.Database): void {
-  const row = sqlite.prepare('SELECT id FROM catalog_config WHERE id = 1').get() as { id: number } | undefined;
+  const row = sqlite
+    .prepare('SELECT version, updated_at FROM catalog_config WHERE id = 1')
+    .get() as { version: number; updated_at: string } | undefined;
   if (!row) {
     sqlite
       .prepare('INSERT INTO catalog_config (id, version, catalog_json, updated_at) VALUES (1, ?, ?, ?)')
+      .run(DEFAULT_CATALOG.version, JSON.stringify(DEFAULT_CATALOG), DEFAULT_CATALOG.updated_at);
+    return;
+  }
+  const untouchedLegacyDefault =
+    row.version === DEFAULT_CATALOG.version &&
+    row.updated_at === LEGACY_DEFAULT_UPDATED_AT &&
+    DEFAULT_CATALOG.updated_at !== LEGACY_DEFAULT_UPDATED_AT;
+  if (untouchedLegacyDefault) {
+    sqlite
+      .prepare('UPDATE catalog_config SET version = ?, catalog_json = ?, updated_at = ? WHERE id = 1')
       .run(DEFAULT_CATALOG.version, JSON.stringify(DEFAULT_CATALOG), DEFAULT_CATALOG.updated_at);
   }
 }
 
 /** Load the currently active catalog from the database. */
 export function loadCatalog(sqlite: Database.Database): CatalogConfig {
+  ensureDefaultCatalog(sqlite);
   const row = sqlite.prepare('SELECT catalog_json FROM catalog_config WHERE id = 1').get() as { catalog_json: string } | undefined;
   if (!row) {
-    ensureDefaultCatalog(sqlite);
-    return loadCatalog(sqlite);
+    return DEFAULT_CATALOG;
   }
   try {
     return parseCatalogConfig(JSON.parse(row.catalog_json));

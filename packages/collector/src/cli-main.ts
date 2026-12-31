@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,6 +148,7 @@ const ROOT_HELP = [
   '  doctor        Diagnose config, harness paths, permissions and connectivity',
   '  status        Show collector, outbox and daemon status',
   '  scan          Scan harness logs once (--once)',
+  '  rescan        Clear local scan/outbox state and rescan all logs from scratch',
   '  daemon        Background collector daemon (start | stop | status | run)',
   '  harness       Manage harness bindings (add | list | remove)',
   '  vendor-map    Manage the local vendor routing map (add | list | remove)',
@@ -200,6 +201,13 @@ const COMMAND_HELP: Record<string, string> = {
     '  --dry-run          Parse and build events without writing state or syncing',
     '  --no-sync          Do not sync the outbox or refresh catalog/heartbeat',
     '  --json             Machine-readable output',
+  ].join('\n'),
+  rescan: [
+    'Usage: token-pulse rescan [--json]',
+    '',
+    'Stops the daemon if running, clears collector-state.sqlite (cursors + outbox), scans every harness',
+    'from scratch, uploads the rebuilt events, then restarts the daemon if it was running before.',
+    'Use this after a server-side history reset or after updating vendor attribution / pricing rules.',
   ].join('\n'),
   daemon: [
     'Usage: token-pulse daemon <start|stop|status|run> [options]',
@@ -541,6 +549,61 @@ async function cmdScan(ctx: CliContext): Promise<number> {
   }
 }
 
+async function cmdRescan(ctx: CliContext): Promise<number> {
+  const { io, flags, paths, env } = ctx;
+  // Validate config before stopping the daemon or touching local state.
+  const config = loadConfig(paths, env);
+  const before = daemonStatus(paths);
+  if (before.running) {
+    const stopped = await stopDaemon(paths);
+    if (!stopped.stopped && stopped.reason !== 'not_running' && stopped.reason !== 'stale_pid_removed') {
+      throw new Error(`could not stop daemon before rescan: ${stopped.reason ?? 'unknown'}`);
+    }
+  }
+  const removedStateFiles: string[] = [];
+  let round: RoundResult;
+  let daemonRestarted = false;
+  let daemonError: string | undefined;
+  try {
+    for (const candidate of [paths.statePath, `${paths.statePath}-wal`, `${paths.statePath}-shm`, `${paths.statePath}-journal`]) {
+      if (existsSync(candidate)) {
+        unlinkSync(candidate);
+        removedStateFiles.push(path.basename(candidate));
+      }
+    }
+    const engine = engineFor(ctx, config);
+    try {
+      round = await engine.runRound({ catalogTimeoutMs: 3000 });
+    } finally {
+      engine.close();
+    }
+  } finally {
+    if (before.running) {
+      const started = await startDaemon({ paths, cliPath: ctx.cliPath, env });
+      daemonRestarted = started.started || started.already_running === true;
+      if (!daemonRestarted) daemonError = started.error ?? 'unknown';
+    }
+  }
+  if (flagBool(flags, 'json')) {
+    printJson(io, {
+      ok: daemonError === undefined,
+      daemon_stopped: before.running,
+      removed_state_files: removedStateFiles,
+      round,
+      daemon_restarted: daemonRestarted,
+      ...(daemonError ? { daemon_error: daemonError } : {}),
+    });
+  } else {
+    if (removedStateFiles.length > 0) printLine(io, `local state cleared: ${removedStateFiles.join(', ')}`);
+    formatRoundHuman(io, round);
+    if (before.running) {
+      if (daemonRestarted) printLine(io, 'daemon restarted');
+      else printLine(io, `daemon restart failed: ${daemonError}`);
+    }
+  }
+  return daemonError === undefined ? 0 : 1;
+}
+
 async function cmdDaemon(ctx: CliContext, args: string[]): Promise<number> {
   const sub = args[0];
   const { io, flags, paths, env } = ctx;
@@ -877,7 +940,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
     } else printLine(io, ROOT_HELP);
     return 0;
   }
-  const knownCommands = new Set(['init', 'doctor', 'status', 'scan', 'daemon', 'harness', 'vendor-map', 'ingest-hook']);
+  const knownCommands = new Set(['init', 'doctor', 'status', 'scan', 'rescan', 'daemon', 'harness', 'vendor-map', 'ingest-hook']);
   if (!knownCommands.has(command)) {
     io.stderr(`error: unknown command '${command}'\nRun 'token-pulse --help' for usage.\n`);
     return 2;
@@ -909,6 +972,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
         return await cmdStatus(ctx);
       case 'scan':
         return await cmdScan(ctx);
+      case 'rescan':
+        return await cmdRescan(ctx);
       case 'daemon':
         return await cmdDaemon(ctx, positionals.slice(1));
       case 'harness':

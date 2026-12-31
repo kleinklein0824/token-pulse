@@ -373,6 +373,38 @@ describe('CLI: scan --once', () => {
   });
 });
 
+describe('CLI: rescan', () => {
+  it('clears local scan/outbox state and re-uploads every event from scratch', async () => {
+    const cli = makeCli();
+    await initWith(cli);
+    buildClaudeFixture(cli.home);
+    const statePath = path.join(cli.dataDir, 'collector-state.sqlite');
+
+    expect(await cli.run(['scan', '--once', '--harness', 'claude-code', '--json'])).toBe(0);
+    expect(readOutbox(statePath)).toHaveLength(2);
+
+    cli.calls.length = 0;
+    const code = await cli.run(['rescan', '--json']);
+    expect(code, cli.stderr).toBe(0);
+    const result = JSON.parse(cli.stdout) as Record<string, any>;
+    expect(result.ok).toBe(true);
+    expect(result.daemon_stopped).toBe(false);
+    expect(result.removed_state_files).toContain('collector-state.sqlite');
+    expect(result.round.scan.totals.enqueued).toBe(2);
+    expect(result.round.sync.inserted).toBe(2);
+    expect(result.daemon_restarted).toBe(false);
+    const paths = cli.calls.map((c) => new URL(c.url).pathname);
+    expect(paths).toContain('/api/v1/ingest/batch');
+    expect(paths).toContain('/api/v1/config/catalog');
+    expect(paths).toContain('/api/v1/devices/heartbeat');
+    expect(readOutbox(statePath)).toHaveLength(2);
+
+    const help = await cli.run(['help', 'rescan']);
+    expect(help).toBe(0);
+    expect(cli.stdout).toContain('token-pulse rescan');
+  });
+});
+
 describe('CLI: ingest-hook', () => {
   it('reads one JSON payload from stdin, drops sensitive extras, queues and syncs with --sync', async () => {
     const cli = makeCli();

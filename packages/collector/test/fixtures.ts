@@ -88,6 +88,26 @@ export function buildClaudeFixture(home: string, opts: { withSettings?: boolean 
   return { file, sessionId: CANARY.session, cwd: CANARY.winProject, messageId: 'msg_claude_1' };
 }
 
+/** Real-world Claude Code layout: one assistant message spans several content-block rows, and
+ * the early rows carry output_tokens=0 while the final row carries the complete usage. */
+export function buildClaudeSplitUsageFixture(home: string): { file: string; sessionId: string } {
+  const file = path.join(home, '.claude', 'projects', '-home-canary-split', 'split-session.jsonl');
+  const base = {
+    type: 'assistant',
+    sessionId: 'split-session',
+    cwd: CANARY.winProject,
+    version: '2.1.1',
+    message: { id: 'msg_split', type: 'message', role: 'assistant', model: 'deepseek-v4-flash' },
+  };
+  writeJsonl(file, [
+    { ...base, timestamp: '2026-01-15T10:00:05.000Z', uuid: 's1', message: { ...base.message, content: [{ type: 'thinking', thinking: 'x' }], usage: { input_tokens: 20, output_tokens: 0, cache_creation_input_tokens: 4, cache_read_input_tokens: 100 } } },
+    { ...base, timestamp: '2026-01-15T10:00:06.000Z', uuid: 's2', message: { ...base.message, content: [{ type: 'tool_use', id: 't1' }], usage: { input_tokens: 20, output_tokens: 0, cache_creation_input_tokens: 4, cache_read_input_tokens: 100 } } },
+    { ...base, timestamp: '2026-01-15T10:00:07.000Z', uuid: 's3', message: { ...base.message, content: [{ type: 'text', text: CANARY.response }], usage: { input_tokens: 20, output_tokens: 120, cache_creation_input_tokens: 4, cache_read_input_tokens: 100 } } },
+    { ...base, timestamp: '2026-01-15T10:00:09.000Z', uuid: 's4', message: { ...base.message, id: 'msg_single_zero', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 5, output_tokens: 0, cache_read_input_tokens: 7 } } },
+  ]);
+  return { file, sessionId: 'split-session' };
+}
+
 // ———————————————————————— codex ————————————————————————
 
 export interface CodexFixtureInfo {
@@ -295,10 +315,10 @@ export function buildMiniMaxDb(home: string, nowMs: number): { file: string } {
     const ins = db.prepare(
       'INSERT INTO local_runtime_token_usage (session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, raw, cost_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
     );
-    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-1', 'custom_provider:myrelay/MiniMax-M2', nowMs - 10000, 200, 30, 10, 5, 0, JSON.stringify({ prompt: CANARY.prompt, reply: CANARY.response, email: CANARY.email, cookie: CANARY.cookie }), 99);
-    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-2', 'builtin:minimax/MiniMax-M2', nowMs - 9000, 300, 40, 0, 0, 0, CANARY.prompt, 0.5);
-    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-3', 'MiniMax-M2', nowMs - 8000, 100, 0, 25, 0, 0, null, 0);
-    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-old', 'MiniMax-M2', nowMs - 100 * 24 * 3600 * 1000, 999, 999, 0, 0, 0, null, 0);
+    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-1', 'custom_provider:myrelay/MiniMax-M4', nowMs - 10000, 200, 30, 10, 5, 0, JSON.stringify({ prompt: CANARY.prompt, reply: CANARY.response, email: CANARY.email, cookie: CANARY.cookie }), 99);
+    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-2', 'builtin:minimax/MiniMax-M4', nowMs - 9000, 300, 40, 0, 0, 0, CANARY.prompt, 0.5);
+    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-3', 'MiniMax-M4', nowMs - 8000, 100, 0, 25, 0, 0, null, 0);
+    ins.run('ses_minimax_1', 'coder', 'minimax-cli', 'turn-old', 'MiniMax-M4', nowMs - 100 * 24 * 3600 * 1000, 999, 999, 0, 0, 0, null, 0);
   } finally {
     db.close();
   }

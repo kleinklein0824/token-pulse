@@ -1,17 +1,20 @@
 import { gunzipSync } from 'node:zlib';
 import type { Database } from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { ZodError, z } from 'zod';
 import {
   DEVICE_ONLINE_WINDOW_SECONDS,
+  HEX64_RE,
   MAX_INGEST_BATCH_EVENTS,
   estimateUsageCost,
   normalizeModel,
   parseCreateTokenRequest,
   parseDeviceHeartbeatRequest,
   resolveHarnessId,
+  resolveRatesAt,
   safeParseUsageEvent,
 } from '@token-pulse/shared';
 import type {
@@ -329,7 +332,9 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
         total_tokens: event.total_tokens,
         is_unclassified_breakdown: event.is_unclassified_breakdown,
       };
-      const cost = estimateUsageCost(catalog, canonicalModel, event.provider_vendor, totals);
+      const pricedAt = resolveRatesAt(catalog, canonicalModel, event.provider_vendor, event.timestamp_utc);
+      const pricingTier = pricedAt?.tier_id ?? 'default';
+      const cost = estimateUsageCost(catalog, canonicalModel, event.provider_vendor, totals, { tierId: pricingTier });
       const row: UsageEventRow = {
         eventId: event.event_id,
         deviceId: event.device_id,
@@ -354,6 +359,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
         isUnclassifiedBreakdown: event.is_unclassified_breakdown,
         estimatedCostUsd: cost.estimated_cost_usd,
         pricingMatched: cost.pricing_matched,
+        pricingTier,
         ingestedAt: nowIso,
       };
       preparedRows.push({ row, event });
@@ -361,15 +367,47 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
 
     let inserted = 0;
     let deduplicated = 0;
-    const insertedEvents: UsageEvent[] = [];
+    let corrected = 0;
+    const changedEvents: UsageEvent[] = [];
     const insertTx = deps.sqlite.transaction(() => {
       for (const item of preparedRows) {
         const res = deps.db.insert(usageEvents).values(item.row).onConflictDoNothing().run();
         if (res.changes > 0) {
           inserted += 1;
-          insertedEvents.push(item.event);
+          changedEvents.push(item.event);
         } else {
           deduplicated += 1;
+          // Same event_id seen again. Claude Code writes one JSONL row per content block of an
+          // assistant message: early blocks carry output_tokens=0 and a later block carries the
+          // full usage. Upgrade the stored row when a strictly larger usage snapshot arrives,
+          // keeping the original request timestamp/local_date.
+          const existing = deps.db.select().from(usageEvents).where(eq(usageEvents.eventId, item.row.eventId)).get();
+          if (existing && (item.row.totalTokens ?? 0) > existing.totalTokens) {
+            deps.db
+              .update(usageEvents)
+              .set({
+                rawModel: item.row.rawModel,
+                canonicalModel: item.row.canonicalModel,
+                modelFamily: item.row.modelFamily,
+                providerVendor: item.row.providerVendor,
+                providerType: item.row.providerType,
+                inputTokens: item.row.inputTokens,
+                outputTokens: item.row.outputTokens,
+                cacheReadTokens: item.row.cacheReadTokens,
+                cacheWriteTokens: item.row.cacheWriteTokens,
+                reasoningTokens: item.row.reasoningTokens,
+                totalTokens: item.row.totalTokens,
+                isUnclassifiedBreakdown: item.row.isUnclassifiedBreakdown,
+                estimatedCostUsd: item.row.estimatedCostUsd,
+                pricingMatched: item.row.pricingMatched,
+                pricingTier: item.row.pricingTier,
+                ingestedAt: item.row.ingestedAt,
+              })
+              .where(eq(usageEvents.eventId, item.row.eventId))
+              .run();
+            corrected += 1;
+            changedEvents.push(item.event);
+          }
         }
       }
     });
@@ -416,9 +454,9 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       })
       .run();
 
-    if (insertedEvents.length > 0) {
-      const primary = insertedEvents[0] as UsageEvent;
-      const harnessIds = Array.from(new Set(insertedEvents.map((e) => resolveHarnessId(e.harness_id))));
+    if (changedEvents.length > 0) {
+      const primary = changedEvents[0] as UsageEvent;
+      const harnessIds = Array.from(new Set(changedEvents.map((e) => resolveHarnessId(e.harness_id))));
       deps.hub.broadcastWith<LiveUsageEvent>('usage', (conn) => {
         const localDate = formatDateUTC(new Date(now.getTime() + conn.tzOffsetMinutes * 60_000));
         const todayAgg = aggregateForWhere(deps.sqlite, catalog, 'local_date >= ? AND local_date <= ?', [
@@ -443,7 +481,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       });
     }
 
-    const response: IngestBatchResponse = { inserted, deduplicated, rejected };
+    const response: IngestBatchResponse = corrected > 0 ? { inserted, deduplicated, rejected, corrected } : { inserted, deduplicated, rejected };
     return c.json(response);
   });
 
@@ -460,7 +498,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       selectExtra: 'local_date AS bucket',
       whereClause: where.clause,
       whereParams: where.params,
-      groupBy: 'local_date, canonical_model, provider_vendor',
+      groupBy: 'local_date, canonical_model, provider_vendor, pricing_tier',
     });
     const daily = trendsFromGroups(dailyGroups, catalog, parsed.dates);
     let hourly: TrendPoint[] = [];
@@ -472,7 +510,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
         selectParams: [modifier],
         whereClause: where.clause,
         whereParams: where.params,
-        groupBy: 'bucket, canonical_model, provider_vendor',
+        groupBy: 'bucket, canonical_model, provider_vendor, pricing_tier',
       });
       const hours: string[] = [];
       for (let h = 0; h < 24; h += 1) {
@@ -512,7 +550,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const rows = queryGroups(deps.sqlite, {
       whereClause: clause,
       whereParams: params,
-      groupBy: 'provider_vendor, canonical_model',
+      groupBy: 'provider_vendor, canonical_model, pricing_tier',
     });
     const harnessRows = deps.sqlite
       .prepare(
@@ -545,7 +583,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       selectExtra: 'harness_id AS harness_id',
       whereClause: where.clause,
       whereParams: where.params,
-      groupBy: 'harness_id, canonical_model, provider_vendor',
+      groupBy: 'harness_id, canonical_model, provider_vendor, pricing_tier',
     });
     const comp = buildHarnessOverview(rows, catalog);
     const response: HarnessOverviewResponse = {
@@ -581,7 +619,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       selectExtra: 'local_date AS bucket',
       whereClause: where.clause,
       whereParams: where.params,
-      groupBy: 'local_date, canonical_model, provider_vendor',
+      groupBy: 'local_date, canonical_model, provider_vendor, pricing_tier',
     });
     const points = trendsFromGroups(rows, catalog, listDates(from, to));
     const days: HeatmapDay[] = points.map((p) => ({
@@ -785,6 +823,19 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     const id = c.req.param('id');
     const row = revokeApiToken(authDeps, id);
     return c.json({ revoked: true, id: row.tokenId });
+  });
+
+  // Destructive maintenance endpoint: removes the stored usage events of one device so the collector
+  // can re-ingest them with corrected vendor attribution or pricing. Devices, tokens, the catalog and
+  // the ingest audit log are kept. The collector's local state must be reset separately to rescan.
+  app.delete('/api/v1/admin/devices/:deviceId/events', (c) => {
+    authorize(c, authDeps, 'admin');
+    const deviceId = c.req.param('deviceId');
+    if (!HEX64_RE.test(deviceId)) {
+      throw new ApiError(422, 'validation_error', 'device_id must be a 64-character lowercase sha256 hex digest');
+    }
+    const result = deps.sqlite.prepare('DELETE FROM usage_events WHERE device_id = ?').run(deviceId);
+    return c.json({ ok: true, device_id: deviceId, deleted_events: Number(result.changes ?? 0) });
   });
 
   app.get('/api/v1/stream/live', (c) => {

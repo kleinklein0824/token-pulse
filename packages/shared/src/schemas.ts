@@ -39,9 +39,12 @@ export const ModelFamilySchema = z
   .regex(/^[a-z0-9][a-z0-9._-]{0,79}$/, 'invalid model family identifier');
 export const VendorNameSchema = z
   .string()
+  .trim()
   .min(1)
   .max(80)
-  .regex(/^[\p{L}\p{N}][\p{L}\p{N}._-]{0,79}$/u, 'invalid vendor name');
+  // Friendly vendor labels may contain spaces, CJK punctuation and parentheses, for example
+  // "阿里云百炼（Token Plan）" or "OpenDesign Go"; control characters and markup stay rejected.
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._()（）\[\]【】·/&+\-]{0,79}$/u, 'invalid vendor name');
 
 const tokenInt = z.number().int().min(0).max(MAX_TOKEN_COUNT);
 const tokenCounter = z.number().min(0).max(MAX_TOKEN_COUNT);
@@ -119,12 +122,55 @@ export const ModelRatesSchema = z
   })
   .strict();
 
+const UTC_CLOCK_START_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const UTC_CLOCK_END_RE = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
+
+export const PricingTimeWindowSchema = z
+  .object({
+    days: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    start_utc: z.string().regex(UTC_CLOCK_START_RE, 'start_utc must be HH:MM in UTC'),
+    end_utc: z.string().regex(UTC_CLOCK_END_RE, 'end_utc must be HH:MM in UTC (24:00 allowed)'),
+  })
+  .strict()
+  .refine(
+    (window) => {
+      const toMinutes = (value: string): number => {
+        const [h, m] = value.split(':').map(Number) as [number, number];
+        return h * 60 + m;
+      };
+      return toMinutes(window.end_utc) > toMinutes(window.start_utc);
+    },
+    { message: 'end_utc must be later than start_utc', path: ['end_utc'] },
+  );
+
+export const PricingTimeTierSchema = z
+  .object({
+    id: z.string().min(1).max(32).regex(/^[a-z0-9][a-z0-9_-]*$/, 'tier id must be lowercase letters, digits, "_" or "-"'),
+    windows: z.array(PricingTimeWindowSchema).min(1).max(16),
+    excluded_dates: z
+      .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'excluded date must be YYYY-MM-DD'))
+      .max(200)
+      .optional(),
+    rates: ModelRatesSchema,
+  })
+  .strict();
+
 export const ModelPricingSchema = z
   .object({
     default: ModelRatesSchema,
     vendors: z.record(z.string().min(1).max(80), ModelRatesSchema).optional(),
+    time_tiers: z.array(PricingTimeTierSchema).max(8).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.time_tiers?.forEach((tier, index) => {
+      if (seen.has(tier.id)) {
+        ctx.addIssue({ code: 'custom', path: ['time_tiers', index, 'id'], message: `duplicate time tier id '${tier.id}'` });
+      }
+      seen.add(tier.id);
+    });
+  });
 
 export const NormalizationRuleSchema = z
   .object({
@@ -201,6 +247,7 @@ export const IngestBatchResponseSchema = z
     inserted: z.number().int().min(0),
     deduplicated: z.number().int().min(0),
     rejected: z.array(IngestRejectedEventSchema),
+    corrected: z.number().int().min(0).optional(),
   })
   .strict();
 

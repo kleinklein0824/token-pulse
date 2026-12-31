@@ -1,4 +1,4 @@
-import type { CatalogConfig, CostEstimate, ModelRates, TokenTotals } from './types.js';
+import type { CatalogConfig, CostEstimate, ModelPricing, ModelRates, PricingTimeTier, TokenTotals } from './types.js';
 
 const RATE_KEYS = ['input_per_mtok', 'output_per_mtok', 'cache_read_per_mtok', 'cache_write_per_mtok'] as const;
 
@@ -10,6 +10,96 @@ function round6(value: number): number {
 export interface ResolvedRates {
   rates: ModelRates;
   basis: 'vendor_override' | 'model_default';
+}
+
+/** Resolved rates plus the time tier that produced them ("default" when no time tier applies). */
+export interface ResolvedRatesAt extends ResolvedRates {
+  tier_id: string;
+}
+
+/** Parse a UTC "HH:MM" (or "24:00") clock value into minutes after midnight. */
+export function utcClockMinutes(value: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours === 24 && minutes === 0) return 1440;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** Whether any window of `tier` matches the given instant (UTC weekday + minute-of-day). */
+export function tierMatchesInstant(tier: PricingTimeTier, at: Date): boolean {
+  if (!Number.isFinite(at.getTime())) return false;
+  const date = at.toISOString().slice(0, 10);
+  if (tier.excluded_dates?.includes(date)) return false;
+  const isoWeekday = at.getUTCDay() === 0 ? 7 : at.getUTCDay();
+  const minute = at.getUTCHours() * 60 + at.getUTCMinutes();
+  for (const window of tier.windows) {
+    if (!window.days.includes(isoWeekday)) continue;
+    const start = utcClockMinutes(window.start_utc);
+    const end = utcClockMinutes(window.end_utc);
+    if (start === null || end === null) continue;
+    if (minute >= start && minute < end) return true;
+  }
+  return false;
+}
+
+/** Id of the first matching time tier for `at`, or "default" when none matches. */
+export function activePricingTier(entry: ModelPricing, at: string | Date): string {
+  const tiers = entry.time_tiers;
+  if (!tiers || tiers.length === 0) return 'default';
+  const date = at instanceof Date ? at : new Date(at);
+  if (!Number.isFinite(date.getTime())) return 'default';
+  for (const tier of tiers) {
+    if (tierMatchesInstant(tier, date)) return tier.id;
+  }
+  return 'default';
+}
+
+/**
+ * Resolve rates for an explicit time tier id. Vendor overrides always win and are flat
+ * (no time tiers); an unknown tier id falls back to the model default row.
+ */
+export function resolveRatesForTier(
+  catalog: CatalogConfig,
+  canonicalModel: string,
+  vendor: string | null | undefined,
+  tierId?: string | null,
+): ResolvedRates | null {
+  const entry = catalog.pricing[canonicalModel];
+  if (!entry || !entry.default) return null;
+  if (vendor && entry.vendors) {
+    const override = entry.vendors[vendor];
+    if (override) return { rates: override, basis: 'vendor_override' };
+  }
+  if (tierId && tierId !== 'default' && entry.time_tiers) {
+    const tier = entry.time_tiers.find((candidate) => candidate.id === tierId);
+    if (tier) return { rates: tier.rates, basis: 'model_default' };
+  }
+  return { rates: entry.default, basis: 'model_default' };
+}
+
+/**
+ * Resolve rates for a usage event at a given instant: vendor override first, then the first matching
+ * time tier, then the model default row. Returns null when the model has no pricing.
+ */
+export function resolveRatesAt(
+  catalog: CatalogConfig,
+  canonicalModel: string,
+  vendor: string | null | undefined,
+  at: string | Date,
+): ResolvedRatesAt | null {
+  const entry = catalog.pricing[canonicalModel];
+  if (!entry || !entry.default) return null;
+  if (vendor && entry.vendors) {
+    const override = entry.vendors[vendor];
+    if (override) return { rates: override, basis: 'vendor_override', tier_id: 'default' };
+  }
+  const tierId = activePricingTier(entry, at);
+  const resolved = resolveRatesForTier(catalog, canonicalModel, vendor, tierId);
+  if (!resolved) return null;
+  return { ...resolved, tier_id: tierId === 'default' ? 'default' : tierId };
 }
 
 /**
@@ -64,9 +154,16 @@ export function estimateUsageCost(
   canonicalModel: string,
   vendor: string | null | undefined,
   tokens: TokenTotals,
-  options: { multiplier?: number } = {},
+  options: { multiplier?: number; at?: string | Date; tierId?: string } = {},
 ): CostEstimate {
-  const resolved = resolveRates(catalog, canonicalModel, vendor);
+  let resolved: ResolvedRates | null;
+  if (options.tierId !== undefined) {
+    resolved = resolveRatesForTier(catalog, canonicalModel, vendor, options.tierId);
+  } else if (options.at !== undefined) {
+    resolved = resolveRatesAt(catalog, canonicalModel, vendor, options.at);
+  } else {
+    resolved = resolveRates(catalog, canonicalModel, vendor);
+  }
   if (!resolved) {
     return { estimated_cost_usd: 0, pricing_matched: false, pricing_basis: 'unmatched' };
   }

@@ -26,7 +26,31 @@ function parseModel(rawModel: string): { model: string; vendorHint?: string; mod
     const rest = (custom[1] ?? '').trim();
     const slash = rest.indexOf('/');
     if (slash > 0) {
-      return { model: rest.slice(slash + 1) || rest, modelPrefix: rest.slice(0, slash) };
+      const first = rest.slice(0, slash);
+      const remainder = rest.slice(slash + 1);
+      // Magpie style: custom_provider:magpie/workbuddy~minimax-m4 → gateway magpie, upstream
+      // channel workbuddy, model minimax-m4. Keeping the upstream channel as modelPrefix is what
+      // lets the shared vendor resolver distinguish it from the gateway itself.
+      if (/^(magpie|local-magpie)$/i.test(first)) {
+        const tilde = remainder.indexOf('~');
+        if (tilde > 0) {
+          return {
+            model: remainder.slice(tilde + 1) || remainder,
+            vendorHint: first,
+            modelPrefix: remainder.slice(0, tilde) || undefined,
+          };
+        }
+        const second = remainder.indexOf('/');
+        if (second > 0) {
+          return {
+            model: remainder.slice(second + 1) || remainder,
+            vendorHint: first,
+            modelPrefix: remainder.slice(0, second) || undefined,
+          };
+        }
+        return { model: remainder || rest, vendorHint: first };
+      }
+      return { model: remainder || rest, modelPrefix: first };
     }
     return { model: rest || 'unknown', modelPrefix: rest || undefined };
   }

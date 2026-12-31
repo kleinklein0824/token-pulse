@@ -108,6 +108,8 @@ node packages/collector/dist/cli.js init --server-url http://127.0.0.1:8787 --de
 node packages/collector/dist/cli.js doctor
 # 3) 单次增量扫描并同步（--dry-run 只预览，不上报）
 node packages/collector/dist/cli.js scan --once
+# 3b) 云端历史重置后：清空本机增量/outbox 状态、从所有日志全量重扫上传并重启 daemon
+node packages/collector/dist/cli.js rescan --json
 # 4) 后台守护（默认每 30 秒增量扫描，断网自动暂存、恢复补传）
 node packages/collector/dist/cli.js daemon start
 node packages/collector/dist/cli.js status
@@ -117,6 +119,7 @@ node packages/collector/dist/cli.js daemon stop
 > 也可以 `cd packages/collector && npm link` 把 `token-pulse` 命令链接到全局，后续直接用 `token-pulse <command>`。
 > 自定义 Harness：`token-pulse harness add <id> --adapter <builtin|generic-hook> [--path <glob>]... [--name "显示名"]`；任意支持 command hook 的 Harness：`token-pulse ingest-hook --harness <id>`（stdin 传入单轮 JSON）。
 > 自定义中转厂商：`token-pulse vendor-map add --host api.my-relay.example --vendor relay-a --provider-type relay [--multiplier 1.0]`（只记录域名/别名，不涉及密钥）。
+> 内置渠道归因（2026-12-31）：`d1` / `d1-gpt` → 第三方中转 `d1`（relay）；`bailian-token-plan` → 阿里云百炼 Token Plan（cloud_platform）；`workbuddy` / `workbuddy-ai` → 腾讯 WorkBuddy（cloud_platform）；`opendesign-go` → OpenDesign Router（aggregator）；`op` → OpenRouter（aggregator）；`magpie` 为本地网关，真实上游由模型路由前缀（如 `bailian-token-plan/...`、`d1/...`、`workbuddy-ai/...`）解析，无法解析时才记为 `magpie`（local）。
 > Agent Skill 封装位于 `packages/collector/skill/`（`SKILL.md` 与安装脚本），详见 [`packages/collector/README.md`](packages/collector/README.md)。
 
 ### 5. 运行 Flutter 应用（iOS / Web / Windows）
@@ -375,13 +378,38 @@ cd apps/ios_flutter && flutter analyze && flutter test
 ## 已知限制
 
 - `vendor_map.multiplier` 只影响 Collector 本地参考成本估算；服务端按 catalog 定价表**权威重算**成本（multiplier 固定为 1）。需要体现某中转站倍率时，请在定价表 `pricing.<canonical_model>.vendors.<vendor>` 配置专属费率（或通过 `PUT /api/v1/config/catalog` 热更新）。
-- 默认定价表为内置示例费率（34 个 canonical 模型），并非实时报价；请按自己的实际账单在 Settings 或 catalog API 中调整。部分国内/新模型（如 `deepseek-v4.1-flash`）为占位示例价，等待你确认或自行修改。
+- 默认 catalog（`version: 1`，`updated_at: 2026-12-31T00:00:00.000Z`）含 95 条归一化规则、85 个 canonical 模型费率、28 个内置厂商。官方费率同步自各厂商 2026-12-31 公开定价页：DeepSeek / Anthropic / OpenAI / Google Gemini / Moonshot 国际站 / xAI 为官方 USD；阿里百炼、智谱、腾讯混元按 CFETS 2026-12-31 中间价 6.6988 折算 USD。**估算成本不是订阅账单**：Kimi/GLM/腾讯订阅、阿里百炼 Token Plan、腾讯 WorkBuddy 等按 Credits 计费的套餐没有公开单 token 价，只统计 token 量并按官方 API 目录价估算。
+- 计费口径限制：DeepSeek 按事件 UTC 时间与 62 个中国法定节假日（2026–2027）自动区分峰谷（`time_tiers`）；OpenAI GPT-6.x 等 >272K 长上下文加价分档、OpenAI pro 系未公布缓存费率、xAI 部分模型未单列缓存写入费与 ≥200K prompt 长上下文分档、Claude Haiku 5.5 >100K 分档、腾讯 hy4 限时 5 折、Gemini 2027-01-12 后缓存写入开始计费、Batch/Flex/Priority 折扣或加价均未建模；超出这些边界时金额可能偏离官方账单。遇到新模型可随时通过 `PUT /api/v1/config/catalog` 或手机端 Catalog 编辑器补充。
+- 厂商归因优先级：用户 `vendor_map`（host > 模型前缀 alias > provider hint）→ 内置 provider hint 别名（`magpie` 除外，先看模型路由前缀）→ 公网 endpoint host → 模型前缀 alias（仅非环回 endpoint）→ 环回端口/本地网关规则 → `relay-custom / relay` 或 `unknown`。`vendor_map` 能精准覆盖未知域名与私人中转；未配置时 `relay-custom` 仅表示「无法归类的第三方中转」，不会冒充官方。
+- Token 量口径：`input` 不含 cache read/write；`output` 含 reasoning（`reasoning_tokens` 为其中已单列的子集）；`total = input + output + cache_read + cache_write`，缺明细时保留上报总值并标 `is_unclassified_breakdown`。Claude Code 同一 `message.id` 的多条 content-block 行按最大 usage 快照合并（服务端对同一 `event_id` 收到更大 total 时自动修正原事件并保留最早时间），避免中间行 `output_tokens=0` 少计；MiniMax `custom_provider:magpie/<upstream>~<model>` 会拆出上游渠道归因。
 - 非内置（`planned`）Harness 可通过 `harness add --adapter <builtin> --path <glob>` 复用内置解析器，或通过 `ingest-hook` 实时推送；若其日志格式与任何内置适配器都不兼容，需要新增适配器。
 - 归一化规则的默认 patterns 区分大小写（`cleanModelName` 会先转小写）；自定义规则如匹配原始大小写文本请显式加 `flags: "i"`。
 - 本机未安装 Docker CLI，Docker Compose 镜像构建未在本机实跑；Node 侧构建与所有 API 集成测试、SSE 实测均已通过。
 - 无签名 IPA 需自行重签安装；WidgetKit 真机运行需要在 Xcode 中配置你自己的 Team、Bundle ID 与 App Group。
 - Web 端已通过 `flutter build web --release` 编译与跨平台代码路径的单测；浏览器运行时的 CORS / SSE 联调需先按第 5 节配置 `CORS_ORIGIN`。浏览器 `EventSource` 无法读取 401 响应体，Web 端 SSE 鉴权失败统一下发为连接错误并自动重连。Web 端安全存储由浏览器实现（WebCrypto / 本地存储）提供，不等同于 iOS Keychain。
 - Obsidian Neon 与自定义调色盘会在保存时从主色/强调色/辅色/背景派生整套语义色（并按 WCAG 对比度自动选择前景色）；极端配色仍可保存预览，但文字可读性由派生算法尽力保证。
+
+## 历史数据重刷（厂商归因 / 官方定价升级后）
+
+服务端在启动时会自动把**未改动过的旧默认 catalog**（`version=1` 且 `updated_at=2026-01-01T00:00:00.000Z`）替换为当前内置默认目录；通过 API/App 编辑过的目录会保留。已入库的旧事件不会自动改厂商和金额：需要清空服务器上该设备的用量事件，再让 Collector 从本地日志全量重扫（事件 `event_id` 不变，重新按新归因/新目录计价）。
+
+**宝塔 / Docker 部署：**
+
+```bash
+# 在云服务器 /www/wwwroot/token-pulse-server 解压新部署包后（重建并启动新镜像）
+bash deploy/baota/repair-history.sh                 # 重置内置 catalog + 删除所有设备的 usage_events（保留设备、Token、审计日志）
+# 只处理某台设备：bash deploy/baota/repair-history.sh --device <device_id>
+# 保留当前 catalog，只删事件重扫：bash deploy/baota/repair-history.sh --keep-catalog
+```
+
+命令会输出每个设备删除的事件数；随后在**每台采集端**执行：
+
+```bash
+token-pulse rescan --json    # 自动停止 daemon → 删除 collector-state.sqlite* → 全量重扫并上传 → 重新启动 daemon
+# 等价手动步骤：token-pulse daemon stop; 删除 ~/.token-pulse/collector-state.sqlite*; token-pulse scan --once; token-pulse daemon start
+```
+
+重扫完成前看板可能为空，属正常；Claude Code 等日志较多的设备首轮扫描+上传需要数秒到数十秒。
 
 ## GitHub 仓库与 Actions 工作流
 

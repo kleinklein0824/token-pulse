@@ -6,7 +6,7 @@ import { computeEventId } from './ids.js';
 import { normalizeModel } from './normalize.js';
 import { estimateUsageCost } from './pricing.js';
 import { normalizeTokenCounts } from './usage.js';
-import { inferVendorContext } from './vendors.js';
+import { extractModelPrefix, inferVendorContext } from './vendors.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -77,16 +77,22 @@ export function buildUsageEvent(input: BuildUsageEventInput): UsageEvent {
   const tokens = normalizeTokenCounts(input.tokens);
   const rawModel = (input.rawModel ?? '').trim().slice(0, 200) || 'unknown';
   const model = input.canonicalModel ?? normalizeModel(rawModel, catalog.normalization);
+  const suppliedPrefix = typeof input.modelPrefix === 'string' ? input.modelPrefix.trim() : '';
+  // Only a routing separator in the raw model is evidence of an upstream channel prefix; a bare
+  // unknown model name must not turn an otherwise unknown vendor into relay-custom.
+  const derivedPrefix = /[/~]/.test(rawModel) ? extractModelPrefix(rawModel) : '';
+  const modelPrefix = suppliedPrefix || derivedPrefix || null;
   const vendor =
     input.vendor ??
     inferVendorContext({
       endpointUrl: input.endpointUrl,
       providerHint: input.providerHint,
-      modelPrefix: input.modelPrefix,
+      modelPrefix,
       vendorMap: input.vendorMap,
     });
   const cost = estimateUsageCost(catalog, model.canonical_model, vendor.provider_vendor, tokens, {
     multiplier: vendor.multiplier,
+    at: date,
   });
   return {
     event_id: computeEventId(deviceId, harnessId, sourceKey),

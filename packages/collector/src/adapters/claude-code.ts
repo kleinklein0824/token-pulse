@@ -119,7 +119,12 @@ export class ClaudeCodeAdapter extends BaseAdapter {
     const chunk = readJsonlChunk(ctx.file.path, startOffset, startLine);
     const baseUrl = readClaudeBaseUrl(ctx.homeDir, ctx.env);
     const routeProvider = readRouteProvider(ctx.file.path);
-    const records: RawUsageRecord[] = [];
+    // Claude Code emits one assistant JSONL row per content block with the same message.id.
+    // Early blocks can carry output_tokens=0 while the final block carries the complete usage.
+    // Collapse by source_key within the chunk and keep the snapshot with the largest total
+    // (earliest timestamp stays, because it marks when the request started). A later chunk
+    // that sees a larger snapshot for an already-sent event is corrected server-side.
+    const pending = new Map<string, { index: number; total: number; record: RawUsageRecord }>();
     let parseErrors = 0;
 
     for (const line of chunk.lines) {
@@ -177,8 +182,18 @@ export class ClaudeCodeAdapter extends BaseAdapter {
       if (routeProvider) record.vendor_hint = routeProvider;
       // No endpoint and no route hint → built-in provider hint 'anthropic' (vendor-map aliases still win first).
       if (!baseUrl && !routeProvider) record.vendor_hint = 'anthropic';
-      records.push(record);
+      const existing = pending.get(sourceKey);
+      if (!existing) {
+        pending.set(sourceKey, { index: pending.size, total, record });
+      } else if (total > existing.total) {
+        record.timestamp_utc = existing.record.timestamp_utc;
+        pending.set(sourceKey, { index: existing.index, total, record });
+      }
     }
+
+    const records: RawUsageRecord[] = Array.from(pending.values())
+      .sort((a, b) => a.index - b.index)
+      .map((item) => item.record);
 
     const result: ScanResult = {
       records,

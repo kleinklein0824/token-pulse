@@ -27,6 +27,7 @@ export const usageEvents = sqliteTable(
     isUnclassifiedBreakdown: integer('is_unclassified_breakdown', { mode: 'boolean' }).notNull().default(false),
     estimatedCostUsd: real('estimated_cost_usd').notNull().default(0),
     pricingMatched: integer('pricing_matched', { mode: 'boolean' }).notNull().default(false),
+    pricingTier: text('pricing_tier').notNull().default('default'),
     ingestedAt: text('ingested_at')
       .notNull()
       .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ','now'))`),

@@ -69,10 +69,34 @@ export interface ModelRates {
   cache_write_per_mtok: number;
 }
 
-/** Default rates for a canonical model plus optional per-vendor overrides. */
+/**
+ * A weekly UTC window inside a time tier. `days` uses ISO weekday numbers (1 = Monday … 7 = Sunday).
+ * `start_utc` is inclusive and `end_utc` is exclusive; both are "HH:MM" in UTC ("24:00" allowed as an end).
+ */
+export interface PricingTimeWindow {
+  days: number[];
+  start_utc: string;
+  end_utc: string;
+}
+
+/**
+ * Time-of-day rate tier for a canonical model, e.g. DeepSeek peak vs off-peak rates.
+ * Tiers are evaluated in order; the first tier with a matching window applies, `ModelPricing.default`
+ * applies otherwise. `excluded_dates` lists UTC calendar dates (YYYY-MM-DD, e.g. public holidays)
+ * on which none of the tier windows match.
+ */
+export interface PricingTimeTier {
+  id: string;
+  windows: PricingTimeWindow[];
+  excluded_dates?: string[];
+  rates: ModelRates;
+}
+
+/** Default rates for a canonical model plus optional per-vendor overrides and time-of-day tiers. */
 export interface ModelPricing {
   default: ModelRates;
   vendors?: Record<string, ModelRates>;
+  time_tiers?: PricingTimeTier[];
 }
 
 /** Exact-alias entry for model normalization. Key is the cleaned raw model name. */
@@ -131,6 +155,8 @@ export interface IngestBatchResponse {
   inserted: number;
   deduplicated: number;
   rejected: IngestRejectedEvent[];
+  /** Events that already existed with a smaller usage snapshot and were upgraded (e.g. Claude Code content-block rows carrying partial output_tokens). Present only when > 0. */
+  corrected?: number;
 }
 
 /** Local vendor-map entry (stored in collector config only, never uploaded). */

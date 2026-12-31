@@ -83,10 +83,10 @@ describe('inferVendorContext built-in vendors', () => {
     expect(r.provider_type).toBe(type);
   });
 
-  it('provider hint wins over an unrecognized loopback endpoint but relays stay relay-custom', () => {
+  it('provider hint wins over an unrecognized loopback endpoint; magpie stays the local gateway', () => {
     expect(inferVendorContext({ providerHint: 'openrouter', endpointUrl: 'http://127.0.0.1:9999' }).provider_vendor).toBe('openrouter');
     const relay = inferVendorContext({ providerHint: 'magpie', endpointUrl: 'http://127.0.0.1:3425/v1' });
-    expect(relay).toMatchObject({ provider_vendor: 'relay-custom', provider_type: 'relay' });
+    expect(relay).toMatchObject({ provider_vendor: 'magpie', provider_type: 'local' });
   });
 
   it('loopback: known local inference servers vs generic local proxy', () => {
@@ -96,15 +96,56 @@ describe('inferVendorContext built-in vendors', () => {
     expect(inferVendorContext({ providerHint: 'lm-studio' })).toMatchObject({ provider_vendor: 'local-lmstudio', provider_type: 'local' });
   });
 
-  it('model prefix is used only when no hint or endpoint exists', () => {
+  it('built-in model prefix resolves aliases without a hint and never overrides loopback endpoints', () => {
     expect(inferVendorContext({ modelPrefix: 'openrouter' })).toMatchObject({ provider_vendor: 'openrouter', matched_by: 'model_prefix' });
-    expect(inferVendorContext({ modelPrefix: 'magpie' })).toMatchObject({ provider_vendor: 'relay-custom', provider_type: 'relay', matched_by: 'fallback' });
+    expect(inferVendorContext({ modelPrefix: 'magpie' })).toMatchObject({ provider_vendor: 'magpie', provider_type: 'local', matched_by: 'model_prefix' });
     expect(inferVendorContext({ modelPrefix: 'openrouter', endpointUrl: 'http://127.0.0.1:3425' }).provider_vendor).toBe('relay-custom');
+  });
+
+  it('recognizes official DeepSeek aliases and Bailian token-plan routing prefixes', () => {
+    expect(inferVendorContext({ providerHint: 'deepseek-official' })).toMatchObject({
+      provider_vendor: 'deepseek',
+      provider_type: 'official',
+      matched_by: 'provider_hint',
+    });
+    expect(inferVendorContext({ providerHint: 'deepseek-account' })).toMatchObject({
+      provider_vendor: 'deepseek',
+      provider_type: 'official',
+      matched_by: 'provider_hint',
+    });
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'bailian-token-plan' })).toMatchObject({
+      provider_vendor: 'bailian-token-plan',
+      provider_type: 'cloud_platform',
+      matched_by: 'model_prefix',
+    });
+    expect(inferVendorContext({ modelPrefix: 'bailian-token-plan', endpointUrl: 'http://127.0.0.1:3425/v1' }).provider_vendor).toBe('relay-custom');
   });
 
   it('unknown / empty input falls back to unknown', () => {
     expect(inferVendorContext({})).toMatchObject({ provider_vendor: 'unknown', provider_type: 'unknown' });
     expect(inferVendorContext()).toMatchObject({ provider_vendor: 'unknown', provider_type: 'unknown' });
+  });
+
+  it('attributes reseller relays, coding-plan platforms and gateway routes without mixing them with official APIs', () => {
+    // Third-party New API relay.
+    expect(inferVendorContext({ providerHint: 'd1' })).toMatchObject({ provider_vendor: 'd1', provider_type: 'relay', matched_by: 'provider_hint' });
+    expect(inferVendorContext({ providerHint: 'd1-gpt' })).toMatchObject({ provider_vendor: 'd1', provider_type: 'relay' });
+    // Same relay behind the Magpie local gateway resolves by routing prefix.
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'd1-gpt' })).toMatchObject({ provider_vendor: 'd1', provider_type: 'relay', matched_by: 'model_prefix' });
+    // Tencent WorkBuddy subscription credits (not Hy4 API billing).
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'workbuddy-ai' })).toMatchObject({ provider_vendor: 'workbuddy', provider_type: 'cloud_platform', matched_by: 'model_prefix' });
+    expect(inferVendorContext({ modelPrefix: 'workbuddy' })).toMatchObject({ provider_vendor: 'workbuddy', provider_type: 'cloud_platform' });
+    // OpenDesign Router aggregator.
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'opendesign-go' })).toMatchObject({ provider_vendor: 'opendesign-go', provider_type: 'aggregator' });
+    // Bailian Token Plan subscription is distinct from regular DashScope API billing.
+    expect(inferVendorContext({ modelPrefix: 'bailian-token-plan' })).toMatchObject({ provider_vendor: 'bailian-token-plan', provider_type: 'cloud_platform' });
+    expect(inferVendorContext({ modelPrefix: 'bailian' })).toMatchObject({ provider_vendor: 'alibaba', provider_type: 'cloud_platform' });
+    // OpenRouter connector key `op`: the hint names the aggregator, so model namespaces like minimax do not override it.
+    expect(inferVendorContext({ providerHint: 'op', modelPrefix: 'minimax' })).toMatchObject({ provider_vendor: 'openrouter', provider_type: 'aggregator', matched_by: 'provider_hint' });
+    // Magpie only stays a local gateway when the route itself is unknown.
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'stealth' })).toMatchObject({ provider_vendor: 'magpie', provider_type: 'local', matched_by: 'provider_hint' });
+    expect(inferVendorContext({ providerHint: 'llamacpp' })).toMatchObject({ provider_vendor: 'local-llamacpp', provider_type: 'local' });
+    expect(inferVendorContext({ providerHint: 'atria' })).toMatchObject({ provider_vendor: 'relay-custom', provider_type: 'relay' });
   });
 });
 
@@ -144,6 +185,30 @@ describe('vendor map (custom relays, local only)', () => {
     expect(JSON.stringify(r)).not.toContain('secret-path');
     expect(JSON.stringify(r)).not.toContain('token');
   });
+
+  it('prefers vendor-map evidence in host, routing prefix, then provider hint order', () => {
+    const vendorMap: VendorMapEntry[] = [
+      { alias: 'magpie', vendor: 'Magpie 网关', provider_type: 'relay' },
+      { alias: 'd1', vendor: 'D1', provider_type: 'relay' },
+      { alias: 'bailian-token-plan', vendor: '百炼 Token Plan', provider_type: 'cloud_platform' },
+      { host: 'gateway.example.test', vendor: '公司网关', provider_type: 'aggregator' },
+    ];
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'd1', vendorMap })).toMatchObject({
+      provider_vendor: 'D1',
+      provider_type: 'relay',
+      matched_by: 'vendor_map',
+    });
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'bailian-token-plan', vendorMap })).toMatchObject({
+      provider_vendor: '百炼 Token Plan',
+      provider_type: 'cloud_platform',
+    });
+    expect(inferVendorContext({ providerHint: 'magpie', modelPrefix: 'unmapped-route', vendorMap })).toMatchObject({
+      provider_vendor: 'Magpie 网关',
+    });
+    expect(
+      inferVendorContext({ providerHint: 'magpie', endpointUrl: 'https://gateway.example.test/v1', modelPrefix: 'd1', vendorMap }),
+    ).toMatchObject({ provider_vendor: '公司网关', provider_type: 'aggregator' });
+  });
 });
 
 describe('harness catalog', () => {
@@ -168,7 +233,8 @@ describe('harness catalog', () => {
   });
 
   it('extracts routing prefixes from raw models', () => {
-    expect(extractModelPrefix('custom_provider:magpie/workbuddy~minimax-m4')).toBe('magpie');
+    expect(extractModelPrefix('custom_provider:magpie/workbuddy~minimax-m4')).toBe('workbuddy');
+    expect(extractModelPrefix('magpie/bailian-token-plan/deepseek-v4.1-flash-1214')).toBe('bailian-token-plan');
     expect(extractModelPrefix('DeepSeek/deepseek-chat')).toBe('deepseek');
     expect(extractModelPrefix('claude-sonnet-4')).toBe('claude-sonnet-4');
     expect(extractModelPrefix('')).toBe('');

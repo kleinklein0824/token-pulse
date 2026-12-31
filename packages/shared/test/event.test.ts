@@ -109,7 +109,9 @@ describe('buildUsageEvent', () => {
     }));
     expect(codex.input_tokens).toBe(285);
     expect(codex.total_tokens).toBe(15146);
-    expect(codex.pricing_matched).toBe(false);
+    expect(codex.pricing_matched).toBe(true);
+    expect(codex.provider_vendor).toBe('d1');
+    expect(codex.provider_type).toBe('relay');
 
     const oc = buildUsageEvent(baseInput({
       harnessId: 'opencode',

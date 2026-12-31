@@ -93,6 +93,30 @@ describe('claude-code adapter', () => {
     expect(stateText).not.toContain(CANARY.relayHost);
     expect(stateText).not.toContain('ANTHROPIC_BASE_URL');
   });
+
+  it('collapses content-block rows of one message and keeps the complete final usage with the first timestamp', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    fx.buildClaudeSplitUsageFixture(ctx.home);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'claude-code' });
+    engine.close();
+    // 4 JSONL rows → 2 unique messages: msg_split (3 rows collapsed) and msg_single_zero.
+    expect(report.totals.enqueued).toBe(2);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const split = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'claude-code', 'msg_split'));
+    expect(split).toBeDefined();
+    expect(split!.input_tokens).toBe(20);
+    expect(split!.output_tokens).toBe(120);
+    expect(split!.cache_read_tokens).toBe(100);
+    expect(split!.cache_write_tokens).toBe(4);
+    expect(split!.total_tokens).toBe(244);
+    expect(split!.timestamp_utc).toBe('2026-01-15T10:00:05.000Z');
+    expect(split!.canonical_model).toBe('deepseek-flash');
+    // A lone zero-output record is still preserved (only duplicates with a larger snapshot are replaced).
+    const single = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'claude-code', 'msg_single_zero'));
+    expect(single?.total_tokens).toBe(12);
+  });
 });
 
 describe('codex adapter', () => {
@@ -295,6 +319,54 @@ describe('deepseek-harness (dsh) adapter', () => {
     expect(h?.degraded).toBe(true);
     expect(h?.warnings).toContain('session header missing');
   });
+
+  it('uses DSH routing prefixes and official provider hints for vendor attribution', async () => {
+    const ctx = makeTestContext({
+      platform: 'linux',
+      config: {
+        vendor_map: [
+          { alias: 'magpie', vendor: 'Magpie 网关', provider_type: 'relay' },
+          { alias: 'd1', vendor: 'D1', provider_type: 'relay' },
+          { alias: 'opendesign-go', vendor: 'OpenDesign Go', provider_type: 'aggregator' },
+        ],
+      },
+    });
+    const file = path.join(ctx.home, '.dsh', 'sessions', 'proj-route', 'session.v1.jsonl');
+    const message = (seq: number, id: string, model: string, provider: string) => ({
+      type: 'assistant/message',
+      time: `2026-01-15T10:00:0${seq}.000Z`,
+      seq,
+      data: {
+        turn: seq,
+        step: 1,
+        message: { id, role: 'assistant', content: [{ type: 'text', text: CANARY.response }], source: { model, provider } },
+        usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 },
+      },
+    });
+    writeJsonl(file, [
+      { type: 'session', version: 1, id: CANARY.session, cwd: CANARY.posixPath, time: '2026-01-15T10:00:00.000Z' },
+      message(1, 'msg_route_d1', 'd1/deepseek-v4.1-flash-1214', 'magpie'),
+      message(2, 'msg_route_od', 'opendesign-go/deepseek-v4.1-flash-1214', 'magpie'),
+      message(3, 'msg_route_official', 'deepseek-flash', 'deepseek-official'),
+      message(4, 'msg_route_gateway', 'unknown-route/some-model', 'magpie'),
+    ]);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'deepseek-harness' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(4);
+    const events = outboxPayloads(ctx.paths.statePath);
+    const d1 = findEvent(events, 'd1/deepseek-v4.1-flash-1214');
+    expect(d1.provider_vendor).toBe('D1');
+    expect(d1.provider_type).toBe('relay');
+    const od = findEvent(events, 'opendesign-go/deepseek-v4.1-flash-1214');
+    expect(od.provider_vendor).toBe('OpenDesign Go');
+    expect(od.provider_type).toBe('aggregator');
+    const official = findEvent(events, 'deepseek-flash');
+    expect(official.provider_vendor).toBe('deepseek');
+    expect(official.provider_type).toBe('official');
+    const gateway = findEvent(events, 'unknown-route/some-model');
+    expect(gateway.provider_vendor).toBe('Magpie 网关');
+  });
 });
 
 describe('opencode adapter', () => {
@@ -376,8 +448,8 @@ describe('minimax adapter', () => {
     expect(events).toHaveLength(3);
     const e1 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_1:turn-1:1'));
     expect(e1).toBeDefined();
-    expect(e1!.raw_model).toBe('MiniMax-M2');
-    expect(e1!.canonical_model).toBe('minimax-m2');
+    expect(e1!.raw_model).toBe('MiniMax-M4');
+    expect(e1!.canonical_model).toBe('minimax-m4');
     expect(e1!.provider_vendor).toBe('MyRelay');
     expect(e1!.provider_type).toBe('relay');
     expect(e1!.input_tokens).toBe(200);
@@ -386,7 +458,8 @@ describe('minimax adapter', () => {
     expect(e1!.cache_read_tokens).toBe(5);
     expect(e1!.cache_write_tokens).toBe(0);
     expect(e1!.total_tokens).toBe(235);
-    expect(e1!.estimated_cost_usd).toBe(0.000144);
+    // (200*0.80 + 30*3.10 + 5*0.05) / 1e6 * 1.5 multiplier = 0.000379875 → 0.00038
+    expect(e1!.estimated_cost_usd).toBe(0.00038);
     expect(e1!.harness_version).toBe('minimax-cli');
     expect(e1!.session_hash).toBe(saltedSha256(ctx.config.salt, 'session:ses_minimax_1'));
     expect(e1!.project_hash).toBe(saltedSha256(ctx.config.salt, 'project:unknown'));
@@ -397,7 +470,8 @@ describe('minimax adapter', () => {
     expect(e2!.input_tokens).toBe(300);
     expect(e2!.output_tokens).toBe(40);
     expect(e2!.total_tokens).toBe(340);
-    expect(e2!.estimated_cost_usd).toBe(0.000138);
+    // (300*0.80 + 40*3.10) / 1e6 = 0.000364
+    expect(e2!.estimated_cost_usd).toBe(0.000364);
     const e3 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_1:turn-3:3'));
     expect(e3).toBeDefined();
     expect(e3!.output_tokens).toBe(25);
@@ -406,13 +480,21 @@ describe('minimax adapter', () => {
     expect(e3!.provider_vendor).toBe('minimax');
     expect(events.some((e) => e.total_tokens === 1998)).toBe(false);
     fx.appendMiniMaxRow(ctx.home, { session_id: 'ses_minimax_1', turn_id: 'turn-4', model: 'builtin:minimax/MiniMax-M2', ts: FIXED_NOW + 1000, input: 50, output: 5 });
+    fx.appendMiniMaxRow(ctx.home, { session_id: 'ses_minimax_1', turn_id: 'turn-5', model: 'custom_provider:magpie/workbuddy~MiniMax-M4', ts: FIXED_NOW + 2000, input: 100, output: 10 });
     ctx.clock.now += 5000;
     const r2 = await engine.scanOnce({ harnessId: 'minimax' });
-    expect(r2.totals.enqueued).toBe(1);
+    expect(r2.totals.enqueued).toBe(2);
     engine.close();
     const all = outboxPayloads(ctx.paths.statePath);
-    expect(all).toHaveLength(4);
+    expect(all).toHaveLength(5);
     expect(all.some((ev) => ev.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_1:turn-4:5'))).toBe(true);
+    const magpie = all.find((ev) => ev.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_1:turn-5:6'));
+    expect(magpie).toBeDefined();
+    expect(magpie!.raw_model).toBe('MiniMax-M4');
+    expect(magpie!.canonical_model).toBe('minimax-m4');
+    expect(magpie!.provider_vendor).toBe('workbuddy');
+    expect(magpie!.provider_type).toBe('cloud_platform');
+    expect(magpie!.pricing_matched).toBe(true);
     const stateText = readStateText(ctx.paths.statePath);
     expect(stateText).not.toContain(CANARY.prompt);
     expect(stateText).not.toContain(CANARY.response);

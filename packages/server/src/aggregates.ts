@@ -3,7 +3,7 @@ import {
   cacheHitRate,
   effectiveCostPerMillion,
   inputOutputRatio,
-  resolveRates,
+  resolveRatesForTier,
   type Aggregates,
   type CatalogConfig,
   type HarnessModelUsage,
@@ -32,6 +32,7 @@ export interface GroupRow {
   reasoning_tokens: number;
   total_tokens: number;
   unclassified_tokens: number;
+  pricing_tier?: string | null;
   c_input: number;
   c_output: number;
   c_cache_read: number;
@@ -55,6 +56,7 @@ export const GROUP_BASE_SELECT = `
   SUM(CASE WHEN is_unclassified_breakdown = 1 THEN 0 ELSE output_tokens END) AS c_output,
   SUM(CASE WHEN is_unclassified_breakdown = 1 THEN 0 ELSE cache_read_tokens END) AS c_cache_read,
   SUM(CASE WHEN is_unclassified_breakdown = 1 THEN 0 ELSE cache_write_tokens END) AS c_cache_write,
+  pricing_tier AS pricing_tier,
   COUNT(*) AS event_count
 `;
 
@@ -75,12 +77,12 @@ export function queryGroups(sqlite: Database.Database, query: GroupQuery): Group
   return stmt.all(...(query.selectParams ?? []), ...query.whereParams) as GroupRow[];
 }
 
-/** Cost (unrounded) and pricing match flag for one (model, vendor) group under the current catalog. */
-export function groupCost(catalog: CatalogConfig, row: Pick<GroupRow, 'canonical_model' | 'provider_vendor' | 'c_input' | 'c_output' | 'c_cache_read' | 'c_cache_write' | 'unclassified_tokens'>): {
+/** Cost (unrounded) and pricing match flag for one (model, vendor, time tier) group under the current catalog. */
+export function groupCost(catalog: CatalogConfig, row: Pick<GroupRow, 'canonical_model' | 'provider_vendor' | 'c_input' | 'c_output' | 'c_cache_read' | 'c_cache_write' | 'unclassified_tokens' | 'pricing_tier'>): {
   cost: number;
   priced: boolean;
 } {
-  const resolved = resolveRates(catalog, row.canonical_model, row.provider_vendor);
+  const resolved = resolveRatesForTier(catalog, row.canonical_model, row.provider_vendor, row.pricing_tier ?? 'default');
   if (!resolved) return { cost: 0, priced: false };
   const r = resolved.rates;
   const usd =
@@ -187,7 +189,7 @@ export function aggregateForWhere(
   const rows = queryGroups(sqlite, {
     whereClause,
     whereParams,
-    groupBy: 'canonical_model, provider_vendor',
+    groupBy: 'canonical_model, provider_vendor, pricing_tier',
   });
   return aggregatesFromGroups(rows, catalog);
 }
@@ -332,21 +334,28 @@ export function buildModelVendors(
     list.push({ harness_id: hr.harness_id, tokens: hr.total_tokens });
     harnessesByVendor.set(hr.provider_vendor, list);
   }
-  const vendors: ModelVendorCell[] = rows
-    .map((row) => {
-      const agg = aggregatesFromGroups([row], catalog);
-      const costRaw = groupCost(catalog, row).cost;
+  const byVendor = new Map<string, GroupRow[]>();
+  for (const row of rows) {
+    const list = byVendor.get(row.provider_vendor);
+    if (list) list.push(row);
+    else byVendor.set(row.provider_vendor, [row]);
+  }
+  const vendors: ModelVendorCell[] = Array.from(byVendor.entries())
+    .map(([providerVendor, vendorRows]) => {
+      const first = vendorRows[0] as GroupRow;
+      const agg = aggregatesFromGroups(vendorRows, catalog);
+      const costRaw = vendorRows.reduce((sum, row) => sum + groupCost(catalog, row).cost, 0);
       const tokenShare = overall.total_tokens > 0 ? round6(agg.total_tokens / overall.total_tokens) : 0;
-      const harnessList = (harnessesByVendor.get(row.provider_vendor) ?? [])
+      const harnessList = (harnessesByVendor.get(providerVendor) ?? [])
         .slice()
         .sort((a, b) => b.tokens - a.tokens || a.harness_id.localeCompare(b.harness_id))
         .map((h) => h.harness_id);
       const cell: ModelVendorCell = {
-        provider_vendor: row.provider_vendor,
-        provider_type: (row.provider_type ?? 'unknown') as ModelVendorCell['provider_type'],
+        provider_vendor: providerVendor,
+        provider_type: (first.provider_type ?? 'unknown') as ModelVendorCell['provider_type'],
         ...agg,
         token_share: tokenShare,
-        effective_cost_per_mtok: effectiveCostPerMillion(costRaw, row.total_tokens),
+        effective_cost_per_mtok: effectiveCostPerMillion(costRaw, agg.total_tokens),
         harnesses: Array.from(new Set(harnessList)),
       };
       return cell;

@@ -204,6 +204,28 @@ docker compose restart token-pulse-server
 1. 上传新的 `tokenpulse-server-baota.zip`，解压覆盖到 `/www/wwwroot/token-pulse-server/`。**不要删除 `.env`**（脚本也会保留已有 `.env`，不会重新生成 Admin Key）。
 2. 执行 `bash deploy.sh` 重新构建并启动；数据在命名卷 `token-pulse-data` 中不受影响。
 
+### 更新到 2026-12-31 归因/官方定价版本后：重刷历史用量
+
+这个版本的 Server 在启动时会自动把**未修改过的旧默认 catalog**（`version=1`、`updated_at=2026-01-01T00:00:00.000Z`）升级为新的官方定价与归因目录；通过手机/API 编辑过的 catalog 会保留。已经入库的旧事件不会自动改厂商和金额，需要清空服务器用量事件并让每台电脑的 Collector 全量重扫：
+
+```bash
+cd /www/wwwroot/token-pulse-server
+bash deploy/baota/repair-history.sh          # 先备份再执行；重置为内置 catalog，并删除所有设备的 usage_events
+# 只针对一台设备：bash deploy/baota/repair-history.sh --device <device_id>
+# 保留当前 catalog 只删事件：bash deploy/baota/repair-history.sh --keep-catalog
+```
+
+脚本在容器内通过 `X-Admin-Key` 调用本机 Server（密钥不出现在命令行和日志），输出 `{catalog, devices, next_steps}`；设备、Token、审计日志都会保留，只删除 `usage_events`。**此操作不可恢复，建议先按上一节备份数据卷。**
+
+然后在**每台运行 Collector 的电脑**上执行（先更新本地代码并重新构建 `packages/collector`、`packages/shared`）：
+
+```bash
+token-pulse rescan --json
+# 等价：token-pulse daemon stop；删除 ~/.token-pulse/collector-state.sqlite*；token-pulse scan --once；token-pulse daemon start
+```
+
+`rescan` 会先停止正在运行的 daemon，清空本地游标与 outbox，重新扫描本机全部日志、按新规则归因并按官方目录计价后上传，最后自动重启 daemon。重扫完成前看板为空属正常；历史日志多的电脑（例如 Claude Code 数万条记录）首轮可能需要数十秒。
+
 ### 备份与恢复
 
 数据卷名已固定为 `token-pulse-data`（容器内 `/data/tokenpulse.sqlite` 及 WAL 文件）。最稳妥的备份方式是短暂停止写入后复制整个目录：
