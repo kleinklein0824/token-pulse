@@ -29,6 +29,8 @@ function parseArgs(argv: string[]): SeedOptions {
   const values = new Map<string, string>();
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string;
+    // Tolerate a bare `--` separator forwarded by package managers/scripts.
+    if (arg === '--') continue;
     if (arg === '--help' || arg === '-h') {
       console.log(USAGE);
       process.exit(0);
@@ -179,8 +181,10 @@ async function main(): Promise<void> {
       headers: adminHeaders,
       body: JSON.stringify({ kind: 'device', label: spec.label, device_name: spec.name }),
     });
-    if (!created.token_info.device_id) throw new Error('Device token creation did not return a device_id');
-    devices.push({ name: spec.name, platform: spec.platform, deviceId: created.token_info.device_id, token: created.token });
+    // Device tokens are bound on first use (heartbeat or ingest with X-Device-Id).
+    // Derive a stable 64-hex seed device id so every seeded event is deterministic.
+    const deviceId = created.token_info.device_id ?? sha256Hex('token-pulse-seed-device:' + spec.name);
+    devices.push({ name: spec.name, platform: spec.platform, deviceId, token: created.token });
   }
 
   let readToken = opts.readToken;
