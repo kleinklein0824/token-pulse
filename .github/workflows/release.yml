@@ -1,0 +1,138 @@
+name: Release
+
+# Triggered by version tags (v*): validates the Node workspace, builds the
+# unsigned IPA and the Baota server bundle, then publishes a GitHub Release.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build unsigned IPA
+    uses: ./.github/workflows/ios-ipa.yml
+
+  verify-node:
+    name: Verify Node workspace
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Test
+        run: pnpm run test
+
+  build-server-bundle:
+    name: Build Baota server bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build bundle
+        run: python3 scripts/build_baota_bundle.py
+
+      - name: Verify bundle contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f dist/tokenpulse-server-baota.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('dist/tokenpulse-server-baota.zip') as z:
+              names = z.namelist()
+              assert 'token-pulse-server/docker-compose.yml' in names
+              assert 'token-pulse-server/deploy.sh' in names
+              assert 'token-pulse-server/packages/server/src/local-pair.ts' in names
+              assert 'token-pulse-server/packages/collector/src/local-sync.ts' in names
+              print(f'bundle entries: {len(names)}')
+          PY
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tokenpulse-server-baota
+          path: dist/tokenpulse-server-baota.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-ipa, verify-node, build-server-bundle]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: TokenPulse-unsigned-ipa
+          path: release-assets/ipa
+
+      - name: Download server bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tokenpulse-server-baota
+          path: release-assets/server
+
+      - name: Assemble release assets and notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp release-assets/ipa/TokenPulse-unsigned.ipa "release-assets/TokenPulse-unsigned-${GITHUB_REF_NAME}.ipa"
+          cp release-assets/server/tokenpulse-server-baota.zip "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip"
+          if [ -f ".github/release-notes/${GITHUB_REF_NAME}.md" ]; then
+            cp ".github/release-notes/${GITHUB_REF_NAME}.md" release-notes.md
+          else
+            printf '## TokenPulse %s\n\nSee the commit history for changes.\n' "${GITHUB_REF_NAME}" > release-notes.md
+          fi
+          ls -lh release-assets
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              "release-assets/TokenPulse-unsigned-${GITHUB_REF_NAME}.ipa" \
+              "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "release-assets/TokenPulse-unsigned-${GITHUB_REF_NAME}.ipa" \
+              "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip" \
+              --title "TokenPulse ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi
