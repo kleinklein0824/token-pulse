@@ -43,6 +43,8 @@ token-pulse/
 │   └── server/                   # 云端服务：Hono + Drizzle + SQLite WAL、REST/SSE、seed-mock、Dockerfile
 ├── apps/
 │   └── ios_flutter/              # Flutter iOS 应用（4 Tab + 详情/矩阵页 + home_widget + WidgetKit 模板）
+├── deploy/baota/                 # 阿里云 + 宝塔面板一键部署包源文件（deploy.sh / create-token.sh / 指南 / Nginx 片段）
+├── scripts/                      # 运维脚本（如 build_baota_bundle.py 生成宝塔部署 zip）
 ├── .github/workflows/ios-ipa.yml # GitHub Actions：macOS runner 免费打无签名 IPA
 ├── docker-compose.yml            # 一键部署（SQLite WAL 命名卷 + healthcheck）
 ├── .env.example                  # 环境变量样例（无任何真实密钥）
@@ -152,7 +154,17 @@ Web 端 SSE 使用浏览器 `EventSource`，只读 Token 以 `?token=` 查询参
 
 在应用 **Settings & Devices** 页填入云端 URL 与 **Read Token**（使用 `flutter_secure_storage` 保存）。模拟器中访问宿主机服务可用 `http://127.0.0.1:8787`（iOS 模拟器与宿主机共享网络）；Android 模拟器或真机请使用局域网/公网 HTTPS 地址。更多说明见 [`apps/ios_flutter/README.md`](apps/ios_flutter/README.md) 与 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
 
+> **Flutter 应用只是只读看板，本身不扫描本机 Harness 日志。** `flutter run` 只是启动界面，必须连接一个 Server（本地或云端）才能看到数据；本地电脑的 Token 采集由 Collector 完成。**不买云服务器也能本地预览**：按上面步骤 2–4 在本机启动 Server 与 Collector，再用 `flutter run -d chrome` / `-d windows`，在 Settings 填 `http://127.0.0.1:8787` 与本地签发的 Read Token 即可看到本机实时用量。手机在外网查看时才需要部署云端（见下方「阿里云 + 宝塔面板部署」）。
+
 ## 云端部署（Docker Compose）
+
+**阿里云 + 宝塔面板用户**可以直接下载/构建一键部署包，按 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md) 上传 zip 后执行 `bash deploy.sh`；下文是通用的手动 `docker compose` 步骤与完整说明。
+
+```bash
+# 生成可直接上传宝塔 /www/wwwroot/ 解压的部署包：dist/tokenpulse-server-baota.zip
+python scripts/build_baota_bundle.py
+# 若 `python` 不可用，可换成 `python3` 或任意 Python 3 解释器
+```
 
 ```bash
 cp .env.example .env
@@ -198,10 +210,12 @@ docker compose start token-pulse-server
 
 ### 阿里云 + 宝塔面板部署（HTTPS 反代 + SSE）
 
+推荐使用一键部署包（详见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)）：把 `dist/tokenpulse-server-baota.zip` 上传到宝塔 `/www/wwwroot/` 并解压，进入 `token-pulse-server/` 执行 `bash deploy.sh`（自动生成 `.env` 与 Admin Key、构建并启动、等待健康检查），再用 `bash create-token.sh device|read ...` 签发 Token。脚本只负责启动后端；建站、HTTPS 与 SSE 反代配置按以下步骤完成：
+
 1. **安全组/防火墙**：只放行 `80` 与 `443`；`8787` 只绑定 `127.0.0.1`，不要对公网开放。
-2. **安装 Docker**：宝塔面板安装 Docker 管理器；或按官方文档安装 Docker Engine + Compose 插件。
-3. **部署代码**：把仓库放到例如 `/www/wwwroot/token-pulse`，创建 `.env` 并填写 `TOKEN_PULSE_ADMIN_KEY`，在该目录执行 `docker compose up -d --build`。
-4. **建站与反代**：宝塔新建站点 `pulse.example.com`（换成你的域名），申请 Let's Encrypt 证书并开启强制 HTTPS；在站点设置的「配置文件」中加入下面的反代配置（或使用「反向代理」功能后按此修改 SSE 段）：
+2. **安装 Docker**：宝塔面板安装 Docker 管理器（含 Compose 插件）；或按官方文档安装 Docker Engine + Compose 插件。
+3. **部署代码**：一键脚本方式见上；手动方式是把仓库放到例如 `/www/wwwroot/token-pulse`，创建 `.env` 并填写 `TOKEN_PULSE_ADMIN_KEY`，在该目录执行 `docker compose up -d --build`。
+4. **建站与反代**：宝塔新建站点 `pulse.example.com`（换成你的域名），申请 Let's Encrypt 证书并开启强制 HTTPS；在站点设置的「配置文件」中加入下面的反代配置（或使用「反向代理」功能后按此修改 SSE 段）；不要在同一个站点同时使用「反向代理 /」规则和这段配置，避免重复 `location /`：
 
 ```nginx
 location /api/v1/stream/live {

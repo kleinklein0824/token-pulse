@@ -5,6 +5,7 @@
 .tmp-*
 **/node_modules
 **/dist
+**/.dsh-grammar
 **/.dart_tool
 **/build
 apps

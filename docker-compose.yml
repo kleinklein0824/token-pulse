@@ -35,5 +35,5 @@ services:
 
 volumes:
   token-pulse-data:
+    name: token-pulse-data
     driver: local
-
