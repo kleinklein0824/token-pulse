@@ -10,6 +10,8 @@
 
 完整架构、数据契约、归一化规则、定价表与安全清单见 [`docs/DESIGN.md`](docs/DESIGN.md)。
 
+**日常运行、令牌保存（每个客户端只填一次）、电脑/iPhone 启动方式与排障**见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+
 ## Token 数据来源：来自 Harness，不来自厂商 API
 
 这是本项目最容易被误解的一点：**TokenPulse 的 token 数字来自本机 Harness 自己写下的计量记录，不会为了拿 token 数据去访问任何模型厂商**。模型厂商在整条链路里只是记录上的一个归因标签（`provider_vendor`），不是数据源。

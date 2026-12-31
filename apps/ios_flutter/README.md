@@ -3,6 +3,8 @@
 TokenPulse 的 iOS 客户端：一个面向个人开发者的 AI Token 计量仪表盘，读取 Phase 1 云端聚合服务的只读 API，展示今日用量、24 小时趋势、年度热力图、Harness 排行、模型 × 厂商对比矩阵，并支持在线编辑厂商别名与自定义模型单价、管理开发机设备，以及把今日快照推送到主屏幕 WidgetKit 小组件。
 
 > 设计文档：仓库 `docs/DESIGN.md` §9（API 契约）与 §13（Flutter iOS 与 WidgetKit 契约）；JSON 字段与 `packages/shared/src/api.ts` / `types.ts` 完全对齐（snake_case，客户端不做字段重命名）。
+>
+> 日常启动、Read Token 保存位置与排障见 [`docs/RUNBOOK.md`](../../docs/RUNBOOK.md)。
 
 ## 功能概览
 
