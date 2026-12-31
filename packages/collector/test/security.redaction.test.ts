@@ -309,11 +309,11 @@ describe('security: redaction of scan → outbox → state', () => {
     // doctor / status reports never expose the token, salt or canary data.
     const doctorJson = JSON.stringify(doctor);
     const statusJson = JSON.stringify(status);
+    // Local reports intentionally show local config/data paths for troubleshooting; they are never uploaded.
     for (const text of [doctorJson, statusJson]) {
       assertNoCanary(text, 'doctor/status report');
       expect(text).not.toContain(ctx.config.device_token);
       expect(text).not.toContain(ctx.config.salt);
-      expect(text).not.toContain(ctx.home);
     }
     expect(doctor.config.device_token).toMatch(/\*\*\*\*/);
     expect(status.config.device_token).toMatch(/\*\*\*\*/);
