@@ -215,6 +215,7 @@ docker compose start token-pulse-server
 1. **安全组/防火墙**：只放行 `80` 与 `443`；`8787` 只绑定 `127.0.0.1`，不要对公网开放。
 2. **安装 Docker**：宝塔面板安装 Docker 管理器（含 Compose 插件）；或按官方文档安装 Docker Engine + Compose 插件。
 3. **部署代码**：一键脚本方式见上；手动方式是把仓库放到例如 `/www/wwwroot/token-pulse`，创建 `.env` 并填写 `TOKEN_PULSE_ADMIN_KEY`，在该目录执行 `docker compose up -d --build`。
+   - 中国大陆服务器构建时会默认使用 `APT_MIRROR=mirrors.aliyun.com` 与 `NPM_REGISTRY=https://registry.npmmirror.com` 加速 Debian 软件包和 npm 依赖（见 `docker-compose.yml` 构建参数与 `.env.example`）；需要官方源或别的镜像时在 `.env` 覆盖这两个变量即可。
 4. **建站与反代**：宝塔新建站点 `pulse.example.com`（换成你的域名），申请 Let's Encrypt 证书并开启强制 HTTPS；在站点设置的「配置文件」中加入下面的反代配置（或使用「反向代理」功能后按此修改 SSE 段）；不要在同一个站点同时使用「反向代理 /」规则和这段配置，避免重复 `location /`：
 
 ```nginx

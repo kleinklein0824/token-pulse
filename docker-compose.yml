@@ -5,6 +5,10 @@ services:
     build:
       context: .
       dockerfile: packages/server/Dockerfile
+      args:
+        # Mainland China defaults; override APT_MIRROR / NPM_REGISTRY in .env to use other mirrors.
+        APT_MIRROR: "${APT_MIRROR:-mirrors.aliyun.com}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
     image: token-pulse-server:local
     container_name: token-pulse-server
     restart: unless-stopped

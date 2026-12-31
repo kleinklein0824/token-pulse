@@ -244,8 +244,12 @@ docker compose start token-pulse-server
 **Q1：`docker compose version` 报错或找不到命令？**
 先在宝塔「软件商店」安装/更新 Docker 管理器，并安装 Compose 插件；或按 Docker 官方文档安装 `docker-compose-plugin`。如果面板只带旧版 `docker-compose`，本包脚本也兼容（`docker-compose` 命令）。都没有时可用第 10 节 Node 直装。
 
-**Q2：`bash deploy.sh` 卡在拉取镜像 / `apt-get` / `pnpm install` 很久或失败？**
-这是服务器访问 Docker Hub、Debian 源或 npm 的网络问题。可以先在宝塔 Docker 设置里配置镜像加速（或参考云厂商文档配置 `/etc/docker/daemon.json` 后 `systemctl restart docker`），再重新执行 `bash deploy.sh`。查看日志：`docker compose build --progress=plain` 或 `docker compose logs --tail=100`。如果服务器访问外网受限严重，可直接用第 10 节 Node 直装，并配置 npm 国内镜像（如 `pnpm install --registry=https://registry.npmmirror.com`）。
+**Q2：`bash deploy.sh` 卡在 `apt-get` / `pnpm install` 很久，或构建失败？**
+- **卡在 `apt-get` 下载 `python3 make g++` 等**：通常是服务器访问 `deb.debian.org` 太慢（不是卡死，但可能要几十分钟）。当前版本部署包的 Docker 构建已默认使用阿里云 Debian 软件源（`mirrors.aliyun.com`）与 npmmirror（`https://registry.npmmirror.com`），无需改 `.env`。如果你正在用旧包构建到这一步：在宝塔终端里按一次 `Ctrl+C` 中止，把新版 `tokenpulse-server-baota.zip` 重新上传并解压覆盖（**保留 `.env`**），再执行 `bash deploy.sh`。
+- 若使用其他网络环境，可以在 `.env` 中显式设置 `APT_MIRROR=mirrors.aliyun.com`、`NPM_REGISTRY=https://registry.npmmirror.com`（或换成你需要的源）后重试。若 npm 镜像暂时缺少某个新版本包，把 `NPM_REGISTRY` 改为 `https://registry.npmjs.org`。
+- **卡在拉取 `node:22-bookworm-slim` 基础镜像**：这是 Docker Hub 的问题，请在宝塔 Docker 设置里配置镜像加速（或修改 `/etc/docker/daemon.json` 后重启 Docker），再重新执行 `bash deploy.sh`。
+- 查看详细构建日志：`docker compose build --progress=plain`；查看运行日志：`docker compose logs --tail=100 token-pulse-server`。
+- 如果服务器访问外网受限严重，也可以直接使用第 10 节 Node 直装方案。
 
 **Q3：浏览器打开 `https://pulse.example.com/health` 返回 502 / 504？**
 后端容器没起来或端口不一致。服务器上执行：`docker compose ps`（看 State/Health）、`docker compose logs --tail=100 token-pulse-server`、`curl http://127.0.0.1:8787/health`。如果改了 `.env` 里的 `TOKEN_PULSE_PORT`，Nginx 片段里的 `proxy_pass http://127.0.0.1:8787` 也要同步改。
