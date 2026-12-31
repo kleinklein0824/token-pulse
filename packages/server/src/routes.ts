@@ -187,6 +187,20 @@ export function knownMethodsForPath(path: string): string[] {
   return Array.from(methods);
 }
 
+/**
+ * Match a browser Origin against one configured CORS pattern.
+ * Exact origins match literally; a pattern ending with `:*` matches the same
+ * scheme + host on any numeric port (for example `http://localhost:*` lets a
+ * local Flutter dev server run on a random localhost port).
+ */
+export function matchesOriginPattern(pattern: string, origin: string): boolean {
+  if (!pattern.endsWith(':*')) return pattern === origin;
+  const prefix = pattern.slice(0, -2);
+  if (!origin.startsWith(`${prefix}:`)) return false;
+  const port = origin.slice(prefix.length + 1);
+  return /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535;
+}
+
 export function registerRoutes(app: Hono, deps: RouteDeps): void {
   const authDeps = toAuthDeps(deps);
 
@@ -195,12 +209,16 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       .split(',')
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
+    const isAllowedOrigin = (origin: string): boolean => {
+      if (allowed.includes('*') || allowed.includes(origin)) return true;
+      return allowed.some((pattern) => matchesOriginPattern(pattern, origin));
+    };
     app.use(
       '*',
       cors({
         origin: (origin: string) => {
           if (allowed.includes('*')) return '*';
-          return allowed.includes(origin) ? origin : undefined;
+          return isAllowedOrigin(origin) ? origin : undefined;
         },
         allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
         allowHeaders: [

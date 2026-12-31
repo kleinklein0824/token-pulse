@@ -193,7 +193,7 @@ node packages/collector/dist/cli.js daemon stop
 cd apps/ios_flutter
 flutter pub get
 flutter devices            # 查看可用设备：chrome / edge / windows / iPhone 模拟器 …
-flutter run -d chrome      # Web（Chrome）；Edge 用 -d edge
+flutter run -d chrome      # 仅临时预览（随机端口 + 临时浏览器配置）；日常请用下方 VS Code 配置
 flutter run -d windows     # Windows 桌面本地预览（无需 macOS）
 flutter run -d <iphone-id> # iOS 模拟器 / 真机（需 macOS + Xcode）
 ```
@@ -202,18 +202,18 @@ flutter run -d <iphone-id> # iOS 模拟器 / 真机（需 macOS + Xcode）
 
 | 配置 | 行为 |
 | --- | --- |
-| `TokenPulse · Chrome (Web)` | 固定端口 5273 启动 Chrome，便于配置服务端 CORS |
-| `TokenPulse · Edge (Web)` | 固定端口 5273 启动 Edge |
+| `TokenPulse · Chrome (Web)` | 固定端口 5273 启动 Chrome，并把浏览器配置持久化到 `.dart_tool/tp-chrome-profile`（令牌只填一次） |
+| `TokenPulse · Edge (Web)` | 固定端口 5273 启动 Edge，配置持久化到 `.dart_tool/tp-edge-profile` |
 | `TokenPulse · Windows 桌面` | 启动 Windows 桌面本地预览 |
 | `TokenPulse · 设备选择器（iPhone 模拟器 / 其他浏览器）` | 不锁定设备，使用状态栏当前选中的设备（先在底栏点选 iPhone 模拟器 / Chrome / Edge） |
 
-直接按 F5 而不选配置会沿用上次设备；请使用上表的具名配置。若看不到配置，请确认已安装 VSCode 的 **Flutter**（Dart-Code）扩展并重新加载窗口。Web 生产构建：`flutter build web --release`（输出 `build/web`，可托管到任意 HTTPS 静态站点）。
+直接按 F5 而不选配置会沿用上次设备；请使用上表的具名配置。Chrome/Edge 配置用 `--web-browser-flag=--user-data-dir=${workspaceFolder}/...` 把浏览器配置持久化到 `.dart_tool/`（必须是绝对路径，相对路径会导致 Chrome 启动失败）；直接运行 `flutter run -d chrome` 则使用随机端口 + 临时浏览器配置，既会因来源不在 `CORS_ORIGIN` 而报「无法连接服务器」，也会在关闭窗口后丢失令牌。若看不到配置，请确认已安装 VSCode 的 **Flutter**（Dart-Code）扩展并重新加载窗口。Web 生产构建：`flutter build web --release`（输出 `build/web`，可托管到任意 HTTPS 静态站点）。
 
-**Web 联调需要服务端允许跨域**：iOS / Windows 原生客户端不走浏览器 CORS，默认 `CORS_ORIGIN` 留空即可；浏览器访问时必须在服务端环境（本地 `.env` 或 Docker Compose 环境）设置 `CORS_ORIGIN`（多个来源用逗号分隔）并重启服务端：
+**Web 联调需要服务端允许跨域**：iOS / Windows 原生客户端不走浏览器 CORS，默认 `CORS_ORIGIN` 留空即可；浏览器访问时必须在服务端环境（本地 `.env` 或 Docker Compose 环境）设置 `CORS_ORIGIN`（多个来源用逗号分隔）并重启服务端。除了精确来源，还支持 `http://localhost:*` 形式的端口通配（匹配同一 scheme + host 的任意 1–65535 端口，便于本地 `flutter run` 使用随机端口）：
 
 ```bash
 # 本地开发（仅本机使用可放宽为 *；生产请写明确的 Web 来源）
-CORS_ORIGIN=http://localhost:5273,http://127.0.0.1:5273
+CORS_ORIGIN=http://localhost:5273,http://localhost:*
 # 通过 HTTPS 域名托管 Web 站点时：
 # CORS_ORIGIN=https://pulse.example.com
 ```

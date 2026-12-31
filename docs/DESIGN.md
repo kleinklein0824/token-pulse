@@ -951,7 +951,7 @@ Drizzle schema 与上述表一一对应（`usageEvents`、`devices`、`apiTokens
   错误码：`unauthorized`(401)、`forbidden`(403)、`not_found`(404)、`method_not_allowed`(405)、`conflict`(409)、`payload_too_large`(413)、`validation_error`(422)、`rate_limited`(429)、`internal_error`(500)。
 - **压缩**：`POST /ingest/batch` 支持 `Content-Encoding: gzip`（解压后上限 8 MiB，超限 413 `payload_too_large`）。
 - **批量上限**：单次 ≤ `MAX_INGEST_BATCH_EVENTS`（1000）条事件，超限 422 `validation_error`，`details` 标注 `max_batch_size`。
-- **CORS**：默认关闭；环境变量 `CORS_ORIGIN` 配置白名单后生效（`GET,POST,PUT,DELETE,OPTIONS`；`Authorization,X-Admin-Key,Content-Type,Content-Encoding`）。
+- **CORS**：默认关闭；环境变量 `CORS_ORIGIN` 配置白名单后生效（`GET,POST,PUT,DELETE,OPTIONS`；允许请求头 `Authorization,X-Admin-Key,Content-Type,Content-Encoding,X-Device-Id,If-Match,If-None-Match`，暴露 `ETag`）。来源支持精确匹配、`*`（任意来源），以及 `:<端口>` 通配模式 `http://localhost:*`（同一 scheme + host，任意 1–65535 端口），用于兼容 Flutter 本地 Web 调试的随机端口。
 - **健康检查**：`GET /health` → `{ "ok": true, "name": "token-pulse", "version": "0.x.y", "time": "..." }`。
 - **请求体大小**：非 ingest 端点 1 MiB。
 

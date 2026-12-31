@@ -48,17 +48,17 @@ flutter build ios --no-codesign   # 仅验证 Dart 侧 iOS 构建，不含 Widge
 
 | 配置 | 行为 |
 | --- | --- |
-| `TokenPulse · Chrome (Web)` | 固定端口 5273 启动 Chrome（`deviceId: chrome` + `toolArgs: ["--web-port", "5273"]`） |
-| `TokenPulse · Edge (Web)` | 固定端口 5273 启动 Edge |
+| `TokenPulse · Chrome (Web)` | 固定端口 5273 启动 Chrome，`--web-browser-flag=--user-data-dir=${workspaceFolder}/.dart_tool/tp-chrome-profile` 持久化浏览器配置（令牌只填一次） |
+| `TokenPulse · Edge (Web)` | 固定端口 5273 启动 Edge，配置目录 `.dart_tool/tp-edge-profile` |
 | `TokenPulse · Windows 桌面` | 启动 Windows 桌面本地预览 |
 | `TokenPulse · 设备选择器（iPhone 模拟器 / 其他浏览器）` | 不锁定设备，使用状态栏当前选中的设备 |
 
-根目录的配置带 `"cwd": "apps/ios_flutter"`，因此无需手动切换工作目录；若用 VSCode 直接打开 `apps/ios_flutter`，使用该目录下的配置即可。首次使用若看不到配置，请确认已安装 **Flutter / Dart-Code** 扩展并重新加载窗口。固定端口 5273 便于配置服务端 CORS。
+根目录的配置带 `"cwd": "apps/ios_flutter"`，因此无需手动切换工作目录；若用 VSCode 直接打开 `apps/ios_flutter`，使用该目录下的配置即可。首次使用若看不到配置，请确认已安装 **Flutter / Dart-Code** 扩展并重新加载窗口。固定端口 5273 便于配置服务端 CORS；持久化浏览器配置目录必须是绝对路径（使用 `${workspaceFolder}` 变量解析，相对路径会导致 Chrome 启动失败）。直接执行 `flutter run -d chrome` 会使用随机端口和临时浏览器配置：页面来源不在旧服务端 `CORS_ORIGIN`（`http://localhost:5273`）内会显示「无法连接服务器」，且关闭窗口后令牌丢失。
 
 ### Web 版（Chrome / Edge）
 
 - 首次在浏览器中打开后，进入 **设置与设备 → 云端连接**，云端地址填服务端地址（例如 `http://127.0.0.1:8787`，会自动补全 `/api/v1`），Read Token 粘贴只读 Token 并保存。Web 端配置存储使用 `flutter_secure_storage` 的 Web 实现（浏览器 WebCrypto / 本地存储）。
-- **服务端必须允许跨域**：启动服务端时设置 `CORS_ORIGIN`，例如本地开发用 `CORS_ORIGIN=http://localhost:5273,http://127.0.0.1:5273`（仅本机可临时用 `*`）；生产环境写明确的 HTTPS 来源并重启服务端。未配置时浏览器会拦截请求，界面提示网络错误。
+- **服务端必须允许跨域**：启动服务端时设置 `CORS_ORIGIN`，例如本地开发用 `CORS_ORIGIN=http://localhost:5273,http://localhost:*`（`http://localhost:*` 放行本机任意端口，兼容随机端口调试；仅本机可临时用 `*`）；生产环境写明确的 HTTPS 来源并重启服务端。未配置或当前页面来源不在白名单时，浏览器会拦截请求，Web 端显示「无法连接服务器」（并提示检查 CORS 与 5273）。
 - Web 端 SSE 通过浏览器 `EventSource` 连接 `GET /api/v1/stream/live?token=<read_token>`；`EventSource` 不能自定义请求头且无法区分 401，鉴权失败会以连接错误呈现并自动退避重连。请通过 HTTPS 提供页面并避免代理日志记录查询串。
 - 界面可直接在 Chrome 设备工具栏切换到手机视口预览；桌面宽屏下内容自动居中。浏览器标签页标题、favicon 与 PWA manifest 使用 TokenPulse 品牌图标（黑曜底 + 霓虹粉脉冲折线），启动时显示品牌加载遮罩直至 Flutter 首帧绘制完成。
 - 品牌图标由 `tool/generate_brand_icons.py`（Pillow + numpy）生成，产出 `web/favicon.png`、`web/icons/*`、iOS `AppIcon.appiconset/Icon-App-*.png` 与 `windows/runner/resources/app_icon.ico`；重新生成后无需手改配置。

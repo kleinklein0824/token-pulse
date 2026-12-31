@@ -563,6 +563,32 @@ describe('CORS, method handling and body limits', () => {
     const h1 = await plain.fetch('/health', { headers: { Origin: 'http://allowed.example' } });
     expect(h1.headers.get('access-control-allow-origin')).toBeNull();
   });
+  it('supports localhost any-port patterns and wildcard origins', async () => {
+    const h = newHarness({ config: { corsOrigin: 'http://localhost:5273, http://localhost:*' } });
+    const randomPort = await h.fetch('/health', { headers: { Origin: 'http://localhost:30845' } });
+    expect(randomPort.headers.get('access-control-allow-origin')).toBe('http://localhost:30845');
+    const fixed = await h.fetch('/health', { headers: { Origin: 'http://localhost:5273' } });
+    expect(fixed.headers.get('access-control-allow-origin')).toBe('http://localhost:5273');
+    const lookalike = await h.fetch('/health', { headers: { Origin: 'http://localhost.evil.example:30845' } });
+    expect(lookalike.headers.get('access-control-allow-origin')).toBeNull();
+    const nonNumeric = await h.fetch('/health', { headers: { Origin: 'http://localhost:abc' } });
+    expect(nonNumeric.headers.get('access-control-allow-origin')).toBeNull();
+    const portRange = await h.fetch('/health', { headers: { Origin: 'http://localhost:70000' } });
+    expect(portRange.headers.get('access-control-allow-origin')).toBeNull();
+    const sec = await h.fetch('/api/v1/summary', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:30845',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization',
+      },
+    });
+    expect(sec.status).toBe(204);
+    expect(sec.headers.get('access-control-allow-origin')).toBe('http://localhost:30845');
+    const any = newHarness({ config: { corsOrigin: '*' } });
+    const star = await any.fetch('/health', { headers: { Origin: 'https://viewer.example' } });
+    expect(star.headers.get('access-control-allow-origin')).toBe('*');
+  });
   it('returns 405 with Allow for known paths and 404 otherwise', async () => {
     const h = newHarness();
     const post = await h.json<{ error: { code: string } }>('/api/v1/summary', { method: 'POST', headers: h.adminHeaders, body: '{}' });

@@ -17,3 +17,5 @@ apps/ios_flutter/build/
 apps/ios_flutter/.dart_tool/
 .tmp-*/
 .prompt-*.md
+local-secrets/
+在服务器上签发 Token.md

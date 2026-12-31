@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'io_errors.dart';
 
@@ -43,6 +44,9 @@ class ApiException implements Exception {
       case ApiErrorKind.timeout:
         return '请求超时（15 秒），请检查网络或服务器地址';
       case ApiErrorKind.network:
+        if (kIsWeb) {
+          return '无法连接服务器：请确认云端可访问，且当前页面来源已被服务端 CORS 放行（本地开发请用 http://localhost:5273 启动）';
+        }
         return '无法连接服务器，请检查网络或服务器地址';
       case ApiErrorKind.configuration:
         return message;

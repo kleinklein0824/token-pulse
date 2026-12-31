@@ -154,7 +154,8 @@ curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"
   ```bash
   cd /www/wwwroot/token-pulse-server
   # 编辑 .env，把 CORS_ORIGIN= 改成（多个来源用英文逗号分隔，不要带末尾斜杠）：
-  # CORS_ORIGIN=https://web.example.com,http://localhost:5273
+# CORS_ORIGIN=https://web.example.com,http://localhost:5273
+# 也支持 http://localhost:* 放行本机任意端口（兼容 Flutter 随机端口调试；需重新 bash deploy.sh 生效）
   docker compose up -d   # 只重建配置，不需要 --build
   ```
 

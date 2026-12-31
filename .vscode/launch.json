@@ -10,7 +10,8 @@
       "deviceId": "chrome",
       "toolArgs": [
         "--web-port",
-        "5273"
+        "5273",
+        "--web-browser-flag=--user-data-dir=${workspaceFolder}/apps/ios_flutter/.dart_tool/tp-chrome-profile"
       ]
     },
     {
@@ -22,7 +23,8 @@
       "deviceId": "edge",
       "toolArgs": [
         "--web-port",
-        "5273"
+        "5273",
+        "--web-browser-flag=--user-data-dir=${workspaceFolder}/apps/ios_flutter/.dart_tool/tp-edge-profile"
       ]
     },
     {

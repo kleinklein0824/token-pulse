@@ -13,13 +13,13 @@ App 通过 `flutter_secure_storage` 保存「云端服务地址」和「Read Tok
 | --- | --- | --- | --- |
 | **Windows 桌面**（`flutter run -d windows`） | 系统安全存储（Windows 上由 DPAPI 加密的本机凭据文件） | 保留，无需重填 | 点了「清除配置」；换了 Windows 用户或重装系统 |
 | **iOS 真机 / 模拟器** | iOS Keychain（`first_unlock_this_device`） | 杀掉 App、重启手机都保留；同一 Bundle ID 覆盖安装通常也保留 | 点了「清除配置」；卸载导致系统清掉 Keychain；换 Bundle ID 或换设备 |
-| **Chrome / Edge 本地 Web**（`http://localhost:5273`） | 浏览器中**该来源**（协议 + 主机 + 端口）下的 WebCrypto 加密本地存储 | 固定 5273 端口时保留，刷新页面/重新 `flutter run` 都不用重填 | 换了端口（随机端口）、换成 `127.0.0.1` 打开、无痕窗口、清除站点数据 |
+| **Chrome / Edge 本地 Web**（`http://localhost:5273`） | 浏览器中**该来源**（协议 + 主机 + 端口）下的 WebCrypto 加密本地存储 | 用 VS Code 具名配置启动时保留（固定 5273 + 独立持久化浏览器配置目录 `.dart_tool/tp-chrome-profile` / `tp-edge-profile`），再次 F5 不用重填 | 换了端口（随机端口）、换成 `127.0.0.1` 打开、直接执行 `flutter run -d chrome`（临时浏览器配置，关掉即丢）、`flutter clean` 删除 `.dart_tool`、清除站点数据 |
 | **浏览器访问已部署的 Web 域名** | 同上，按域名保存 | 保留，无需重填 | 换域名 / 清除站点数据 / 换浏览器 |
 
 需要记住的三点：
 
 1. **每个客户端各存一份**：电脑浏览器 + Windows 桌面 + iPhone = 共 3 份，各自填一次；它们之间不会自动同步。可以用同一个 Read Token，也可以每个客户端单独签发一个（方便单独吊销）。
-2. **Web 端按来源隔离**：`http://localhost:5273`、`http://127.0.0.1:5273`、`http://localhost:54321` 在浏览器眼里是三个不同的站点，令牌不共享。因此本仓库的 VS Code 启动配置固定用 `--web-port 5273`，请始终用它启动。
+2. **Web 端按来源隔离**：`http://localhost:5273`、`http://127.0.0.1:5273`、`http://localhost:54321` 在浏览器眼里是三个不同的站点，令牌不共享。因此本仓库的 VS Code 启动配置固定用 `--web-port 5273`，并通过 `--web-browser-flag=--user-data-dir=<绝对路径>` 把浏览器配置放进项目 `.dart_tool/` 下持久化；请始终用它启动。直接执行 `flutter run -d chrome` 会使用临时浏览器配置（`Temp\flutter_tools.*`），每次启动都是全新站点存储，且随机端口会被云端 CORS 拦截。
 3. **令牌不会自动过期**：只有被吊销/删除后才失效。每次填完点 **「保存并校验」**，看到「连接校验成功，配置已保存」和绿色「连接正常」即完成；以后启动 App 直接看数据即可。
 
 ---
@@ -43,10 +43,10 @@ curl -s https://<你的域名>/health           # 期望 {"ok":true,...}
 - 如果浏览器要访问本地开发 Web（`http://localhost:5273`），确认 `.env` 中包含：
 
   ```dotenv
-  CORS_ORIGIN=http://localhost:5273
+  CORS_ORIGIN=http://localhost:5273,http://localhost:*
   ```
 
-  修改后重新 `bash deploy.sh` 生效。iOS 与 Windows 原生客户端不走 CORS，无需此项。
+  修改后重新 `bash deploy.sh` 生效。`http://localhost:*` 表示放行 `localhost` 任意端口（可选，兼容随机端口的本地调试；当前线上 `.env` 若只有 `http://localhost:5273` 也能正常用 VS Code 配置）。iOS 与 Windows 原生客户端不走 CORS，无需此项。
 - Nginx 需按 `deploy/baota/nginx-baota-snippet.conf` 配置（SSE 关闭缓冲、访问日志不记录 `?token=`）。
 
 ### 2.2 签发令牌（在服务器部署目录执行）
@@ -85,11 +85,11 @@ node packages/collector/dist/cli.js status
 
 1. 用 VS Code 打开仓库根目录 `E:\AI Token 计量系统`（或 `apps/ios_flutter`）。
 2. 左侧「运行和调试」下拉选择具名配置，按 F5：
-   - **`TokenPulse · Chrome (Web)`**：固定端口 5273 启动 Chrome（保持 `http://localhost:5273` 这个来源不变，令牌只填一次）。
-   - **`TokenPulse · Edge (Web)`**：同上，使用 Edge。
+   - **`TokenPulse · Chrome (Web)`**：固定端口 5273 启动 Chrome，并使用持久化浏览器配置目录 `.dart_tool/tp-chrome-profile`（保持来源与站点存储不变，令牌只填一次）。
+   - **`TokenPulse · Edge (Web)`**：同上，使用 Edge（配置目录 `.dart_tool/tp-edge-profile`）。
    - **`TokenPulse · Windows 桌面`**：原生桌面窗口，令牌存系统安全存储。
    - **`TokenPulse · 设备选择器（iPhone 模拟器 / 其他浏览器）`**：使用状态栏当前选中的设备。
-3. 不要直接按 F5 不选配置，也不要使用其他端口启动 Chrome。
+3. 不要直接按 F5 不选配置，不要在终端直接执行不带参数的 `flutter run`，也不要使用其他端口启动 Chrome（随机端口 + 临时浏览器配置会同时导致「无法连接服务器」和每次重填令牌）。
 
 ### 3.2 命令行启动（需要手动时）
 
@@ -98,13 +98,16 @@ cd "E:\AI Token 计量系统\apps\ios_flutter"
 flutter pub get
 
 # Web：必须显式固定 5273，且用 localhost 打开
-flutter run -d chrome --web-port 5273
+# 想让命令行启动也持久保存令牌，需指定一个绝对路径的持久化浏览器配置目录：
+flutter run -d chrome --web-port 5273 "--web-browser-flag=--user-data-dir=$env:USERPROFILE/.token-pulse/chrome-dev-profile"
 
 # Windows 桌面
 flutter run -d windows
 ```
 
-- 不要省略 `--web-port 5273`（随机端口 = 新的浏览器来源 = 需要重填令牌，而且服务端 CORS 也不放行）。
+- 不要省略 `--web-port 5273`（随机端口 = 新的浏览器来源 = 需要重填令牌，而且旧服务端 CORS 不一定放行）。
+- 只写 `flutter run -d chrome --web-port 5273` 而不带 `--web-browser-flag=--user-data-dir=...` 时，Flutter 会使用临时浏览器配置，**关闭窗口后令牌丢失**，下次要重填；推荐直接用上面的 VS Code 具名配置。
+- `--user-data-dir` 必须是**绝对路径**（相对路径会导致 Flutter 启动 Chrome 失败，报 `Failed to launch browser after 3 tries`）。
 - 不要用 `http://127.0.0.1:5273` 打开，它与 `http://localhost:5273` 是不同来源。
 - 浏览器直接访问 `http://localhost:5273` 与 `flutter run` 启动的页面共享同一来源和已保存令牌。
 
@@ -112,7 +115,7 @@ flutter run -d windows
 
 1. 打开底部 Tab **设置与设备 → 云端连接**。
 2. 「云端服务地址」填 `https://<你的域名>`（App 会自动补全 `/api/v1`，不要填页面路径）。
-3. 「Read Token」只粘贴 `tp_read_` 开头的令牌本体：**不要带 `Bearer ` 前缀、引号或空格**（App 会自动加 `Bearer `，多带一个会返回 401）。
+3. 「Read Token」只粘贴 `tp_rd_` 开头的令牌本体：**不要带 `Bearer ` 前缀、引号或空格**（App 会自动加 `Bearer `，多带一个会返回 401）。
 4. 点 **「保存并校验」**，期望提示「连接校验成功，配置已保存」，状态变为绿色「连接正常 · 已校验云端服务与 Read Token」。
 5. 以后直接启动 App 即可。需要更换令牌或地址时重新填一次并保存；点 **「清除配置」** 才会删除本机保存的地址和令牌。
 
@@ -184,9 +187,9 @@ node packages/collector/dist/cli.js daemon start
 
 按顺序检查：
 
-1. **是否只粘贴了令牌本体**：以 `tp_read_` 开头，没有 `Bearer `、引号或空格。
-2. **Web 是否在 `http://localhost:5273` 打开**：看地址栏。如果是随机端口、`127.0.0.1` 或其他端口，先换回 5273（用 VS Code 具名配置启动），再重新填一次。
-3. **云端是否放行了当前 Web 来源**：`.env` 中 `CORS_ORIGIN` 需包含 `http://localhost:5273`；修改后要重新 `bash deploy.sh`。
+1. **是否只粘贴了令牌本体**：以 `tp_rd_` 开头，没有 `Bearer `、引号或空格。
+2. **Web 是否在 `http://localhost:5273` 打开**：看地址栏。如果是随机端口（例如 `http://localhost:30845`）、`127.0.0.1` 或其他端口，浏览器会按来源拦截跨域请求，界面只会显示「无法连接服务器」（Web 端新版会额外提示 CORS 与 5273）。用 VS Code 具名配置 `TokenPulse · Chrome (Web)` 重启，再重新填一次。
+3. **云端是否放行了当前 Web 来源**：`.env` 中 `CORS_ORIGIN` 需包含 `http://localhost:5273`（或 `http://localhost:*` 放行任意本机端口），修改后要重新 `bash deploy.sh`。
 4. **地址是否填错**：只填 `https://<你的域名>`（或带 `/api/v1`），不要带尾部页面路径。
 5. **用 curl 直接验证令牌是否有效**：
 
@@ -218,7 +221,7 @@ daemon 默认不会随系统自启，需要按根目录 `README.md` 的「Collec
 
 ### 7.5 换了端口 / 从 `127.0.0.1` 打开后又要重新填
 
-浏览器按来源保存本地存储：端口或主机名变化就是另一个站点。解决办法：始终用 `http://localhost:5273`（VS Code 具名配置或 `flutter run -d chrome --web-port 5273`）；生产环境把 Web 部署到固定 HTTPS 域名。
+浏览器按来源保存本地存储：端口或主机名变化就是另一个站点。解决办法：始终用 VS Code 具名配置（`http://localhost:5273` + `.dart_tool/tp-chrome-profile` / `tp-edge-profile` 持久化浏览器配置）；命令行启动要带绝对路径的 `--web-browser-flag=--user-data-dir=...`；生产环境把 Web 部署到固定 HTTPS 域名。
 
 ### 7.6 服务端更新后页面/接口还是旧行为
 
