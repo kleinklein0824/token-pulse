@@ -209,6 +209,26 @@ void main() {
     }
   });
 
+  test('bundled Node runtime next to the app executable wins over PATH', () {
+    final temp = Directory.systemTemp.createTempSync('tp-bundled-node-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final sep = Platform.pathSeparator;
+    final exeName = Platform.isWindows ? 'node.exe' : 'node';
+    final backendDir = Directory('${temp.path}${sep}local-backend')..createSync();
+    final node = File('${backendDir.path}$sep$exeName')..writeAsStringSync('');
+    final cli = File('${backendDir.path}${sep}cli.js')..writeAsStringSync('// cli');
+    final pathDir = Directory('${temp.path}${sep}path-node')..createSync();
+    File('${pathDir.path}$sep$exeName').writeAsStringSync('');
+    final env = <String, String>{'PATH': pathDir.path, 'Path': pathDir.path};
+    expect(findNodeExecutable(exeDir: temp.path, environment: env), node.path);
+    final commands = defaultLocalBackendCommands(executableDir: temp.path, environment: env).map((build) => build(8791)).toList();
+    final bundled = commands.singleWhere((command) => command.label == 'bundled');
+    expect(bundled.executable, node.path);
+    expect(bundled.arguments.first, cli.path);
+    expect(bundled.arguments, containsAll(<String>['local', '--no-open', '--port', '8791']));
+    expect(bundled.workingDirectory, temp.path);
+  });
+
   test('Noop supervisor is unavailable and never starts anything', () async {
     final supervisor = NoopLocalBackendSupervisor();
     final status = await supervisor.ensureRunning();

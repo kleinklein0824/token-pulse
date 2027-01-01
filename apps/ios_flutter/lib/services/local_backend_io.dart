@@ -341,10 +341,12 @@ String? _findRepoRoot(String cliPath) {
 }
 
 /// Candidate commands for starting the local backend, best first.
-List<LocalBackendCommandBuilder> defaultLocalBackendCommands() {
+List<LocalBackendCommandBuilder> defaultLocalBackendCommands({String? executableDir, Map<String, String>? environment}) {
   final builders = <LocalBackendCommandBuilder>[];
-  final env = Platform.environment;
-  final nodeBin = findNodeExecutable();
+  final env = environment ?? Platform.environment;
+  final exeDir = executableDir ?? File(Platform.resolvedExecutable).parent.path;
+  final sep = Platform.pathSeparator;
+  final nodeBin = findNodeExecutable(exeDir: exeDir, environment: env);
   List<String> localArgs(int port) => <String>['local', '--no-open', '--port', '$port', '--parent-pid', '$pid'];
   final explicit = env['TOKEN_PULSE_LOCAL_CLI']?.trim();
   if (explicit != null && explicit.isNotEmpty) {
@@ -354,8 +356,6 @@ List<LocalBackendCommandBuilder> defaultLocalBackendCommands() {
       builders.add((port) => LocalBackendCommand(explicit, localArgs(port), runInShell: Platform.isWindows, label: 'TOKEN_PULSE_LOCAL_CLI'));
     }
   }
-  final exeDir = File(Platform.resolvedExecutable).parent.path;
-  final sep = Platform.pathSeparator;
   final bundled = File('$exeDir${sep}local-backend${sep}cli.js');
   if (bundled.existsSync()) {
     builders.add((port) => LocalBackendCommand(nodeBin, <String>[bundled.path, ...localArgs(port)], workingDirectory: exeDir, label: 'bundled'));
@@ -373,14 +373,21 @@ List<LocalBackendCommandBuilder> defaultLocalBackendCommands() {
   return builders;
 }
 
-/// Resolve the Node.js executable automatically: TOKEN_PULSE_NODE, PATH, then
-/// standard Windows/macOS/Linux install locations. Falls back to the bare name.
-String findNodeExecutable() {
-  final env = Platform.environment;
+/// Resolve the Node.js executable automatically: TOKEN_PULSE_NODE, a Node
+/// runtime bundled next to the app executable (installer / portable builds),
+/// PATH, then standard Windows/macOS/Linux install locations. Falls back to
+/// the bare name.
+String findNodeExecutable({String? exeDir, Map<String, String>? environment}) {
+  final env = environment ?? Platform.environment;
   final explicit = env['TOKEN_PULSE_NODE']?.trim();
   if (explicit != null && explicit.isNotEmpty) return explicit;
   final sep = Platform.pathSeparator;
   final exeName = Platform.isWindows ? 'node.exe' : 'node';
+  final appDir = exeDir ?? File(Platform.resolvedExecutable).parent.path;
+  for (final dir in <String>['$appDir${sep}local-backend', '$appDir${sep}local-backend${sep}runtime', '$appDir${sep}runtime', appDir]) {
+    final candidate = File('$dir$sep$exeName');
+    if (candidate.existsSync()) return candidate.path;
+  }
   final pathEnv = env['PATH'] ?? env['Path'] ?? '';
   for (final raw in pathEnv.split(Platform.isWindows ? ';' : ':')) {
     final dir = raw.trim().replaceAll('"', '');

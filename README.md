@@ -44,6 +44,27 @@
   </tr>
 </table>
 
+## 下载安装（Windows 桌面版）
+
+[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.0) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
+
+| 下载文件 | 适用场景 | 使用方式 |
+| --- | --- | --- |
+| `TokenPulse-v0.3.0-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
+| `TokenPulse-v0.3.0-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
+
+**安装后直接使用本机模式**：
+
+1. 启动 `TokenPulse`：桌面端会自动拉起随包内置的本机后端（`token_pulse.exe` 的子进程 `local-backend\node.exe`，监听 `127.0.0.1:8787`），无需手动执行任何命令；关闭应用时后端随之退出。
+2. 打开「设置 → 数据来源 → 本机模式」，点「自动发现本机服务」完成配对；若尚未连接，可点「一键拉起本机服务」。
+3. 回到概览页即可看到本机真实用量；首次扫描日志需要数秒，之后默认每 30 秒增量刷新。
+
+- **数据位置**：本机数据库与 Token 在 `%USERPROFILE%\.token-pulse\local\`（`server.sqlite`、`collector-state.sqlite`、`local.json`），界面偏好（主题、琉璃光效）在 `%APPDATA%\com.example\token_pulse`。安装目录内不含任何运行数据；升级或卸载不会删除 `%USERPROFILE%\.token-pulse\local\` 中的历史数据，卸载后如需彻底清除请手动删除该目录。
+- **不携带开发者数据**：打包脚本会审计产物，拒绝 `.env`、`config.json`、`local.json`、SQLite、日志、密钥文件与机器特定引用；所有运行数据都在首次启动时由用户本机生成。
+- **云端模式**：同样在「设置 → 数据来源 → 云端模式」填入自建服务器地址与 Read Token 即可，详见下文「云端联动部署」。
+- **Windows SmartScreen**：当前安装包未做代码签名，首次运行若出现「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
+- **从源码自行打包**（需 Windows、Flutter 3.44+、Visual Studio 2022 C++ 桌面负载、Inno Setup 6）：执行 `pnpm install`、`pnpm run build`，在 `apps/ios_flutter` 执行 `flutter pub get`，回到仓库根目录执行 `python scripts/build_windows_bundle.py`（`--skip-installer` 只打免安装 ZIP；设置 `INNO_SETUP_DIR` 指向 Inno Setup 安装目录）。产物输出到 `dist/`；推送 `v*` 标签时 CI 也会自动构建并上传。
+
 ## Token 数据来源：来自 Harness，不来自厂商 API
 
 **TokenPulse 的 token 数字来自本机 Harness 写下的计量记录，不会为了拿 token 数据去访问任何模型厂商**。模型厂商只是记录上的归因标签（`provider_vendor`），不是数据源。
@@ -109,7 +130,7 @@ token-pulse/
 ├── apps/
 │   └── ios_flutter/              # Flutter 看板（iOS / Web / Windows 目标 + home_widget + WidgetKit 模板）
 ├── deploy/baota/                 # 宝塔面板一键部署包源文件（deploy.sh / create-token.sh / 指南 / Nginx 片段）
-├── scripts/                      # 运维脚本（build_baota_bundle.py 生成宝塔部署 zip 等）
+├── scripts/                      # 运维脚本（build_baota_bundle.py 生成宝塔部署 zip；build_windows_bundle.py + windows/tokenpulse.iss 生成 Windows 包）
 ├── .github/workflows/            # ios-ipa.yml（无签名 IPA）、release.yml（v* 标签发布）
 ├── docker-compose.yml            # 一键部署（SQLite WAL 命名卷 + healthcheck）
 ├── .env.example                  # 环境变量样例（无任何真实密钥）
@@ -117,6 +138,8 @@ token-pulse/
 ```
 
 ## 环境要求
+
+> 只使用 Windows 安装包 / 免安装包时无需安装 Node.js、pnpm 或 Flutter（包内已内置运行时）；以下为源码开发、自行打包与云端部署的要求。
 
 - Node.js **>= 22.15**（开发使用 Node 26，`node:sqlite` 用于 Collector 本地状态库；Server 使用 better-sqlite3）
 - pnpm **>= 10**（开发使用 pnpm 11）
@@ -222,6 +245,7 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 - 自动托管 Flutter Web 构建产物（默认探测 `apps/ios_flutter/build/web`，先执行 `flutter build web --release`），打开 `http://127.0.0.1:8787` 即为看板；找不到产物时只提供 API，可用 `--web-dir` 指定。
 - 本机配对接口 `GET /api/v1/local/pair` 仅对环回来源且 `Origin` 缺失或为本机页面时返回地址与只读 Token，其它来源一律 403。
 - 扫描、去重、脱敏、厂商推断与定价口径与云端模式一致，仍不调用任何厂商接口。
+- **Windows 安装版 / 免安装版**：已内置 `local-backend`（Node 运行时 + 编译产物 + 依赖），启动 App 即自动拉起本机后端，无需安装 Node / pnpm 或执行 `pnpm local`；在设置页本机模式点「自动发现本机服务」即可使用，详见上文「下载安装（Windows 桌面版）」。
 
 ### 混合同步（本机为主库，云端可选）
 
@@ -237,7 +261,7 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 
 设置页「数据来源」可在 **本机模式 / 云端模式** 间切换，两套配置同时保存、互不覆盖：
 
-- **本机模式**：`token-pulse local` 运行时点击「自动发现本机服务」自动配对校验；桌面端与 Web 开发模式（`http://localhost:5273`，配合 `pnpm run local:helper` / `pnpm run dev:web`）还提供「一键拉起本机服务」按钮，自动拉起并守护本机后端，已配置云端设备 Token 时还会自动启动采集 daemon。
+- **本机模式**：`token-pulse local` 运行时点击「自动发现本机服务」自动配对校验；Windows 安装版 / 免安装版启动时会自动拉起内置本机后端，只需在设置页点「自动发现本机服务」。桌面端与 Web 开发模式（`http://localhost:5273`，配合 `pnpm run local:helper` / `pnpm run dev:web`）还提供「一键拉起本机服务」按钮，自动拉起并守护本机后端，已配置云端设备 Token 时还会自动启动采集 daemon。
 - **云端模式**：填写云端地址与 Read Token。
 - 纯本机模式下数据仅在当前电脑可看，iPhone 无法直接读取电脑日志；需要手机远程查看请使用混合同步到已部署的云端，或按下一节部署云端联动。
 
@@ -562,7 +586,7 @@ journalctl -u token-pulse-collector -f
 ## GitHub Actions 与版本发布
 
 - **无签名 IPA**：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)，推送到 `main` 且改动 `apps/ios_flutter/**` 时自动运行，或在 Actions 页手动触发；产物为 Actions Artifacts 中的 `TokenPulse-unsigned-ipa`（保留 30 天）。这是未签名 IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号 7 天有效），或用自有证书重签。
-- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.0 && git push origin v0.3.0`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa` 与 `tokenpulse-server-baota-<tag>.zip`。Release 说明来自 `.github/release-notes/<tag>.md`。
+- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.0 && git push origin v0.3.0`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest`，Flutter 3.44.8、Node 26.7.0、Inno Setup 6）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
 - **当前版本**：`v0.3.0`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.0`，Flutter 应用 `pubspec.yaml` 为 `1.2.0+3`），说明见 `.github/release-notes/v0.3.0.md`。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费。
 
