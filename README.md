@@ -66,11 +66,17 @@
 - **指标口径**：`input_tokens` 不含缓存；`output_tokens` 含 reasoning；`total_tokens = input + output + cache_read + cache_write`（未分类事件按 Harness 总量保留，单列 `unclassified_tokens`）；提示侧（含缓存读写）= `input + cache_read + cache_write`；Cache 命中率 = `cache_read / (input + cache_read + cache_write)`。
 - **跨时区 / VPN 切换**：所有事件按绝对 `timestamp_utc` 存储与聚合，查看端自然日边界按当前 `tz_offset_minutes` 动态换算（服务端 `/summary`、`/matrix/*` 与 `/heatmap` 均支持，不再按采集端 `local_date` 过滤）。App 恢复前台或收到 SSE 事件时检查时区偏移，变化则自动失效缓存并按新偏移重拉；所有记录保留，总量按 UTC 不变，仅自然日分桶变化。
 
-### 5. 网络出口与成本口径
+### 5. 用量灵动岛、热力图年份切换与品牌 Logo
+
+- **用量灵动岛（日卡 / 月卡）**：配置就绪后，每个主 Tab 顶部会出现可展开的胶囊「用量灵动岛」（`apps/ios_flutter/lib/features/usage_island/usage_island.dart`，纯 Flutter 原创实现：金属流光边框 + 斜向扫光 + 深色玻璃底，交互理念参考开源项目 Sharkode 的 Live Activity，未复制其代码或素材）。首次进入自动展开显示**今日**用量（Token 总量、估算花费、调用次数、缓存命中、输出 Token），6 秒无交互自动收起；点击胶囊上的「今日 / 本月」标签切换，月卡统计当月 1 日至今日；可手动收起/展开、下拉刷新；灵动岛出现时页面整体下推不遮挡内容，键盘弹出或未配置时自动隐藏。
+- **热力图年份切换**：概览页热力图支持按年份查看历史 Token 用量记录。年份列表来自服务端 `GET /api/v1/heatmap/years?tz_offset_minutes=`（按请求时区偏移分桶的 `usage_events` 年份 ∪ 当前年，升序）；切换年份会按该年重新拉取 `/heatmap?year=`（保留当前设备/厂商/模型过滤与缓存）；接口不可用（旧版服务端 404）时回退到最近 6 年，当前年数据保持可用。
+- **品牌 Logo**：Harness 与模型厂商在概览状态胶囊、Harnesses 排行与详情、Models × Vendors 视角卡片、矩阵图例中统一显示 `BrandLogo`（`apps/ios_flutter/lib/widgets/brand_logo.dart`，支持 SVG/PNG，加载失败或未知 id 自动回退到首字母 monogram）。资产位于 `apps/ios_flutter/assets/brands/`，覆盖 `HARNESS_CATALOG` 的 36 个 Harness 与 `BUILTIN_VENDORS` 的 28 个厂商（57 SVG + 7 PNG）：22 个来自官方仓库/官网、35 个取自 Simple Icons / LobeHub Icons 社区图标索引、7 个为无可用图标时自绘的 monogram 回退（**非官方 Logo**）。来源、许可与归一化说明见 [`apps/ios_flutter/assets/brands/SOURCES.md`](apps/ios_flutter/assets/brands/SOURCES.md) 与同目录 `manifest.json`；所有商标归各自所有者，仅用于识别性展示，不代表背书或合作，公开/商业再分发前请自行核对各品牌规范。
+
+### 6. 网络出口与成本口径
 - **网络出口唯一**：Collector 唯一的 HTTP 目标是 `config.server_url`（用户自己的云端），不访问任何厂商域名，不调用 Billing API，不读密钥，无 OAuth；`docs/DESIGN.md` 的安全验收项明确要求这一点，测试用 mock fetch 断言全部请求都以 `server_url` 为前缀。
 - **成本是估算**：看板上的 `estimated_cost_usd` 是按内置/可热更新的定价表算出的等效成本，不是厂商账单金额；无费率记 0。`seed-mock` 生成的是 4 Harness × 3 canonical 模型 × 4 厂商 × 30 天的仿真数据，仅用于 UI 联调，不代表真实用量。
 
-### 6. 由此带来的两个限制
+### 7. 由此带来的两个限制
 
 - 私人中转若日志里没有暴露上游（无 provider hint、非环回 host、无可识别前缀），会归到 `relay-custom`；用 `token-pulse vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 补映射即可修正。
 - Harness 没记录到的用量（例如它没有写 usage 的请求），TokenPulse 看不到，也不会去厂商补数据。
@@ -480,11 +486,11 @@ journalctl -u token-pulse-collector -f
 
 工作流：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 版本标签自动触发，也在 GitHub 仓库 **Releases** 页面展示。
 
-- 触发方式：`git tag v0.1.0 && git push origin v0.1.0`（后续版本沿用 `vX.Y.Z` 标签）。
+- 触发方式：`git tag v0.2.0 && git push origin v0.2.0`（后续版本沿用 `vX.Y.Z` 标签）。
 - 流程：`verify-node`（pnpm 安装、构建、类型检查、shared/server/collector 全部测试）→ `build-ipa`（复用 `ios-ipa.yml` 的 Flutter analyze/test/无签名 IPA 打包）→ `build-server-bundle`（Python 生成宝塔部署包并校验内容）→ `publish`（用内置 `gh` 发布 Release 并上传 `TokenPulse-unsigned-<tag>.ipa` 与 `tokenpulse-server-baota-<tag>.zip`）。
 - Release 说明来自 `.github/release-notes/<tag>.md`；没有对应文件时自动生成占位说明。
-- 当前发布：`v0.1.0`（标题 `TokenPulse v0.1.0`），包含零部署本机模式、Flutter 本机/云端配置档、Windows 桌面一键启动、混合同步与更新后的宝塔部署包。
-- 宝塔是否需要重新上传：**不是必须**。本机模式新增路由只在 `token-pulse local` 内注册，已部署的云端 Server 可继续接收上报与混合同步；如需使用新的服务端构建/最新工作区代码，可按部署说明解压新包执行 `bash deploy.sh`（保留 `.env` 与数据卷），无需删除数据。
+- 当前发布：`v0.2.0`（标题 `TokenPulse v0.2.0`），包含采集精度加固与服务端历史重定价、`/api/v1/heatmap/years`、日/月卡灵动岛、热力图年份切换、小屏与调色盘自适应修复、本机一键拉起按钮和品牌 Logo；说明见 `.github/release-notes/v0.2.0.md`。
+- 宝塔是否需要重新上传：**本版建议升级**。云端 Server 新增了 `/api/v1/heatmap/years` 接口，并在默认目录升级或 `PUT /api/v1/config/catalog` 更新后重算历史事件定价；不升级也能继续接收上报，但 App 端热力图年份切换会回退为最近 6 年，历史事件也不会按新目录重定价。升级方法：解压 `tokenpulse-server-baota-v0.2.0.zip` 后在 `token-pulse-server/` 执行 `bash deploy.sh`（保留 `.env` 与数据卷），无需删除数据。
 
 ## 安全与隐私边界
 
@@ -511,6 +517,11 @@ cd apps/ios_flutter && flutter analyze && flutter test
 - 计费口径限制：DeepSeek 按事件 UTC 时间与 62 个中国法定节假日（2026–2027）自动区分峰谷（`time_tiers`）；OpenAI GPT-6.x 等 >272K 长上下文加价分档、OpenAI pro 系未公布缓存费率、xAI 部分模型未单列缓存写入费与 ≥200K prompt 长上下文分档、Claude Haiku 5.5 >100K 分档、腾讯 hy4 限时 5 折、Gemini 2027-01-12 后缓存写入开始计费、Batch/Flex/Priority 折扣或加价均未建模；超出这些边界时金额可能偏离官方账单。遇到新模型可随时通过 `PUT /api/v1/config/catalog` 或手机端 Catalog 编辑器补充。
 - 厂商归因优先级：用户 `vendor_map`（host > 模型前缀 alias > provider hint）→ 内置 provider hint 别名（`magpie` 除外，先看模型路由前缀）→ 公网 endpoint host → 模型前缀 alias（仅非环回 endpoint）→ 环回端口/本地网关规则 → `relay-custom / relay` 或 `unknown`。`vendor_map` 能精准覆盖未知域名与私人中转；未配置时 `relay-custom` 仅表示「无法归类的第三方中转」，不会冒充官方。
 - Token 量口径：`input` 不含 cache read/write；`output` 含 reasoning（`reasoning_tokens` 为其中已单列的子集）；`total = input + output + cache_read + cache_write`，缺明细时保留上报总值并标 `is_unclassified_breakdown`。Claude Code 同一 `message.id` 的多条 content-block 行按最大 usage 快照合并（服务端对同一 `event_id` 收到更大 total 时自动修正原事件并保留最早时间），避免中间行 `output_tokens=0` 少计；MiniMax `custom_provider:magpie/<upstream>~<model>` 会拆出上游渠道归因。
+- 计量精度加固（本版本）：
+  - Collector 对同一 `source_key` 的多次扫描/同次扫描内若出现更大的 usage 快照（如流式输出逐步补齐），会把该事件升级为最大快照并重新入 outbox（`seen_sources.max_total_tokens` 持久化，兼容旧状态库自动迁移），不再「只保留第一次看到的快照」。
+  - 未分类总量计算不再把已含在 `output` 里的 `reasoning_tokens` 重复相加；Codex `token_usage_record` 跨 chunk 抑制 `token_count` 回退并按 `response_id` 去重；DeepSeek Harness 按 `turn:step` 在 chunk 间归一化关联同一 assistant/attempt 事件，避免同 turn/step 重复计数；OpenCode / MiniMax 的增量游标 kv 按 `fileKey + inode + parserVersion` 隔离，多数据库不再串游标漏计或重计。
+  - 共享 Schema 的 `total_tokens` 收紧为整数校验（未分类浮点总额不再绕过校验）；服务端在默认目录升级或 `PUT /api/v1/config/catalog` 更新后，会按事件时间档**重算历史事件**的 `pricing_tier`、`estimated_cost_usd` 与 `pricing_matched`，无需为调价/补充费率而清库重扫（厂商归因变化仍需重扫）。
+  - 以上修复只影响新采集/新重扫的事件：升级服务端与 Collector 后，建议按「历史数据重刷」一节在采集端执行一次 `token-pulse rescan --json` 以修正旧日志中少计/多计的历史事件。
 - 非内置（`planned`）Harness 可通过 `harness add --adapter <builtin> --path <glob>` 复用内置解析器，或通过 `ingest-hook` 实时推送；若其日志格式与任何内置适配器都不兼容，需要新增适配器。
 - 归一化规则的默认 patterns 区分大小写（`cleanModelName` 会先转小写）；自定义规则如匹配原始大小写文本请显式加 `flags: "i"`。
 - **更新到本版本后需重刷一次历史**：Antigravity 解析器升级为 v2（修复旧布局误读限额参数与 metadata 字段名产生的伪模型），归一化也会剥离推理强度后缀（`-low/-medium/-high/-xhigh/-tiered-*`）。服务端升级后请执行 `bash repair-history.sh`（在部署包根目录），再在每台电脑执行 `token-pulse rescan --json`，旧事件才会按新口径重建；只升级服务端不重刷时，旧事件仍保留旧的模型名/伪模型。
@@ -521,7 +532,7 @@ cd apps/ios_flutter && flutter analyze && flutter test
 
 ## 历史数据重刷（厂商归因 / 官方定价升级后）
 
-服务端在启动时会自动把**未改动过的旧默认 catalog**（`version=1` 且 `updated_at=2026-01-01T00:00:00.000Z`）替换为当前内置默认目录；通过 API/App 编辑过的目录会保留。已入库的旧事件不会自动改厂商和金额：需要清空服务器上该设备的用量事件，再让 Collector 从本地日志全量重扫（事件 `event_id` 不变，重新按新归因/新目录计价）。
+服务端在启动时会自动把**未改动过的旧默认 catalog**（`version=1` 且 `updated_at=2026-01-01T00:00:00.000Z`）替换为当前内置默认目录，并按事件时间档重算历史事件的计价档位与金额；通过 API/App 编辑过的目录会保留，`PUT /api/v1/config/catalog` 更新后同样会重算历史金额。**厂商归因与事件解析结果**不会随服务端升级自动改变：需要清空服务器上该设备的用量事件，再让 Collector 从本地日志全量重扫（事件 `event_id` 不变，重新按新归因/新目录计价）。
 
 **宝塔 / Docker 部署：**
 
@@ -547,4 +558,4 @@ token-pulse rescan --json    # 自动停止 daemon → 删除 collector-state.sq
 - 仓库已上传至 `https://github.com/kleinklein0824/token-pulse`（`main` 分支）。
 - **仓库名**：`token-pulse`；**描述**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS/Web dashboard with widgets.`
 - 工作流文件：`.github/workflows/ios-ipa.yml`（手动 / main 触发的无签名 IPA artifact）、`.github/workflows/release.yml`（`v*` 标签触发的校验 + IPA + 宝塔包 + GitHub Release）均已提交到远端 `main`。后续若推送凭据缺少 `workflow` scope，可在 GitHub 网页创建或编辑这两个文件，或使用带 `workflow` 权限的 PAT 推送。
-- 版本号：根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.1.0`，Flutter 应用 `pubspec.yaml` 为 `1.0.0+1`；发布标签使用 `v0.1.0`。
+- 版本号：根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.2.0`，Flutter 应用 `pubspec.yaml` 为 `1.1.0+2`；发布标签使用 `v0.2.0`。

@@ -5,6 +5,7 @@ import type {
   DevicesResponse,
   IngestBatchResponse,
   HeatmapResponse,
+  HeatmapYearsResponse,
   ModelVendorsResponse,
   ModelRates,
   ModelPricing,
@@ -279,6 +280,64 @@ describe('heatmap', () => {
   });
 });
 
+describe('heatmap years', () => {
+  it('lists stored event years plus the current year, bucketed in the requested timezone', async () => {
+    const h = newHarness();
+    const read = await h.createReadToken('ios');
+    // Empty instance: still offers the current year (default offset 0 = UTC).
+    expect((await h.fetch('/api/v1/heatmap/years')).status).toBe(401);
+    const emptyAuthed = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years', { headers: bearer(read.token) });
+    expect(emptyAuthed.status).toBe(200);
+    expect(emptyAuthed.body).toEqual({ years: [2026] });
+    await ingestAdmin(h, [
+      makeEvent({ sourceKey: 'y-1', timestamp: '2024-12-31T23:30:00.000Z', localDate: '2024-12-31' }),
+      makeEvent({ sourceKey: 'y-2', timestamp: '2025-06-01T08:00:00.000Z', localDate: '2025-06-01' }),
+      makeEvent({ sourceKey: 'y-3', timestamp: '2026-01-01T00:30:00.000Z', localDate: '2026-01-01' }),
+    ]);
+    // Year bucketing follows the viewer offset, not the collector local_date; filters/unknown params are ignored.
+    const utc = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?harness=codex&unknown=1', { headers: h.adminHeaders });
+    expect(utc.status).toBe(200);
+    expect(utc.body).toEqual({ years: [2024, 2025, 2026] });
+    // +60: 2024-12-31T23:30Z crosses into 2025; 2026-01-01T00:30Z stays in 2026.
+    const plus = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?tz_offset_minutes=60', { headers: h.adminHeaders });
+    expect(plus.body).toEqual({ years: [2025, 2026] });
+    // -60: 2026-01-01T00:30Z falls back into 2025.
+    const minus = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?tz_offset_minutes=-60', { headers: h.adminHeaders });
+    expect(minus.body).toEqual({ years: [2024, 2025, 2026] });
+    // -120: 2026-01-01T00:30Z is 2025-12-31T22:30 local, so 2026 only survives as the current year.
+    const minus2 = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?tz_offset_minutes=-120', { headers: h.adminHeaders });
+    expect(minus2.body).toEqual({ years: [2024, 2025, 2026] });
+
+    // An omitted/empty offset defaults to UTC, matching the other endpoints; non-integers and out-of-range fail closed.
+    const blank = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?tz_offset_minutes=', { headers: h.adminHeaders });
+    expect(blank.status).toBe(200);
+    expect(blank.body).toEqual({ years: [2024, 2025, 2026] });
+    for (const bad of ['abc', '900', '-900', '1.5']) {
+      const res = await h.json<{ error: { code: string } }>('/api/v1/heatmap/years?tz_offset_minutes=' + bad, { headers: h.adminHeaders });
+      expect(res.status, bad).toBe(422);
+      expect(res.body.error.code).toBe('validation_error');
+    }
+    const post = await h.json<{ error: { code: string } }>('/api/v1/heatmap/years', { method: 'POST', headers: h.adminHeaders, body: '{}' });
+    expect(post.status).toBe(405);
+    expect(post.body.error.code).toBe('method_not_allowed');
+    expect(post.res.headers.get('allow')).toBe('GET');
+  });
+
+  it('adds the current year across the new-year boundary using the viewer offset', async () => {
+    const h = newHarness({ now: new Date('2025-12-31T23:30:00.000Z') });
+    const utc = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years', { headers: h.adminHeaders });
+    expect(utc.body).toEqual({ years: [2025] });
+    const plus = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?tz_offset_minutes=60', { headers: h.adminHeaders });
+    expect(plus.body).toEqual({ years: [2026] });
+    const minus = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years?tz_offset_minutes=-60', { headers: h.adminHeaders });
+    expect(minus.body).toEqual({ years: [2025] });
+    // A future event year is returned alongside the (earlier) current year, ascending.
+    await ingestAdmin(h, [makeEvent({ sourceKey: 'future-1', timestamp: '2026-01-01T00:30:00.000Z', localDate: '2026-01-01' })]);
+    const withFuture = await h.json<HeatmapYearsResponse>('/api/v1/heatmap/years', { headers: h.adminHeaders });
+    expect(withFuture.body).toEqual({ years: [2025, 2026] });
+  });
+});
+
 describe('catalog endpoints and pricing re-evaluation', () => {
   it('serves ETag / 304 and enforces auth on GET', async () => {
     const h = newHarness();
@@ -384,6 +443,69 @@ describe('catalog endpoints and pricing re-evaluation', () => {
     const still = await h.json<CatalogConfig>('/api/v1/config/catalog', { headers: h.adminHeaders });
     expect(still.body.version).toBe(4);
     expect(still.res.headers.get('etag')).toBe('"4"');
+  });
+
+  it('persists time-tier pricing and re-prices historical events including tier removal', async () => {
+    const h = newHarness();
+    const read = await h.createReadToken('ios');
+    const event = (sourceKey: string, timestamp: string, input: number) =>
+      makeEvent({ sourceKey, timestamp, localDate: timestamp.slice(0, 10), rawModel: 'deepseek-flash', tokens: { input, output: 0, cacheRead: 0, cacheWrite: 0 } });
+    await ingestAdmin(h, [
+      event('tier-offpeak', '2026-06-15T04:30:00.000Z', 1_000_000), // gap between peak windows -> default
+      event('tier-peak', '2026-06-15T07:30:00.000Z', 1_000_000), // Monday 06:00-10:00 UTC -> peak
+      event('tier-holiday', '2026-10-01T07:30:00.000Z', 2_000_000), // excluded date -> default
+    ]);
+    const rows = () =>
+      h.ctx.deps.sqlite.prepare('SELECT pricing_tier AS tier, estimated_cost_usd AS cost, pricing_matched AS matched FROM usage_events ORDER BY timestamp_utc').all() as Array<{ tier: string; cost: number; matched: number }>;
+    const base = '/api/v1/summary?range=custom&from=2026-06-15&to=2026-10-01&model=deepseek-flash';
+    const before = await h.json<SummaryResponse>(base, { headers: h.adminHeaders });
+    // 1M * 0.15 + 1M * 0.30 (peak) + 2M * 0.15 = 0.75
+    approx(before.body.totals.estimated_cost_usd, 0.75, 1e-9);
+    expect(rows()).toEqual([
+      { tier: 'default', cost: 0.15, matched: 1 },
+      { tier: 'peak', cost: 0.3, matched: 1 },
+      { tier: 'default', cost: 0.3, matched: 1 },
+    ]);
+
+    const c1 = (await h.json<CatalogConfig>('/api/v1/config/catalog', { headers: h.adminHeaders })).body;
+    const put = (pricing: Record<string, ModelPricing>, ifMatch: string) =>
+      h.json<CatalogConfig>('/api/v1/config/catalog', {
+        method: 'PUT',
+        headers: { ...bearer(read.token), 'Content-Type': 'application/json', 'If-Match': ifMatch },
+        body: JSON.stringify({ normalization: c1.normalization, pricing }),
+      });
+
+    // Raise both the default input rate (0.15 -> 1) and the peak input rate (0.30 -> 2).
+    const pricing1: Record<string, ModelPricing> = JSON.parse(JSON.stringify(c1.pricing));
+    const flash1 = pricing1['deepseek-flash'] as ModelPricing;
+    flash1.default.input_per_mtok = 1;
+    (flash1.time_tiers?.[0] as { rates: ModelRates }).rates.input_per_mtok = 2;
+    const updated = await put(pricing1, '"1"');
+    expect(updated.status).toBe(200);
+    expect(updated.body.version).toBe(2);
+    const afterRaise = await h.json<SummaryResponse>(base, { headers: h.adminHeaders });
+    // 1M * 1 + 1M * 2 (still peak) + 2M * 1 = 5
+    approx(afterRaise.body.totals.estimated_cost_usd, 5, 1e-9);
+    expect(rows()).toEqual([
+      { tier: 'default', cost: 1, matched: 1 },
+      { tier: 'peak', cost: 2, matched: 1 },
+      { tier: 'default', cost: 2, matched: 1 },
+    ]);
+
+    // Removing the time tier must also rewrite the stored pricing_tier of previously peak-priced events.
+    const pricing2: Record<string, ModelPricing> = JSON.parse(JSON.stringify(pricing1));
+    delete (pricing2['deepseek-flash'] as ModelPricing).time_tiers;
+    const removed = await put(pricing2, '"2"');
+    expect(removed.status).toBe(200);
+    expect(removed.body.version).toBe(3);
+    const afterRemove = await h.json<SummaryResponse>(base, { headers: h.adminHeaders });
+    // All three events now price at the default input rate: 4M * 1 = 4
+    approx(afterRemove.body.totals.estimated_cost_usd, 4, 1e-9);
+    expect(rows()).toEqual([
+      { tier: 'default', cost: 1, matched: 1 },
+      { tier: 'default', cost: 1, matched: 1 },
+      { tier: 'default', cost: 2, matched: 1 },
+    ]);
   });
 });
 

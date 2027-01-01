@@ -992,7 +992,7 @@ Drizzle schema 与上述表一一对应（`usageEvents`、`devices`、`apiTokens
 | `effective_cost_per_mtok`（**仅** `ModelVendorCell`；`Aggregates`/`HarnessOverviewItem` 无此字段） | `effective_cost_per_mtok(estimated_cost_usd, total_tokens)` = `round6(cost / total_tokens * 1e6)` | `total_tokens=0` → `null` |
 | `token_share` | 行 `total_tokens / overall.total_tokens` | 分母 0 → 0 |
 
-- 聚合 SQL 只做分组（`daily/hourly`、matrix、harness-overview、heatmap 均在分组维度中包含 `pricing_tier`）求和与计数；成本与比率在应用层按当前 catalog 与对应 `pricing_tier` 的费率计算并汇总，保证 `PUT /config/catalog` 后历史数据即时按新价重算（分时档归属仍以入库时记录为准）。
+- 聚合 SQL 只做分组（`daily/hourly`、matrix、harness-overview、heatmap 均在分组维度中包含 `pricing_tier`）求和与计数；成本与比率在应用层按当前 catalog 与对应 `pricing_tier` 的费率计算并汇总，保证 `PUT /config/catalog` 后历史数据即时按新价重算。此外，默认目录升级或 `PUT /config/catalog` 成功时，服务端会在同一事务内按每条历史事件的 `timestamp_utc` 重新选择时间档（`time_tiers` 增减、改价、节假日规则变化均覆盖），并回写 `usage_events.pricing_tier / estimated_cost_usd / pricing_matched`，使聚合结果与存储字段保持一致。
 - 新入库事件写入 `usage_events.pricing_tier`（迁移 0003，旧行默认 `'default'`），`resolveRatesForTier` 对未知 tier id 回退该模型 `default`。
 - 所有比率与成本四舍五入到 6 位小数；金额一律 USD。
 
@@ -1100,6 +1100,12 @@ Drizzle schema 与上述表一一对应（`usageEvents`、`devices`、`apiTokens
 
 - 返回该年**全部**日期（1 月 1 日至 12 月 31 日，含 0 值日），按 `timestamp_utc` 换算到查看端时区日期聚合（`strftime('%Y-%m-%d', datetime(timestamp_utc, ?))`），按日期升序；`max_tokens` 为全年最大单日 `total_tokens`（空年 0）；成本按当前 catalog 重算；`days[].date` 为查看端本地日期。切换时区/VPN 只改变自然日分桶，所有记录仍保留，UTC 总量不变。
 
+**`GET /api/v1/heatmap/years`**（Read Token）→ `{ "years": number[] }`
+
+- 查询：`tz_offset_minutes`（可选，-720..840，缺省 0 即 UTC；空值按 0）；不接收 `harness/model/vendor/device/year` 等其它过滤参数（未知参数忽略）。
+- 返回升序、去重的年份列表：在给定偏移下对 `usage_events.timestamp_utc` 取年份的全部取值 ∪ 当前年（`now + tz_offset` 所在年），只保留 1970..9999 的合法整数；空库至少返回当前年。
+- `tz_offset_minutes` 非整数或越界 → 422 `validation_error`；非 GET → 405 `method_not_allowed`（`Allow: GET`）。客户端用它渲染年份切换器，再按 `GET /api/v1/heatmap?year=<年>` 拉取对应年份数据。
+
 #### 9.5.6 `GET /api/v1/config/catalog` 与 `PUT /api/v1/config/catalog`
 
 - `GET`（Read Token）：返回 `CatalogConfig`（`{ version, updated_at, normalization, pricing }`）；可选 `If-None-Match: "<version>"` → 304。采集器启动与每轮同步前比较 `version`。
@@ -1160,6 +1166,7 @@ data: {"type":"heartbeat","at":"2026-12-31T08:00:15.000Z"}
 | GET | `/api/v1/matrix/vendor-overview` | Read | 按厂商统计 + 每个厂商的精确模型拆分（`models[]`） |
 | GET | `/api/v1/matrix/harness-overview` | Read | Harness 维度总览 |
 | GET | `/api/v1/heatmap` | Read | 年度热力图（全年 365/366 天） |
+| GET | `/api/v1/heatmap/years` | Read | 可查看的历史年份列表（升序，含当前年） |
 | GET | `/api/v1/config/catalog` | Read / Device | 归一化 + 定价配置（Device Token 只读，供采集器缓存目录） |
 | PUT | `/api/v1/config/catalog` | Read | 更新归一化 + 定价配置（If-Match 乐观锁） |
 | GET | `/api/v1/devices` | Read | 设备列表与在线状态 |
@@ -1290,7 +1297,7 @@ export interface HarnessCollector {
 
 - **扫描**：`~/.codex/sessions` 递归（`YYYY/MM/DD/rollout-*.jsonl`）与 `~/.codex/archived_sessions`；`~/.codex/config.toml` 仅解析 `model_provider` 与 `[model_providers.<id>]` 的 `base_url`（提取 host，不加载其他键到日志）。
 - **主路径** `token_usage_record`（payload 含 `response_id, model, usage, session_id, turn_id, thread_id`）：`source_key = response_id`；一次响应一条。
-- **退级** `event_msg` + `payload.type === "token_count"`：取 `payload.info.last_token_usage`（每次响应的增量）；`source_key = "tc:" + session_id + ":" + timestamp + ":" + hash16(JSON(last_token_usage))`。仅当该文件扫描期间未出现任何 `token_usage_record` 行时启用。
+- **退级** `event_msg` + `payload.type === "token_count"`：取 `payload.info.last_token_usage`（每次响应的增量）；`source_key = "token_count:" + (response_id ?? session_id) + ":" + timestamp + ":" + hash16(JSON(last_token_usage))`（优先带 `response_id`，无则退化为会话 + 时间 + 内容哈希）。仅当该文件扫描期间未出现任何 `token_usage_record` 行时启用；跨 chunk 增量扫描时抑制 `token_count` 累计值回退造成的重复计数，同一 `response_id` 的复用记录去重。
 - **映射**：`input_excl = max(0, input_tokens - cached_input_tokens - cache_write_input_tokens)`；`cache_read = cached_input_tokens`；`cache_write = cache_write_input_tokens`；`reasoning = reasoning_output_tokens`（output 子集）。若上报 `total_tokens != input_tokens + output_tokens` 且明细缺失 → `is_unclassified_breakdown=true`，`total_tokens` 用上报值。
 - **模型**：`payload.model` → 退 `turn_context.model` → 退 `session_meta` 内嵌 provenance model → `unknown`。**版本**：`session_meta.cli_version`。**session**：`payload.session_id` / `session_meta.session_id`。**project**：`session_meta.cwd` → 哈希。
 - **厂商**：`session_meta.model_provider`（内置 provider id 直接映射）；`~/.codex/config.toml` 中 `[model_providers.<model_provider>].base_url` 的 host；皆无 → `openai`/`official`。
@@ -1303,7 +1310,7 @@ export interface HarnessCollector {
 - **头行** `{type:"session", version:4, id:"session-…", createdAt, cwd, isSeeded, delegationDepth, agentPreset}`：`session_hash = hash(id)`，`project_hash = hash(cwd)`；`harness_version = "v" + version`。
 - **计入事件**（`{type, seq, time(ms), data}`）：
   - `assistant/message`：`data.usage`（`inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens?, reasoningTokens?`）；模型 `data.message.source.model`（厂商 `data.message.source.provider`）；id `data.message.id` → `source_key`，缺失用 `"{session}:{turn}:{step}:assistant"`。
-  - `assistant/attempt`：同 usage 结构，仅在无法获取同 `(turn, step)` 的 `assistant/message` 时计入；`source_key = message.id || "attempt:{turn}:{step}:{time}"`。
+  - `assistant/attempt`：同 usage 结构，仅在无法获取同 `(turn, step)` 的 `assistant/message` 时计入；`source_key = message.id || "attempt:{turn}:{step}:{time}"`。数字型 `turn/step` 统一归一化为数字字符串（不再被 `str()` 变空导致不同消息共享 fallback key 折叠丢数）；扫描时先预扫 `assistant/message` 的 `turn:step` 集合（`messageKeys`），并在 `kv` 以 `dsh.key:<file>:<turn:step>` 记录 `attempt → message` 关联，使同一事件跨 chunk 升级为更大 usage 快照且 `attempt` 与 `message` 不双计；`compaction/summary` 同样走 `rawSnapshotTotal`（reasoning 不重复相加）。
   - `compaction/summary`：usage 结构相同；`source_key = "summary:" + (data.compactionId || "{time}:{model}:{totalTokens}")`；仅 `data.llmStreamCall !== false` 且有 usage 时计入。
   - 其余类型（`turn/start`、`step/start|end`、`tool/*`、`user/message`、`request/*` 等）不产出事件。
 - **降级**：`data.usage` 缺失 → 取 `data.stream` 中最后一个 `chunk.type === "usage"`（或 `chunk.kind === "usage"`）的 `chunk.usage`；仍无 → 跳过。
@@ -1318,7 +1325,7 @@ export interface HarnessCollector {
 - **严禁**：`account`、`account_state`、`control_account`、`credential` 表（含 email / access_token / refresh_token）；`part` 表（含正文）。
 - **筛选**：`data` JSON 的 `role === "assistant"` 且 `tokens` 存在且 `tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write > 0`。
 - **映射**：`input = tokens.input`；`output = tokens.output + tokens.reasoning`；`reasoning = tokens.reasoning`；`cache_read = tokens.cache.read`；`cache_write = tokens.cache.write`。模型 `data.modelID`；厂商 `data.providerID`（内置映射，否则 vendor-map，否则 `relay-custom`）。`source_key = message.id`。
-- **增量游标**：`kv` 中保存 `opencode.cursor`（JSON `[time_created, id]` 复合游标）；查询 `WHERE time_created > ? ORDER BY time_created, id`（同毫秒边界用 `(time_created, id)` 比较）；首次全量扫描限制最近 30 天（可配置）。
+- **增量游标**：`kv` 中保存 `opencode.cursor`（JSON `[time_created, id]` 复合游标）；查询 `WHERE time_created > ? ORDER BY time_created, id`（同毫秒边界用 `(time_created, id)` 比较）；首次全量扫描限制最近 30 天（可配置）。游标 key 按 `fileKey + inode + parserVersion` 隔离（多个 opencode 数据库各自维护游标，不再共享全局游标导致第二个库旧行被跳过）。
 - **session/project**：`session_hash = hash(message.session_id)`；`project_hash = hash(session.project_id)`（若可 join）；`session.version` → `harness_version`（缺失 `unknown`）。
 
 ### 10.8 kimi-code 细则
@@ -1334,7 +1341,7 @@ export interface HarnessCollector {
 ### 10.9 minimax 细则
 
 - **DB**：`~/.minimax/v2/sqlite/runtime-state.sqlite`（只读）；`scan_roots.minimax` 可覆盖；文件不存在但 `~/.minimax` 存在 → detect 返回 `degraded`。
-- **查询**：`SELECT id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens FROM local_runtime_token_usage WHERE id > ? ORDER BY id`（`kv` 存最后 `id`；首次限制最近 90 天）。**不选择 `raw`、`cost_usd` 列。**
+- **查询**：`SELECT id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens FROM local_runtime_token_usage WHERE id > ? ORDER BY id`（`kv` 存最后 `id`，key 按 `fileKey + inode + parserVersion` 隔离以支持多数据库；首次限制最近 90 天）。**不选择 `raw`、`cost_usd` 列。**
 - **映射**：直取同名列；`total_tokens = input + output + cache_read + cache_write`；`reasoning_tokens` 视为 output 子集（若 `output_tokens = 0` 而 `reasoning_tokens > 0`，令 `output_tokens = reasoning_tokens` 保持不变量）。
 - **模型/厂商**：`model` 形如 `custom_provider:<alias>/<model>`：去前缀；若首段是 `magpie` / `local-magpie`，解析为 `vendorHint='magpie'`、`modelPrefix=<上游渠道>`、`raw_model=<模型>`（如 `custom_provider:magpie/workbuddy~minimax-m4` → `modelPrefix='workbuddy'`、`raw_model='minimax-m4'`；无 `~` 时支持 `magpie/<upstream>/<model>`，无上游段时 `raw_model=<剩余>`）。其他 `<alias>/<model>` → `modelPrefix=<alias>`、`raw_model=<model>`；`builtin:<vendor>/<model>` → `vendorHint=<vendor>`、`raw_model=<model>`（`builtin:` 前缀不计入 model_prefix）。随后由 shared `inferVendorContext` 把路由前缀归到真实渠道（如 `workbuddy` / `bailian-token-plan` / `d1`），未命中再按 `magpie / local` 或 `relay-custom` 兜底。
 - **source_key**：`"{session_id}:{turn_id}:{id}"`；`session_hash = hash(session_id)`；`project_hash = ""`（表中无路径列）；`harness_version = framework_type` 或 `unknown`；`local_date` 由 `ts` 按本机时区换算。
@@ -1445,6 +1452,7 @@ CREATE TABLE IF NOT EXISTS seen_sources (
   harness_id  TEXT NOT NULL,
   source_key  TEXT NOT NULL,               -- 跨文件去重（Claude message.id、dsh message.id 等）
   first_seen  TEXT NOT NULL,
+  max_total_tokens INTEGER,                -- 已见该 source_key 的最大 total_tokens（旧库启动时 ALTER TABLE 迁移，存量行为 NULL）
   PRIMARY KEY (harness_id, source_key)
 );
 ```
@@ -1464,7 +1472,7 @@ CREATE TABLE IF NOT EXISTS seen_sources (
    - `session_hash = saltedSha256(salt, session_raw)`、`project_hash = saltedSha256(salt, project_raw)`（即 `sha256Hex(salt + ":" + 原文)`）；
    - `event_id = computeEventId(device_id, harness_id, source_key)` = `sha256(device_id + ":" + harness_id + ":" + source_key)`；
    - 通过 `UsageEventSchema`（Zod，`.strict()`）校验并只序列化 **23** 个白名单字段（`JSON.stringify(UsageEventSchema.parse(event))`）。
-7. 同一 SQLite 事务内：`INSERT OR IGNORE INTO outbox(event_id, payload_json, created_at)` + 更新 `file_cursors`（新 `byte_offset`、`line_offset`、stamp、`hot_on_last_scan`）+ `seen_sources`。cursor 只在事务提交后推进——崩溃时重放会产生相同 `event_id`，安全。
+7. 同一 SQLite 事务内：`upsertEventSnapshot`（`INSERT OR IGNORE INTO outbox(event_id, payload_json, created_at)`，若同一 `event_id` 的新快照 `total_tokens` 更大则升级 outbox payload 并清除 `sent_at`/`last_error` 重新待发送，返回 `inserted | upgraded | duplicate`）+ 更新 `file_cursors`（新 `byte_offset`、`line_offset`、stamp、`hot_on_last_scan`）+ `seen_sources`（`markSeenSource` 取 `MAX(max_total_tokens)`）。对迁移后 `max_total_tokens` 为 NULL 的历史 `source_key`，引擎先用 `getOutboxTotalTokens` 取 outbox 中保留的历史总量比较，更大仍可升级；outbox 中也无记录时才按历史行为视作 duplicate。`rawSnapshotTotal` 以各组件之和与上报 `total_tokens` 的较大值为准且全整数化，`reasoning` 已含于 `output` 不再重复相加。cursor 只在事务提交后推进——崩溃时重放会产生相同 `event_id`，安全。
 8. 同步阶段：取 `outbox WHERE sent_at IS NULL AND (next_retry_at IS NULL OR next_retry_at <= now) ORDER BY created_at LIMIT config.batch_size`（≤ 1000）→ 请求体 `{ schema_version: 1, batch_id: <uuid>, events: [...] }` → `gzipSync` → `POST {server_url}/api/v1/ingest/batch`，头 `Authorization: Bearer <device_token>`、`Content-Type: application/json`、`Content-Encoding: gzip`、`X-Client-Version`。
 9. 成功（2xx）：`UPDATE outbox SET sent_at = now WHERE event_id IN (...)`；`kv["last_sync_at"] = now`；同步更新 `devices.last_sync_at`（服务端在 ingest 时自动更新）。失败：`attempts = attempts + 1`、`next_retry_at = now + min(300, 5 * 2^attempts) * 1000 + jitter(0..1000)`（5s、10s、20s… 封顶 300s）；`last_error` 仅保存错误码/状态行（不含响应体中的敏感信息）。断网时队列持续累积，恢复后按 `created_at` 顺序自动补传。
 10. 每轮扫描完成后若距上次心跳 ≥ 60s，调用 `POST {server_url}/api/v1/devices/heartbeat`（Device Token），body 为 `DeviceHeartbeatRequest`：`{ harnesses: [已启用 id...], collector_version?, platform? }`；每轮扫描开始前若 `GET {server_url}/api/v1/config/catalog` 的 `If-None-Match` 返回 200 新版本则更新 `cache/catalog.json` 并用于后续事件（已入 outbox 的旧事件不回溯重算；服务端入库时按当时 catalog 归一化模型并计价，查询时按最新 catalog 重算成本）。

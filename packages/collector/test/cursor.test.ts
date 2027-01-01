@@ -194,4 +194,43 @@ describe('incremental cursor', () => {
     expect(cursor.file_key).not.toContain(ctx.home);
     engine.close();
   });
+
+  it('upgrades a queued or already-sent event when a later chunk has a larger snapshot for the same message', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    ctx.clock.now = Date.now() + 10_000;
+    const file = claudeFile(ctx.home);
+    writeJsonl(file, [claudeLine('msg_up', '2026-01-15T10:00:00.000Z', 100, 0)]);
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'claude-code' });
+    expect(r1.totals.enqueued).toBe(1);
+    // A streaming snapshot with more output arrives in a later chunk (same message id).
+    appendFileSync(file, JSON.stringify(claudeLine('msg_up', '2026-01-15T10:00:05.000Z', 100, 120)) + '\n');
+    ctx.clock.now += 1000;
+    const r2 = await engine.scanOnce({ harnessId: 'claude-code' });
+    expect(r2.totals.enqueued).toBe(1);
+    expect(r2.totals.duplicates).toBe(0);
+    const eventId = computeEventId(ctx.config.device_id, 'claude-code', 'msg_up');
+    // Simulate the first corrected snapshot having been sent already.
+    engine.state.markSent([eventId], new Date(ctx.clock.now).toISOString());
+    expect(engine.state.outboxCounts().pending).toBe(0);
+    appendFileSync(file, JSON.stringify(claudeLine('msg_up', '2026-01-15T10:00:09.000Z', 100, 200)) + '\n');
+    ctx.clock.now += 1000;
+    const r3 = await engine.scanOnce({ harnessId: 'claude-code' });
+    expect(r3.totals.enqueued).toBe(1);
+    expect(engine.state.outboxCounts().pending).toBe(1);
+    // Replaying every row (parser change) sees only equal or smaller snapshots → duplicates, no downgrade.
+    const cursor = engine.state.listCursors('claude-code')[0]!;
+    engine.state.putCursor({ ...cursor, parser_version: 0, hot_on_last_scan: 0 });
+    ctx.clock.now += 1000;
+    const r4 = await engine.scanOnce({ harnessId: 'claude-code' });
+    // The adapter collapses the three rows in one chunk to the largest snapshot (300).
+    expect(r4.totals.records).toBe(1);
+    expect(r4.totals.duplicates).toBe(1);
+    expect(r4.totals.enqueued).toBe(0);
+    engine.close();
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.output_tokens).toBe(200);
+    expect(events[0]!.total_tokens).toBe(300);
+  });
 });

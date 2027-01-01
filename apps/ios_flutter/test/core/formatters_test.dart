@@ -9,6 +9,10 @@ void main() {
       expect(formatInt(999), '999');
       expect(formatInt(128000), '128,000');
       expect(formatInt(1250000), '1,250,000');
+      expect(formatInt(double.nan), '—');
+      expect(formatInt(double.infinity), '—');
+      expect(formatInt(double.negativeInfinity), '—');
+      expect(formatInt(1e21), '1,000,000,000,000,000,000,000');
     });
 
     test('formatCompact switches units', () {
@@ -21,6 +25,14 @@ void main() {
       expect(formatCompact(1250000), '1.25M');
       expect(formatCompact(2500000), '2.5M');
       expect(formatCompact(2400000000), '2.4B');
+      expect(formatCompact(999999), '1M');
+      expect(formatCompact(999999999), '1B');
+      expect(formatCompact(999999999999), '1T');
+      expect(formatCompact(1e12), '1T');
+      expect(formatCompact(-0.4), '0');
+      expect(formatCompact(-1280), '-1.3K');
+      expect(formatCompact(double.nan), '—');
+      expect(formatCompact(double.infinity), '—');
     });
 
     test('formatUsd handles normal, tiny and null values', () {
@@ -32,6 +44,12 @@ void main() {
       expect(formatUsd(0.0123), r'$0.0123');
       expect(formatUsd(0.01), r'$0.01');
       expect(formatUsd(12.3456, decimals: 3), r'$12.346');
+      expect(formatUsd(-0.0123), r'-$0.0123');
+      expect(formatUsd(-0.5), r'-$0.50');
+      expect(formatUsd(-1.23), r'-$1.23');
+      expect(formatUsd(-0.00001), r'$0.00');
+      expect(formatUsd(double.nan), '—');
+      expect(formatUsd(double.infinity), '—');
     });
 
     test('formatPercent and formatRatePerMtok handle null', () {
@@ -39,9 +57,13 @@ void main() {
       expect(formatPercent(0.64), '64.0%');
       expect(formatPercent(0.64, decimals: 0), '64%');
       expect(formatPercent(0.6667, decimals: 1), '66.7%');
+      expect(formatPercent(double.nan), '—');
+      expect(formatPercent(double.infinity), '—');
       expect(formatRatePerMtok(null), '—');
       expect(formatRatePerMtok(3.2), r'$3.20/M');
       expect(formatRatePerMtok(1.05), r'$1.05/M');
+      expect(formatRatePerMtok(double.nan), '—');
+      expect(formatRatePerMtok(double.infinity), '—');
     });
   });
 

@@ -6,7 +6,11 @@ import '../../core/theme/theme_presets.dart';
 /// HSV colour picker used by the custom palette editor. Returns the chosen
 /// opaque [Color] from `showDialog<Color>` (null when cancelled).
 class ColorPickerDialog extends StatefulWidget {
-  const ColorPickerDialog({super.key, required this.initial, required this.title});
+  const ColorPickerDialog({
+    super.key,
+    required this.initial,
+    required this.title,
+  });
 
   final Color initial;
   final String title;
@@ -67,89 +71,144 @@ class _ColorPickerDialogState extends State<ColorPickerDialog> {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final color = _hsv.toColor();
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final compactHeight =
+        MediaQuery.sizeOf(context).height < 620 || keyboardOpen;
     return Dialog(
       key: const ValueKey<String>('color-picker'),
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: palette.glassBorder)),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: 22,
+        vertical: keyboardOpen ? 8 : 20,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: palette.glassBorder),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
                       children: <Widget>[
-                        Text('调整颜色', style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 2),
-                        Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.texts.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                '调整颜色',
+                                style: context.texts.labelSmall?.copyWith(
+                                  color: palette.onMuted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.texts.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          key: const ValueKey<String>('color-picker-close'),
+                          tooltip: '关闭',
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 19,
+                            color: palette.inkSecondary,
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                  IconButton(
-                    key: const ValueKey<String>('color-picker-close'),
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.close_rounded, size: 19, color: palette.inkSecondary),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Container(
-                height: 46,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: palette.hairline),
-                ),
-                child: Text(
-                  colorToHex(color),
-                  style: context.mono.copyWith(color: readableOn(color), fontWeight: FontWeight.w700, fontSize: 13, letterSpacing: 0.8),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _SaturationValuePad(hsv: _hsv, onChanged: _setHsv),
-              const SizedBox(height: 12),
-              _HueSlider(hue: _hsv.hue, onChanged: (hue) => _setHsv(_hsv.withHue(hue))),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  for (final swatch in _swatches)
-                    _SwatchDot(
-                      color: swatch,
-                      selected: color.toARGB32() == swatch.toARGB32(),
-                      onTap: () => _setHsv(HSVColor.fromColor(swatch)),
+                    const SizedBox(height: 10),
+                    Container(
+                      height: 46,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: palette.hairline),
+                      ),
+                      child: Text(
+                        colorToHex(color),
+                        style: context.mono.copyWith(
+                          color: readableOn(color),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                key: const ValueKey<String>('color-hex-field'),
-                controller: _hex,
-                maxLength: 9,
-                textCapitalization: TextCapitalization.characters,
-                style: context.mono.copyWith(color: palette.ink, fontSize: 13),
-                decoration: InputDecoration(
-                  labelText: 'HEX',
-                  hintText: '#FF2E93',
-                  counterText: '',
-                  errorText: _error,
-                  prefixIcon: Icon(Icons.tag_rounded, size: 16, color: palette.onMuted),
+                    const SizedBox(height: 12),
+                    _SaturationValuePad(
+                      hsv: _hsv,
+                      onChanged: _setHsv,
+                      height: compactHeight ? 112 : _SaturationValuePad._height,
+                    ),
+                    const SizedBox(height: 12),
+                    _HueSlider(
+                      hue: _hsv.hue,
+                      onChanged: (hue) => _setHsv(_hsv.withHue(hue)),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        for (final swatch in _swatches)
+                          _SwatchDot(
+                            color: swatch,
+                            selected: color.toARGB32() == swatch.toARGB32(),
+                            onTap: () => _setHsv(HSVColor.fromColor(swatch)),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      key: const ValueKey<String>('color-hex-field'),
+                      controller: _hex,
+                      maxLength: 9,
+                      textCapitalization: TextCapitalization.characters,
+                      style: context.mono.copyWith(
+                        color: palette.ink,
+                        fontSize: 13,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'HEX',
+                        hintText: '#FF2E93',
+                        counterText: '',
+                        errorText: _error,
+                        prefixIcon: Icon(
+                          Icons.tag_rounded,
+                          size: 16,
+                          color: palette.onMuted,
+                        ),
+                      ),
+                      onSubmitted: (_) => _apply(),
+                    ),
+                  ],
                 ),
-                onSubmitted: (_) => _apply(),
               ),
-              const SizedBox(height: 12),
-              Row(
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
+              child: Row(
                 children: <Widget>[
                   Expanded(
                     child: OutlinedButton(
@@ -168,8 +227,8 @@ class _ColorPickerDialogState extends State<ColorPickerDialog> {
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -177,10 +236,15 @@ class _ColorPickerDialogState extends State<ColorPickerDialog> {
 }
 
 class _SaturationValuePad extends StatelessWidget {
-  const _SaturationValuePad({required this.hsv, required this.onChanged});
+  const _SaturationValuePad({
+    required this.hsv,
+    required this.onChanged,
+    required this.height,
+  });
 
   final HSVColor hsv;
   final ValueChanged<HSVColor> onChanged;
+  final double height;
 
   static const double _height = 148;
   static const double _thumb = 20;
@@ -191,14 +255,15 @@ class _SaturationValuePad extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final pureHue = HSVColor.fromAHSV(1, hsv.hue, 1, 1).toColor();
+        final padHeight = height;
         void handle(Offset local) {
           final saturation = (local.dx / width).clamp(0.0, 1.0).toDouble();
-          final value = (1.0 - local.dy / _height).clamp(0.0, 1.0).toDouble();
+          final value = (1.0 - local.dy / padHeight).clamp(0.0, 1.0).toDouble();
           onChanged(hsv.withSaturation(saturation).withValue(value));
         }
 
         return SizedBox(
-          height: _height,
+          height: padHeight,
           child: GestureDetector(
             key: const ValueKey<String>('color-sv-pad'),
             behavior: HitTestBehavior.opaque,
@@ -211,7 +276,9 @@ class _SaturationValuePad extends StatelessWidget {
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: <Color>[Colors.white, pureHue]),
+                        gradient: LinearGradient(
+                          colors: <Color>[Colors.white, pureHue],
+                        ),
                       ),
                     ),
                   ),
@@ -227,8 +294,12 @@ class _SaturationValuePad extends StatelessWidget {
                     ),
                   ),
                   Positioned(
-                    left: (hsv.saturation * width - _thumb / 2).clamp(0.0, width - _thumb).toDouble(),
-                    top: ((1 - hsv.value) * _height - _thumb / 2).clamp(0.0, _height - _thumb).toDouble(),
+                    left: (hsv.saturation * width - _thumb / 2)
+                        .clamp(0.0, width - _thumb)
+                        .toDouble(),
+                    top: ((1 - hsv.value) * padHeight - _thumb / 2)
+                        .clamp(0.0, padHeight - _thumb)
+                        .toDouble(),
                     child: Container(
                       width: _thumb,
                       height: _thumb,
@@ -236,7 +307,13 @@ class _SaturationValuePad extends StatelessWidget {
                         shape: BoxShape.circle,
                         color: hsv.toColor(),
                         border: Border.all(color: Colors.white, width: 2.5),
-                        boxShadow: <BoxShadow>[BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 6, offset: const Offset(0, 2))],
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -278,7 +355,9 @@ class _HueSlider extends StatelessWidget {
           onChanged(next);
         }
 
-        final thumbLeft = (hue / 360.0 * width - _thumb / 2).clamp(0.0, width - _thumb).toDouble();
+        final thumbLeft = (hue / 360.0 * width - _thumb / 2)
+            .clamp(0.0, width - _thumb)
+            .toDouble();
         return SizedBox(
           height: _height,
           child: GestureDetector(
@@ -310,7 +389,13 @@ class _HueSlider extends StatelessWidget {
                       shape: BoxShape.circle,
                       color: HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
                       border: Border.all(color: Colors.white, width: 2.5),
-                      boxShadow: <BoxShadow>[BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 5, offset: const Offset(0, 2))],
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.3),
+                          blurRadius: 5,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -324,7 +409,11 @@ class _HueSlider extends StatelessWidget {
 }
 
 class _SwatchDot extends StatelessWidget {
-  const _SwatchDot({required this.color, required this.selected, required this.onTap});
+  const _SwatchDot({
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
 
   final Color color;
   final bool selected;
@@ -350,8 +439,18 @@ class _SwatchDot extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: color,
-              border: Border.all(color: selected ? palette.accent : palette.glassBorder, width: selected ? 2.4 : 1.2),
-              boxShadow: selected ? <BoxShadow>[BoxShadow(color: palette.accent.withValues(alpha: 0.35), blurRadius: 8)] : null,
+              border: Border.all(
+                color: selected ? palette.accent : palette.glassBorder,
+                width: selected ? 2.4 : 1.2,
+              ),
+              boxShadow: selected
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: palette.accent.withValues(alpha: 0.35),
+                        blurRadius: 8,
+                      ),
+                    ]
+                  : null,
             ),
           ),
         ),

@@ -18,6 +18,7 @@ class DetailHeader extends StatelessWidget {
     this.below,
     this.fallbackLocation,
     this.showThemeButton = true,
+    this.titleLeading,
   });
 
   final String title;
@@ -26,6 +27,8 @@ class DetailHeader extends StatelessWidget {
   final Widget? below;
   final String? fallbackLocation;
   final bool showThemeButton;
+  /// Optional brand mark shown between the back button and the title.
+  final Widget? titleLeading;
 
   @override
   Widget build(BuildContext context) {
@@ -60,6 +63,10 @@ class DetailHeader extends StatelessWidget {
           },
         ),
         const SizedBox(width: 10),
+        if (titleLeading != null) ...<Widget>[
+          titleLeading!,
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

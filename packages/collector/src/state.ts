@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS seen_sources (
   harness_id  TEXT NOT NULL,
   source_key  TEXT NOT NULL,
   first_seen  TEXT NOT NULL,
+  max_total_tokens INTEGER,
   PRIMARY KEY (harness_id, source_key)
 );
 CREATE TABLE IF NOT EXISTS quarantine (
@@ -98,6 +99,17 @@ export function computeRetryDelayMs(newAttempts: number, jitterMs: number = Math
   return seconds * 1000 + Math.max(0, Math.min(1000, jitterMs));
 }
 
+/** Extracts total_tokens from a stored outbox event payload; null when unparseable or absent. */
+function payloadTotalTokens(payloadJson: string): number | null {
+  try {
+    const parsed = JSON.parse(payloadJson) as { total_tokens?: unknown } | null;
+    const value = parsed?.total_tokens;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export class CollectorState {
   private readonly db: DatabaseSync;
   private closed = false;
@@ -106,6 +118,12 @@ export class CollectorState {
     mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(dbPath);
     this.db.exec(SCHEMA_SQL);
+    // Migration for state DBs created before max_total_tokens existed: legacy
+    // rows keep NULL (unknown) and are backfilled lazily from the outbox payload.
+    const seenColumns = this.db.prepare('PRAGMA table_info(seen_sources)').all() as Array<Record<string, unknown>>;
+    if (!seenColumns.some((col) => asString(col.name) === 'max_total_tokens')) {
+      this.db.exec('ALTER TABLE seen_sources ADD COLUMN max_total_tokens INTEGER');
+    }
   }
 
   close(): void {
@@ -232,11 +250,35 @@ export class CollectorState {
     return Boolean(row);
   }
 
+  /**
+   * Returns undefined when the source key was never seen, null when it was seen
+   * by an older schema version (no recorded snapshot size), or the largest raw
+   * token snapshot enqueued so far. Lets a later, larger streaming snapshot of
+   * the same message be re-enqueued and corrected server-side.
+   */
+  getSeenSourceMaxTotal(harnessId: string, sourceKey: string): number | null | undefined {
+    const hashed = sha256Hex(sourceKey);
+    const row = this.db
+      .prepare('SELECT max_total_tokens FROM seen_sources WHERE harness_id = ? AND source_key = ?')
+      .get(harnessId, hashed) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    if (row.max_total_tokens === null || row.max_total_tokens === undefined) return null;
+    return asNumber(row.max_total_tokens);
+  }
+
   /** Stores only sha256(source_key): raw session / response identifiers never reach the state DB. */
-  markSeenSource(harnessId: string, sourceKey: string, nowIso: string): void {
+  markSeenSource(harnessId: string, sourceKey: string, nowIso: string, maxTotalTokens?: number): void {
+    const total = typeof maxTotalTokens === 'number' && Number.isFinite(maxTotalTokens) ? Math.max(0, Math.floor(maxTotalTokens)) : null;
     this.db
-      .prepare('INSERT OR IGNORE INTO seen_sources (harness_id, source_key, first_seen) VALUES (?, ?, ?)')
-      .run(harnessId, sha256Hex(sourceKey), nowIso);
+      .prepare(
+        `INSERT INTO seen_sources (harness_id, source_key, first_seen, max_total_tokens) VALUES (?, ?, ?, ?)
+         ON CONFLICT(harness_id, source_key) DO UPDATE SET max_total_tokens = CASE
+           WHEN excluded.max_total_tokens IS NULL THEN seen_sources.max_total_tokens
+           WHEN seen_sources.max_total_tokens IS NULL THEN excluded.max_total_tokens
+           WHEN excluded.max_total_tokens > seen_sources.max_total_tokens THEN excluded.max_total_tokens
+           ELSE seen_sources.max_total_tokens END`,
+      )
+      .run(harnessId, sha256Hex(sourceKey), nowIso, total);
   }
 
   // ——— outbox ———
@@ -247,6 +289,38 @@ export class CollectorState {
       .prepare('INSERT OR IGNORE INTO outbox (event_id, payload_json, created_at) VALUES (?, ?, ?)')
       .run(eventId, payloadJson, nowIso);
     return Number(res.changes) > 0;
+  }
+
+  /**
+   * Queues an event snapshot, upgrading an existing outbox row when the new
+   * snapshot carries a larger total_tokens. An already-sent row is reset to
+   * pending so the server can apply its larger-snapshot correction; a stale or
+   * equal snapshot is a no-op. Returns 'inserted' | 'upgraded' | 'duplicate'.
+   */
+  upsertEventSnapshot(eventId: string, payloadJson: string, nowIso: string): 'inserted' | 'upgraded' | 'duplicate' {
+    const existing = this.db
+      .prepare('SELECT payload_json FROM outbox WHERE event_id = ?')
+      .get(eventId) as Record<string, unknown> | undefined;
+    if (!existing) {
+      this.db.prepare('INSERT OR IGNORE INTO outbox (event_id, payload_json, created_at) VALUES (?, ?, ?)').run(eventId, payloadJson, nowIso);
+      return 'inserted';
+    }
+    const existingTotal = payloadTotalTokens(asString(existing.payload_json));
+    const newTotal = payloadTotalTokens(payloadJson);
+    if (existingTotal === null || newTotal === null || newTotal <= existingTotal) return 'duplicate';
+    this.db
+      .prepare(
+        'UPDATE outbox SET payload_json = ?, sent_at = NULL, attempts = 0, next_retry_at = NULL, last_error = NULL WHERE event_id = ?',
+      )
+      .run(payloadJson, eventId);
+    return 'upgraded';
+  }
+
+  /** total_tokens recorded in the outbox payload for an event, or null when unknown/absent. */
+  getOutboxTotalTokens(eventId: string): number | null {
+    const row = this.db.prepare('SELECT payload_json FROM outbox WHERE event_id = ?').get(eventId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return payloadTotalTokens(asString(row.payload_json));
   }
 
   pendingEvents(nowIso: string, limit: number): OutboxRow[] {

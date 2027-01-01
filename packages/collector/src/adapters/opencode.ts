@@ -13,15 +13,21 @@ import type {
   ScanResult,
 } from './types.js';
 
-const CURSOR_KV_KEY = 'opencode.cursor';
+const CURSOR_KV_PREFIX = 'opencode.cursor';
 
 interface OpenCodeCursor {
   timeCreated: number;
   id: string;
 }
 
-function readCursor(ctx: ScanContext): OpenCodeCursor | null {
-  const raw = ctx.kv.get(CURSOR_KV_KEY);
+function cursorKvKey(ctx: ScanContext, parserVersion: number): string {
+  // Scope the incremental cursor to one database file (and its identity / parser version) so
+  // multiple databases or a replaced / re-created DB never share or inherit a stale cursor.
+  return `${CURSOR_KV_PREFIX}:${ctx.fileKey}:${ctx.file.inode}:${parserVersion}`;
+}
+
+function readCursor(ctx: ScanContext, key: string): OpenCodeCursor | null {
+  const raw = ctx.kv.get(key);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -96,7 +102,8 @@ export class OpenCodeAdapter extends BaseAdapter {
         return { records: [], nextByteOffset: ctx.file.size, nextLineOffset: 0, warnings: ['opencode schema mismatch'], degraded: true };
       }
       const hasSession = tables.has('session');
-      const saved = readCursor(ctx);
+      const kvKey = cursorKvKey(ctx, this.parserVersion);
+      const saved = readCursor(ctx, kvKey);
       const lookbackMs = ctx.initialLookbackDays.opencode * 24 * 60 * 60 * 1000;
       const since = ctx.nowMs - lookbackMs;
 
@@ -172,7 +179,7 @@ export class OpenCodeAdapter extends BaseAdapter {
         records.push(record);
       }
       const kvUpdates: Record<string, string> = {};
-      if (maxTime !== null && maxId !== null) kvUpdates[CURSOR_KV_KEY] = JSON.stringify([maxTime, maxId]);
+      if (maxTime !== null && maxId !== null) kvUpdates[kvKey] = JSON.stringify([maxTime, maxId]);
       return {
         records,
         nextByteOffset: ctx.file.size,

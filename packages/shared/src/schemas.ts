@@ -47,7 +47,6 @@ export const VendorNameSchema = z
   .regex(/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._()（）\[\]【】·/&+\-]{0,79}$/u, 'invalid vendor name');
 
 const tokenInt = z.number().int().min(0).max(MAX_TOKEN_COUNT);
-const tokenCounter = z.number().min(0).max(MAX_TOKEN_COUNT);
 
 const UsageEventObjectSchema = z
   .object({
@@ -73,7 +72,7 @@ const UsageEventObjectSchema = z
     cache_read_tokens: tokenInt,
     cache_write_tokens: tokenInt,
     reasoning_tokens: tokenInt,
-    total_tokens: tokenCounter,
+    total_tokens: tokenInt,
     is_unclassified_breakdown: z.boolean(),
     estimated_cost_usd: z.number().min(0).max(1_000_000_000),
     pricing_matched: z.boolean(),

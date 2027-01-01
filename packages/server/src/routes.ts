@@ -25,6 +25,7 @@ import type {
   DevicesResponse,
   HeatmapDay,
   HeatmapResponse,
+  HeatmapYearsResponse,
   HarnessOverviewResponse,
   IngestBatchResponse,
   IngestRejectedEvent,
@@ -58,7 +59,7 @@ import {
 } from './auth.js';
 import type { AuthDeps } from './auth.js';
 import { applyCatalogUpdate, etagForVersion, loadCatalog, parseVersionHeader } from './catalog.js';
-import type { ServerConfig } from './config.js';
+import { SERVER_VERSION, type ServerConfig } from './config.js';
 import type { AppDb } from './db/client.js';
 import { ingestLog, usageEvents } from './db/schema.js';
 import type { UsageEventRow } from './db/schema.js';
@@ -182,6 +183,7 @@ const ROUTE_METHODS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/vendor-overview$/ },
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/harness-overview$/ },
   { method: 'GET', pattern: /^\/api\/v1\/heatmap$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/heatmap\/years$/ },
   { method: 'GET', pattern: /^\/api\/v1\/config\/catalog$/ },
   { method: 'PUT', pattern: /^\/api\/v1\/config\/catalog$/ },
   { method: 'GET', pattern: /^\/api\/v1\/devices$/ },
@@ -251,7 +253,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
   }
 
   app.get('/health', (c) => {
-    return c.json({ ok: true, name: 'token-pulse', version: '0.1.0', time: deps.now().toISOString() });
+  return c.json({ ok: true, name: 'token-pulse', version: SERVER_VERSION, time: deps.now().toISOString() });
   });
 
   if (deps.localPair) {
@@ -769,6 +771,27 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       if (day.total_tokens > maxTokens) maxTokens = day.total_tokens;
     }
     const response: HeatmapResponse = { year, max_tokens: maxTokens, days };
+    return c.json(response);
+  });
+
+  app.get('/api/v1/heatmap/years', (c) => {
+    authorize(c, authDeps, 'read');
+    const query = c.req.query();
+    const tz = parseTzOffset(query.tz_offset_minutes);
+    const now = deps.now();
+    const currentYear = Number(formatDateUTC(new Date(now.getTime() + tz * 60_000)).slice(0, 4));
+    // Distinct years of all stored events, bucketed with the caller's offset, plus the caller's
+    // current year (so an empty instance still offers a selectable year). Unknown query params
+    // (including heatmap filters) are intentionally ignored: this endpoint lists all years.
+    const rows = deps.sqlite
+      .prepare("SELECT DISTINCT strftime('%Y', datetime(timestamp_utc, ?)) AS year FROM usage_events")
+      .all(tzModifier(tz)) as Array<{ year: string | null }>;
+    const years = new Set<number>([currentYear]);
+    for (const row of rows) {
+      const value = Number(row.year);
+      if (row.year !== null && Number.isInteger(value) && value >= 1970 && value <= 9999) years.add(value);
+    }
+    const response: HeatmapYearsResponse = { years: Array.from(years).sort((a, b) => a - b) };
     return c.json(response);
   });
 

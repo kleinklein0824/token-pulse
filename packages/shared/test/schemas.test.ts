@@ -107,7 +107,13 @@ describe('UsageEventSchema', () => {
   });
 
   it('rejects negative, fractional and oversized token counters', () => {
-    for (const patch of [{ input_tokens: -1 }, { output_tokens: 1.5 }, { total_tokens: 1e13, input_tokens: 1e13 }]) {
+    for (const patch of [
+      { input_tokens: -1 },
+      { output_tokens: 1.5 },
+      { total_tokens: 1e13, input_tokens: 1e13 },
+      // Unclassified events price total_tokens directly, so a fractional grand total must not slip past the component checks.
+      { is_unclassified_breakdown: true, total_tokens: 25050.5 },
+    ]) {
       expect(UsageEventSchema.safeParse({ ...validEvent(), ...patch }).success).toBe(false);
     }
   });

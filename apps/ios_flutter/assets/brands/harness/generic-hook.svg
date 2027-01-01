@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Generic Hook (generated monogram fallback)</title>
+  <rect width="64" height="64" rx="14" fill="#64748B"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(8 19) scale(0.92)" d="M19 6 C15 1.2 6.5 1.2 3 7 C0 12 0 16 3.5 21 C7 26.8 15 27 19 23 L19 15 L11 15"/><path transform="translate(36 19) scale(0.92)" d="M2 1 L2 27 M18 1 L18 27 M2 14 L18 14"/></g>
+</svg>

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { zstdCompressSync } from 'node:zlib';
 import { computeEventId, deriveDeviceId, generateSalt, saltedSha256, sha256Hex } from '@token-pulse/shared';
 import { createAdapter, buildEnabledAdapters, listHarnessBindings } from '../src/adapters/registry.js';
@@ -211,6 +212,83 @@ describe('codex adapter', () => {
       expect(event.harness_version).toBe('0.43.0');
     }
   });
+
+  it('keeps suppressing token_count across chunks and dedupes response_id snapshots', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const dir = path.join(ctx.home, '.codex', 'sessions', '2026', '01', '15');
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'rollout-cross-chunk.jsonl');
+    const usage1 = { input_tokens: 1000, cached_input_tokens: 100, output_tokens: 100, reasoning_output_tokens: 20, total_tokens: 1100 };
+    writeJsonl(file, [
+      {
+        timestamp: '2026-01-15T10:00:00.000Z',
+        type: 'session_meta',
+        payload: { id: 'session-codex-cross', timestamp: '2026-01-15T10:00:00.000Z', cwd: '/home/canary-user/codex-cross', cli_version: '0.43.0', model_provider: 'openai', model: 'gpt-5-codex' },
+      },
+      {
+        timestamp: '2026-01-15T10:00:10.000Z',
+        type: 'token_usage_record',
+        payload: { response_id: 'resp_cross_1', session_id: 'session-codex-cross', model: 'gpt-5-codex', model_provider: 'openai', usage: usage1 },
+      },
+    ]);
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'codex' });
+    expect(r1.totals.enqueued).toBe(1);
+    expect(r1.totals.duplicates).toBe(0);
+
+    // A later chunk adds: a token_count without response_id (must stay suppressed because a
+    // token_usage_record was seen in an earlier chunk), a duplicate snapshot for resp_cross_1,
+    // and a new token_usage_record resp_cross_2 that also shows up as a token_count carrying
+    // its response_id (must not double count).
+    appendFileSync(
+      file,
+      [
+        JSON.stringify({
+          timestamp: '2026-01-15T10:00:20.000Z',
+          type: 'event_msg',
+          payload: { type: 'token_count', session_id: 'session-codex-cross', info: { last_token_usage: { input_tokens: 777, cached_input_tokens: 0, output_tokens: 77, reasoning_output_tokens: 0, total_tokens: 854 } } },
+        }),
+        JSON.stringify({
+          timestamp: '2026-01-15T10:00:10.000Z',
+          type: 'token_usage_record',
+          payload: { response_id: 'resp_cross_1', session_id: 'session-codex-cross', model: 'gpt-5-codex', model_provider: 'openai', usage: usage1 },
+        }),
+        JSON.stringify({
+          timestamp: '2026-01-15T10:00:30.000Z',
+          type: 'token_usage_record',
+          payload: { response_id: 'resp_cross_2', session_id: 'session-codex-cross', model: 'gpt-5-codex', model_provider: 'openai', usage: { input_tokens: 200, output_tokens: 20, total_tokens: 220 } },
+        }),
+        JSON.stringify({
+          timestamp: '2026-01-15T10:00:30.000Z',
+          type: 'event_msg',
+          payload: { type: 'token_count', response_id: 'resp_cross_2', session_id: 'session-codex-cross', info: { last_token_usage: { input_tokens: 200, output_tokens: 20, total_tokens: 220 } } },
+        }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    ctx.clock.now += 5000;
+    const r2 = await engine.scanOnce({ harnessId: 'codex' });
+    expect(r2.totals.enqueued).toBe(1);
+    expect(r2.totals.duplicates).toBe(1);
+    engine.close();
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const e1 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'codex', 'resp_cross_1'));
+    expect(e1).toBeDefined();
+    expect(e1!.input_tokens).toBe(900);
+    expect(e1!.cache_read_tokens).toBe(100);
+    expect(e1!.output_tokens).toBe(100);
+    expect(e1!.reasoning_tokens).toBe(20);
+    expect(e1!.total_tokens).toBe(1100);
+    const e2 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'codex', 'resp_cross_2'));
+    expect(e2).toBeDefined();
+    expect(e2!.input_tokens).toBe(200);
+    expect(e2!.output_tokens).toBe(20);
+    expect(e2!.total_tokens).toBe(220);
+    expect(e2!.is_unclassified_breakdown).toBe(false);
+    expect(events.some((e) => String(e.event_id).includes('token_count'))).toBe(false);
+    expect(events.some((e) => e.input_tokens === 777)).toBe(false);
+  });
 });
 
 describe('deepseek-harness (dsh) adapter', () => {
@@ -367,6 +445,117 @@ describe('deepseek-harness (dsh) adapter', () => {
     const gateway = findEvent(events, 'unknown-route/some-model');
     expect(gateway.provider_vendor).toBe('Magpie 网关');
   });
+
+  it('upgrades an attempt placeholder into the assistant message with a larger snapshot across chunks', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const file = path.join(ctx.home, '.dsh', 'sessions', 'proj-cross', 'session.v1.jsonl');
+    const header = { type: 'session', version: 1, id: 'session-dsh-cross', cwd: '/home/canary-user/dsh-cross', time: '2026-01-17T10:00:00.000Z' };
+    const attempt1 = {
+      type: 'assistant/attempt',
+      time: '2026-01-17T10:00:10.000Z',
+      seq: 1,
+      data: { turn: 1, step: 1, model: 'deepseek-reasoner', provider: 'deepseek', usage: { inputTokens: 100, outputTokens: 10, reasoningTokens: 4 } },
+    };
+    writeJsonl(file, [header, attempt1]);
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'deepseek-harness' });
+    expect(r1.totals.enqueued).toBe(1);
+    expect(r1.totals.duplicates).toBe(0);
+    const attempt1Key = 'attempt:1:1:2026-01-17T10:00:10.000Z';
+    let events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.event_id).toBe(computeEventId(ctx.config.device_id, 'deepseek-harness', attempt1Key));
+    expect(events[0]!.total_tokens).toBe(110);
+    expect(events[0]!.harness_version).toBe('v1');
+
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'assistant/message',
+        time: '2026-01-17T10:00:12.000Z',
+        seq: 2,
+        data: {
+          turn: 1,
+          step: 1,
+          message: { id: 'msg_dsh_chunk1', role: 'assistant', content: [{ type: 'text', text: CANARY.response }], source: { model: 'deepseek-reasoner', provider: 'deepseek' } },
+          usage: { inputTokens: 120, outputTokens: 20, cacheReadTokens: 5, cacheWriteTokens: 2, reasoningTokens: 5 },
+        },
+      }) + '\n',
+      'utf8',
+    );
+    ctx.clock.now += 1000;
+    const r2 = await engine.scanOnce({ harnessId: 'deepseek-harness' });
+    expect(r2.totals.enqueued).toBe(1);
+    expect(r2.totals.duplicates).toBe(0);
+    events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.event_id).toBe(computeEventId(ctx.config.device_id, 'deepseek-harness', attempt1Key));
+    expect(events[0]!.input_tokens).toBe(120);
+    expect(events[0]!.output_tokens).toBe(20);
+    expect(events[0]!.cache_read_tokens).toBe(5);
+    expect(events[0]!.cache_write_tokens).toBe(2);
+    expect(events[0]!.reasoning_tokens).toBe(5);
+    expect(events[0]!.total_tokens).toBe(147);
+
+    // Turn 2: a usage-less message is ignored and does not block the attempt placeholder.
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'assistant/message',
+        time: '2026-01-17T10:00:15.000Z',
+        seq: 3,
+        data: { turn: 2, step: 1, message: { id: 'msg_dsh_nousage', role: 'assistant', content: [{ type: 'text', text: CANARY.response }], source: { model: 'deepseek-reasoner', provider: 'deepseek' } } },
+      }) + '\n',
+      'utf8',
+    );
+    ctx.clock.now += 1000;
+    const r3 = await engine.scanOnce({ harnessId: 'deepseek-harness' });
+    expect(r3.totals.enqueued).toBe(0);
+
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'assistant/attempt',
+        time: '2026-01-17T10:00:20.000Z',
+        seq: 4,
+        data: { turn: 2, step: 1, model: 'deepseek-reasoner', provider: 'deepseek', usage: { inputTokens: 80, outputTokens: 8 } },
+      }) + '\n',
+      'utf8',
+    );
+    ctx.clock.now += 1000;
+    const r4 = await engine.scanOnce({ harnessId: 'deepseek-harness' });
+    expect(r4.totals.enqueued).toBe(1);
+    const attempt2Key = 'attempt:2:1:2026-01-17T10:00:20.000Z';
+
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'assistant/message',
+        time: '2026-01-17T10:00:22.000Z',
+        seq: 5,
+        data: {
+          turn: 2,
+          step: 1,
+          message: { id: 'msg_dsh_nousage', role: 'assistant', content: [{ type: 'text', text: CANARY.response }], source: { model: 'deepseek-reasoner', provider: 'deepseek' } },
+          usage: { inputTokens: 90, outputTokens: 9, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 },
+        },
+      }) + '\n',
+      'utf8',
+    );
+    ctx.clock.now += 1000;
+    const r5 = await engine.scanOnce({ harnessId: 'deepseek-harness' });
+    expect(r5.totals.enqueued).toBe(1);
+    engine.close();
+    events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const e2 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'deepseek-harness', attempt2Key));
+    expect(e2).toBeDefined();
+    expect(e2!.total_tokens).toBe(99);
+    expect(e2!.input_tokens).toBe(90);
+    expect(e2!.output_tokens).toBe(9);
+    expect(events.some((e) => e.event_id === computeEventId(ctx.config.device_id, 'deepseek-harness', 'msg_dsh_chunk1'))).toBe(false);
+    expect(events.some((e) => e.event_id === computeEventId(ctx.config.device_id, 'deepseek-harness', 'msg_dsh_nousage'))).toBe(false);
+  });
 });
 
 describe('opencode adapter', () => {
@@ -431,6 +620,72 @@ describe('opencode adapter', () => {
     const h = report.harnesses.find((x) => x.harness_id === 'opencode');
     expect(h?.degraded).toBe(true);
     expect(h?.warnings).toContain('opencode schema mismatch');
+  });
+
+  it('keeps a per-database cursor so multiple opencode databases never skip rows', async () => {
+    const home = createTempDir();
+    const info = fx.buildOpenCodeDb(home, FIXED_NOW);
+    const dbA = info.file;
+    const dbB = path.join(home, 'opencode-secondary.db');
+    copyFileSync(dbA, dbB);
+    fx.appendOpenCodeMessage(home, 'msg_opencode_a', FIXED_NOW - 1000, {
+      role: 'assistant',
+      providerID: 'deepseek',
+      modelID: 'deepseek-chat',
+      tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } },
+    });
+    {
+      const db = new DatabaseSync(dbB);
+      try {
+        db.exec('DELETE FROM message');
+        db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)').run(
+          'msg_opencode_b',
+          'ses_opencode_1',
+          FIXED_NOW - 20000,
+          JSON.stringify({ role: 'assistant', providerID: 'deepseek', modelID: 'deepseek-chat', tokens: { input: 20, output: 2, reasoning: 0, cache: { read: 0, write: 0 } } }),
+        );
+      } finally {
+        db.close();
+      }
+    }
+    const ctx = makeTestContext({
+      home,
+      platform: 'linux',
+      config: { custom_harnesses: [{ id: 'opencode', display_name: 'OpenCode', base_adapter: 'opencode', enabled: true, scan_paths: [dbA, dbB] }] },
+    });
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'opencode' });
+    expect(r1.totals.enqueued).toBe(3);
+    let events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(3);
+    for (const key of ['msg_opencode_1', 'msg_opencode_a', 'msg_opencode_b']) {
+      expect(events.some((e) => e.event_id === computeEventId(ctx.config.device_id, 'opencode', key))).toBe(true);
+    }
+    // A row older than db A's cursor (FIXED_NOW-1000) but newer than db B's cursor
+    // (FIXED_NOW-20000) must still be picked up from db B on the next scan.
+    {
+      const db = new DatabaseSync(dbB);
+      try {
+        db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)').run(
+          'msg_opencode_b2',
+          'ses_opencode_1',
+          FIXED_NOW - 15000,
+          JSON.stringify({ role: 'assistant', providerID: 'deepseek', modelID: 'deepseek-chat', tokens: { input: 30, output: 3, reasoning: 0, cache: { read: 0, write: 0 } } }),
+        );
+      } finally {
+        db.close();
+      }
+    }
+    ctx.clock.now += 5000;
+    const r2 = await engine.scanOnce({ harnessId: 'opencode' });
+    expect(r2.totals.enqueued).toBe(1);
+    engine.close();
+    events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(4);
+    const e = events.find((ev) => ev.event_id === computeEventId(ctx.config.device_id, 'opencode', 'msg_opencode_b2'));
+    expect(e).toBeDefined();
+    expect(e!.input_tokens).toBe(30);
+    expect(e!.output_tokens).toBe(3);
   });
 });
 
@@ -500,6 +755,57 @@ describe('minimax adapter', () => {
     expect(stateText).not.toContain(CANARY.response);
     expect(stateText).not.toContain(CANARY.email);
     expect(stateText).not.toContain('ses_minimax_1');
+  });
+
+  it('keeps a per-database last_id cursor so multiple minimax databases never skip rows', async () => {
+    const home = createTempDir();
+    const dbA = fx.buildMiniMaxDb(home, FIXED_NOW).file;
+    const dbB = path.join(home, 'minimax-secondary.sqlite');
+    copyFileSync(dbA, dbB);
+    {
+      const db = new DatabaseSync(dbB);
+      try {
+        db.exec('DELETE FROM local_runtime_token_usage');
+        db.prepare(
+          'INSERT INTO local_runtime_token_usage (id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, raw, cost_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run(1, 'ses_minimax_b', 'coder', 'minimax-cli', 'b-1', 'MiniMax-M4', FIXED_NOW - 20 * 86400000, 50, 5, 0, 0, 0, null, 0);
+      } finally {
+        db.close();
+      }
+    }
+    const ctx = makeTestContext({
+      home,
+      platform: 'linux',
+      config: { custom_harnesses: [{ id: 'minimax', display_name: 'MiniMax', base_adapter: 'minimax', enabled: true, scan_paths: [dbA, dbB] }] },
+    });
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'minimax' });
+    expect(r1.totals.enqueued).toBe(4);
+    let events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(4);
+    expect(events.some((e) => e.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_b:b-1:1'))).toBe(true);
+    expect(events.some((e) => e.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_1:turn-1:1'))).toBe(true);
+    // db A's cursor sits at id 4; this new db B row (id 2) must not be skipped by it.
+    {
+      const db = new DatabaseSync(dbB);
+      try {
+        db.prepare(
+          'INSERT INTO local_runtime_token_usage (id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens, raw, cost_usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run(2, 'ses_minimax_b', 'coder', 'minimax-cli', 'b-2', 'MiniMax-M4', FIXED_NOW - 19 * 86400000, 60, 6, 0, 0, 0, null, 0);
+      } finally {
+        db.close();
+      }
+    }
+    ctx.clock.now += 5000;
+    const r2 = await engine.scanOnce({ harnessId: 'minimax' });
+    expect(r2.totals.enqueued).toBe(1);
+    engine.close();
+    events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(5);
+    const e2 = events.find((ev) => ev.event_id === computeEventId(ctx.config.device_id, 'minimax', 'ses_minimax_b:b-2:2'));
+    expect(e2).toBeDefined();
+    expect(e2!.input_tokens).toBe(60);
+    expect(e2!.output_tokens).toBe(6);
   });
 });
 

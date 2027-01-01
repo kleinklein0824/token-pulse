@@ -14,6 +14,7 @@ import '../../providers/ui_state_providers.dart';
 import '../../widgets/charts/trend_line_chart.dart';
 import '../../widgets/charts/vendor_stack_chart.dart';
 import '../../widgets/detail_header.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/gauge_ring.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/pulse_trace.dart';
@@ -110,6 +111,7 @@ class _HarnessDetailPageState extends ConsumerState<HarnessDetailPage> {
               children: <Widget>[
                 DetailHeader(
                   title: harnessDisplayName(widget.harnessId),
+                  titleLeading: BrandLogo.harness(widget.harnessId, size: 36),
                   subtitle: deviceName == null ? 'Harness 详情 · ${rangeLabel(range)}' : '在线设备：$deviceName',
                   below: const RangeSelector(),
                   fallbackLocation: '/harnesses',

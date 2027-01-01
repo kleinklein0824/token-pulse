@@ -265,7 +265,11 @@ export class CodexAdapter extends BaseAdapter {
     const codexConfig = readCodexConfig(ctx.homeDir);
     const records: RawUsageRecord[] = [];
     const fallbackCandidates: RawUsageRecord[] = [];
-    let sawTokenUsageRecord = false;
+    // Remember across chunks / scans that this rollout file uses the richer
+    // token_usage_record form, so a later chunk carrying only token_count events
+    // does not re-emit the same turns through the fallback path.
+    const recordSeenKey = `codex.record_seen:${ctx.fileKey}`;
+    let sawTokenUsageRecord = ctx.kv.get(recordSeenKey) === '1';
     let parseErrors = 0;
 
     const buildRecord = (
@@ -353,18 +357,24 @@ export class CodexAdapter extends BaseAdapter {
         const sessionId = str(payload.session_id) || meta.sessionId || 'unknown';
         const hash16 = sha256Hex(JSON.stringify(lastUsage)).slice(0, 16);
         const responseId = str(payload.response_id);
-        const sourceKey = `token_count:${responseId || sessionId}:${timestamp}:${hash16}`;
+        // A token_count that carries the same response_id as a token_usage_record must map
+        // to the same event id (the record uses response_id verbatim), otherwise the same
+        // response would be counted twice; without a response_id fall back to the composite key.
+        const sourceKey = responseId || `token_count:${sessionId}:${timestamp}:${hash16}`;
         const record = buildRecord(sourceKey, timestamp, lastUsage, payload);
         if (record) fallbackCandidates.push(record);
       }
     }
 
     if (!sawTokenUsageRecord && fallbackCandidates.length > 0) records.push(...fallbackCandidates);
+    const kvUpdates: Record<string, string> = {};
+    if (sawTokenUsageRecord) kvUpdates[recordSeenKey] = '1';
     return {
       records,
       nextByteOffset: chunk.nextByteOffset,
       nextLineOffset: chunk.nextLineOffset,
       parseErrors,
+      ...(sawTokenUsageRecord ? { kvUpdates } : {}),
     };
   }
 }

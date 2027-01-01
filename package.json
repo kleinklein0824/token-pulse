@@ -1,7 +1,7 @@
 {
   "name": "token-pulse",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TokenPulse — cross-device AI token metering: local collector, cloud aggregator, Flutter iOS app",
   "type": "module",
   "scripts": {

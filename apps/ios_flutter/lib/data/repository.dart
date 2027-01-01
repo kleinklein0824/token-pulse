@@ -58,17 +58,35 @@ class Repository {
 
   Future<RepositoryResult<SummaryResponse>> fetchSummary({
     String range = 'today',
+    String? from,
+    String? to,
     String? harness,
     String? model,
     String? vendor,
     String? device,
   }) {
+    // Custom ranges are identified by their date bounds: include them in both
+    // the request and the cache key so different windows never share a
+    // snapshot. Other presets ignore stray from/to values.
+    final custom = range == 'custom';
+    final fromValue = custom && from != null && from.isNotEmpty ? from : null;
+    final toValue = custom && to != null && to.isNotEmpty ? to : null;
     return _load<SummaryResponse>(
-      cacheKey: _tzKey(CacheKeys.summary(range, harness: harness, model: model, vendor: vendor, device: device)),
+      cacheKey: _tzKey(CacheKeys.summary(
+        range,
+        harness: harness,
+        model: model,
+        vendor: vendor,
+        device: device,
+        from: fromValue,
+        to: toValue,
+      )),
       path: '/summary',
       query: <String, dynamic>{
         'range': range,
         'tz_offset_minutes': _tzOffsetMinutes,
+        'from': ?fromValue,
+        'to': ?toValue,
         if (harness != null && harness.isNotEmpty) 'harness': harness,
         if (model != null && model.isNotEmpty) 'model': model,
         if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,
@@ -179,6 +197,33 @@ class Repository {
       },
       parser: HeatmapResponse.fromJson,
     );
+  }
+
+  /// Available years for the yearly heatmap selector (`GET /heatmap/years`).
+  ///
+  /// Older servers that predate the endpoint answer 404/405 (or 501): that is
+  /// treated as "no year list" (an empty [HeatmapYearsResponse]) so providers
+  /// can degrade to local fallback years instead of surfacing an error.
+  /// Other failures (auth, 5xx, network) still follow the normal snapshot
+  /// fallback in [_load] and are rethrown when no snapshot exists.
+  Future<RepositoryResult<HeatmapYearsResponse>> fetchHeatmapYears() async {
+    try {
+      return await _load<HeatmapYearsResponse>(
+        cacheKey: _tzKey(CacheKeys.heatmapYears),
+        path: '/heatmap/years',
+        query: <String, dynamic>{'tz_offset_minutes': _tzOffsetMinutes},
+        parser: HeatmapYearsResponse.fromJson,
+      );
+    } on ApiException catch (error) {
+      if (error.kind == ApiErrorKind.http && (error.statusCode == 404 || error.statusCode == 405 || error.statusCode == 501)) {
+        return RepositoryResult<HeatmapYearsResponse>(
+          data: const HeatmapYearsResponse(),
+          stale: false,
+          fetchedAt: _clock(),
+        );
+      }
+      rethrow;
+    }
   }
 
   Future<RepositoryResult<DevicesResponse>> fetchDevices() {

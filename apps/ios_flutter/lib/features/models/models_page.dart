@@ -9,6 +9,7 @@ import '../../data/repository.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/ui_state_providers.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/provider_badge.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
@@ -347,8 +348,8 @@ class _ModelVendorChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-          const SizedBox(width: 5),
+          BrandLogo.vendor(vendor.providerVendor, size: 16),
+          const SizedBox(width: 6),
           Flexible(child: Text(vendor.providerVendor, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: palette.ink, height: 1.2))),
           const SizedBox(width: 5),
           Text(formatCompact(vendor.totalTokens), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: palette.accent, height: 1.2)),
@@ -385,8 +386,8 @@ class _VendorOverviewCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              Container(width: 9, height: 9, decoration: BoxDecoration(color: accentColor, shape: BoxShape.circle)),
-              const SizedBox(width: 7),
+              BrandLogo.vendor(vendor.providerVendor, size: 30),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(vendor.providerVendor, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: palette.ink, height: 1.2)),
               ),

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { extractModelPrefix } from '@token-pulse/shared';
+import { rawSnapshotTotal } from '../pipeline.js';
 import { BaseAdapter, asRecord, toIsoTimestamp } from './base.js';
 import { num, readHeadText, readJsonlChunk, resolveScanTargets, safeJsonParse, statStamp, str, walkFiles } from './fsutil.js';
 import type {
@@ -357,17 +358,47 @@ function parseDshLines(lines: string[], header: Record<string, unknown> | null, 
     events.push({ obj, data, type, seq: seqNum });
   }
 
+  const assistantKey = (turnStep: string): string => `dsh.assistant:${ctx.fileKey}:${turnStep}`;
+  const sourceKeyKey = (turnStep: string): string => `dsh.key:${ctx.fileKey}:${turnStep}`;
+  // turn/step are numeric in real DSH logs; `str` only accepts strings, so normalize numbers first.
+  const ident = (value: unknown): string => (typeof value === 'number' && Number.isFinite(value) ? String(value) : str(value));
+  const turnStepOf = (data: Record<string, unknown>): string => {
+    const turn = ident(data.turn) || ident(data.turnId);
+    const step = ident(data.step) || ident(data.stepId);
+    return turn || step ? `${turn}:${step}` : '';
+  };
+  const isInherited = (ev: { seq: number }): boolean => inheritedBeforeSeq >= 0 && ev.seq >= 0 && ev.seq < inheritedBeforeSeq;
+  // Mark only assistant/message events that are usable metering records (non-inherited, with
+  // usage and a valid timestamp); a message row without usage must not suppress a countable
+  // assistant/attempt for the same turn/step.
   const messageKeys = new Set<string>();
   for (const ev of events) {
-    if (ev.type !== 'assistant/message') continue;
-    const key = `${str(ev.data.turn)}:${str(ev.data.step)}`;
+    if (ev.type !== 'assistant/message' || isInherited(ev)) continue;
+    if (!extractUsage(ev.data) || !toIsoTimestamp(ev.obj.time)) continue;
+    const key = turnStepOf(ev.data);
+    if (!key) continue;
     messageKeys.add(key);
-    out.kvUpdates[`dsh.assistant:${ctx.fileKey}:${key}`] = '1';
+    out.kvUpdates[assistantKey(key)] = '1';
   }
 
-  const attempts: Array<{ key: string; record: RawUsageRecord }> = [];
+  // Chosen source_key per (turn, step), persisted so an attempt parsed in an earlier chunk and
+  // the final assistant/message in a later chunk resolve to the same event id instead of
+  // double-counting the same LLM call.
+  const localKeys = new Map<string, string>();
+  const chooseSourceKey = (turnStep: string, fallback: string): string => {
+    if (!turnStep) return fallback;
+    const existing = localKeys.get(turnStep) ?? ctx.kv.get(sourceKeyKey(turnStep)) ?? undefined;
+    const key = existing || fallback;
+    localKeys.set(turnStep, key);
+    out.kvUpdates[sourceKeyKey(turnStep)] = key;
+    return key;
+  };
+  const attempts = new Map<string, { record: RawUsageRecord; snapshot: number; order: number }>();
+  // Use the canonical snapshot size (reasoning is already a subset of output) so an assistant
+  // message and a same-turn attempt are compared on the same scale as cross-scan dedupe.
+  const recordSnapshot = (record: RawUsageRecord): number => rawSnapshotTotal(record);
   for (const ev of events) {
-    if (inheritedBeforeSeq >= 0 && ev.seq >= 0 && ev.seq < inheritedBeforeSeq) continue;
+    if (isInherited(ev)) continue;
     const timestamp = toIsoTimestamp(ev.obj.time);
     const data = ev.data;
     if (ev.type === 'assistant/message' || ev.type === 'assistant/attempt') {
@@ -382,8 +413,9 @@ function parseDshLines(lines: string[], header: Record<string, unknown> | null, 
       const model = str(source?.model) || str(data.model) || 'unknown';
       const provider = str(source?.provider) || str(data.provider) || lastProvider;
       const messageId = str(message?.id);
-      const turn = str(data.turn) || str(data.turnId);
-      const step = str(data.step) || str(data.stepId);
+      const turn = ident(data.turn) || ident(data.turnId);
+      const step = ident(data.step) || ident(data.stepId);
+      const turnStep = turnStepOf(data);
       const record: RawUsageRecord = {
         source_key: '',
         timestamp_utc: timestamp,
@@ -401,14 +433,27 @@ function parseDshLines(lines: string[], header: Record<string, unknown> | null, 
       if (cwd) record.project_raw = cwd;
       if (harnessVersion) record.harness_version = harnessVersion;
       if (ev.type === 'assistant/message') {
-        record.source_key = messageId || `${sessionId}:${turn}:${step}:assistant`;
+        record.source_key = chooseSourceKey(turnStep, messageId || `${sessionId}:${turn}:${step}:assistant`);
+        if (turnStep) out.kvUpdates[assistantKey(turnStep)] = '1';
         out.records.push(record);
       } else {
-        const turnStep = `${turn}:${step}`;
-        const known = messageKeys.has(turnStep) || ctx.kv.get(`dsh.assistant:${ctx.fileKey}:${turnStep}`) === '1';
+        if (!turnStep) {
+          record.source_key = messageId || `attempt:${turn}:${step}:${timestamp}`;
+          out.records.push(record);
+          continue;
+        }
+        const known = messageKeys.has(turnStep) || ctx.kv.get(assistantKey(turnStep)) === '1';
         if (known) continue;
-        record.source_key = messageId || `attempt:${turn}:${step}:${timestamp}`;
-        attempts.push({ key: turnStep, record });
+        record.source_key = chooseSourceKey(turnStep, messageId || `attempt:${turn}:${step}:${timestamp}`);
+        const snapshot = recordSnapshot(record);
+        const previous = attempts.get(turnStep);
+        if (!previous) {
+          attempts.set(turnStep, { record, snapshot, order: attempts.size });
+        } else if (snapshot > previous.snapshot) {
+          // Multiple attempts in one chunk: keep the largest snapshot and the earliest time.
+          const earliest = String(previous.record.timestamp_utc) <= String(record.timestamp_utc) ? previous.record.timestamp_utc : record.timestamp_utc;
+          attempts.set(turnStep, { record: { ...record, timestamp_utc: earliest }, snapshot, order: previous.order });
+        }
       }
     } else if (ev.type === 'compaction/summary') {
       if (data.llmStreamCall === false) continue;
@@ -439,6 +484,7 @@ function parseDshLines(lines: string[], header: Record<string, unknown> | null, 
       out.records.push(record);
     }
   }
-  for (const attempt of attempts) out.records.push(attempt.record);
+  const orderedAttempts = Array.from(attempts.values()).sort((a, b) => a.order - b.order);
+  for (const attempt of orderedAttempts) out.records.push(attempt.record);
   return out;
 }

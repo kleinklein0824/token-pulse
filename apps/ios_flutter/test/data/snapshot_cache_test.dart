@@ -37,10 +37,22 @@ void main() {
     expect(CacheKeys.harnessOverview('30d', device: 'dev-1'), 'harness_overview:30d:dev-1');
     expect(CacheKeys.modelVendors('claude-sonnet-4', 'today', harness: 'codex'), 'model_vendors:claude-sonnet-4:today:codex:*');
     expect(CacheKeys.heatmap(2026), 'heatmap:2026:*:*:*:*');
+    expect(CacheKeys.heatmapYears, 'heatmap_years');
     expect(CacheKeys.devices, 'devices');
     expect(CacheKeys.catalog, 'catalog');
     // Different ranges / filters must never collide.
     expect(CacheKeys.summary('today'), isNot(CacheKeys.summary('7d')));
+    // Custom date bounds must never collide with each other or bare presets.
+    expect(
+      CacheKeys.summary('custom', from: '2026-03-01', to: '2026-03-15'),
+      'summary:custom:*:*:*:*:from=2026-03-01:to=2026-03-15',
+    );
+    expect(
+      CacheKeys.summary('custom', from: '2026-03-01', to: '2026-03-15'),
+      isNot(CacheKeys.summary('custom', from: '2026-03-01', to: '2026-03-16')),
+    );
+    expect(CacheKeys.summary('custom', from: '2026-03-01'), 'summary:custom:*:*:*:*:from=2026-03-01:to=');
+    expect(CacheKeys.summary('7d', from: '2026-03-01'), isNot('summary:7d:*:*:*:*'));
   });
 
   test('read returns null for missing entries', () {

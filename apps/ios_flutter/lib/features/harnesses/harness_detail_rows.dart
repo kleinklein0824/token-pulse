@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/models/harness_overview.dart';
 import '../../data/models/model_vendors.dart';
 import '../../widgets/provider_badge.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/share_bar.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
@@ -82,6 +83,8 @@ class HarnessVendorRow extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
+              BrandLogo.vendor(vendor.providerVendor, size: 20),
+              const SizedBox(width: 7),
               Flexible(child: Text(vendor.providerVendor, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: palette.ink, letterSpacing: -0.1))),
               const SizedBox(width: 6),
               ProviderTypeBadge(type: type),
@@ -117,6 +120,8 @@ class HarnessCrossVendorRow extends StatelessWidget {
               children: <Widget>[
                 Row(
                   children: <Widget>[
+                    BrandLogo.vendor(vendor.providerVendor, size: 20),
+                    const SizedBox(width: 7),
                     Flexible(child: Text(vendor.providerVendor, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: palette.ink))),
                     const SizedBox(width: 6),
                     ProviderTypeBadge(type: vendor.providerType),

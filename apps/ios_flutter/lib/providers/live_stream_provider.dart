@@ -15,12 +15,15 @@ import 'timezone_provider.dart';
 void refreshDashboardData(Ref ref) {
   ref.invalidate(todaySummaryProvider);
   ref.invalidate(summaryRangeProvider);
+  ref.invalidate(monthSummaryProvider);
   ref.invalidate(harnessOverviewProvider);
   ref.invalidate(modelOverviewProvider);
   ref.invalidate(vendorOverviewProvider);
   ref.invalidate(modelVendorsProvider);
   ref.invalidate(harnessSummaryProvider);
   ref.invalidate(todayHeatmapProvider);
+  ref.invalidate(heatmapYearsProvider);
+  ref.invalidate(heatmapForYearProvider);
   ref.invalidate(devicesProvider);
 }
 

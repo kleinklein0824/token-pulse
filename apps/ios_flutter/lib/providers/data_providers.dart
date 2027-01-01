@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/errors/api_exception.dart';
+import '../core/formatters/formatters.dart';
 import '../core/storage/config_store.dart';
 import '../data/models/catalog.dart';
 import '../data/models/devices.dart';
@@ -77,11 +78,122 @@ final summaryRangeProvider = FutureProvider.family<RepositoryResult<SummaryRespo
   );
 });
 
+/// Month-to-date summary for the Overview month card: from the 1st of the
+/// viewer's current local month through today (YYYY-MM-DD). The local calendar
+/// follows [nowProvider]; the repository sends the viewer's timezone offset so
+/// the server buckets days the same way. Day-card data is
+/// [todaySummaryProvider]. SSE refreshes invalidate this provider so the month
+/// total stays live.
+final monthSummaryProvider = FutureProvider<RepositoryResult<SummaryResponse>>((ref) async {
+  requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
+  final now = ref.watch(nowProvider)();
+  final monthStart = DateTime(now.year, now.month, 1);
+  final filters = ref.watch(filtersProvider);
+  final repository = ref.watch(repositoryProvider);
+  return repository.fetchSummary(
+    range: 'custom',
+    from: formatDate(monthStart),
+    to: formatDate(now),
+    harness: filters.harness,
+    model: filters.model,
+    vendor: filters.vendor,
+    device: filters.device,
+  );
+});
+
 /// Current-year GitHub-style activity heatmap.
 final todayHeatmapProvider = FutureProvider<RepositoryResult<HeatmapResponse>>((ref) async {
   requireConfig(ref);
   ref.watch(timezoneOffsetProvider);
   final year = ref.watch(nowProvider)().year;
+  final filters = ref.watch(filtersProvider);
+  final repository = ref.watch(repositoryProvider);
+  return repository.fetchHeatmap(
+    year: year,
+    harness: filters.harness,
+    model: filters.model,
+    vendor: filters.vendor,
+    device: filters.device,
+  );
+});
+
+/// Years available for the yearly heatmap selector, sorted newest first.
+///
+/// Calls `GET /heatmap/years` (the server already includes the current year)
+/// and always merges the viewer's current year. When the endpoint is missing,
+/// fails, or returns no usable years, degrades to the current year plus the
+/// previous five years so the selector stays usable offline and on older
+/// servers.
+final heatmapYearsProvider = FutureProvider<List<int>>((ref) async {
+  requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
+  final currentYear = ref.watch(nowProvider)().year;
+  final fallback = List<int>.unmodifiable(<int>[for (var i = 0; i < 6; i++) currentYear - i]);
+  final repository = ref.watch(repositoryProvider);
+  try {
+    final result = await repository.fetchHeatmapYears();
+    // Older servers answer 404/405/501 with an empty list (see
+    // Repository.fetchHeatmapYears); treat that like a failure so the selector
+    // still offers local fallback years instead of collapsing to one option.
+    if (result.data.years.isEmpty) return fallback;
+    final years = <int>{currentYear, ...result.data.years}.toList()..sort((a, b) => b.compareTo(a));
+    return List<int>.unmodifiable(years);
+  } on ApiException {
+    // The year list is an optional enhancement: network, auth, server and
+    // parse failures degrade to local fallback years instead of breaking the
+    // selector or the yearly heatmap itself.
+    return fallback;
+  }
+});
+
+/// Currently selected heatmap year, defaulting to the viewer's current year.
+///
+/// The user's selection is remembered across refreshes of
+/// [heatmapYearsProvider]. If the selected year is not in the available list
+/// it falls back to the current year when available, otherwise to the newest
+/// available year.
+class SelectedHeatmapYearNotifier extends Notifier<int> {
+  int? _preferred;
+
+  @override
+  int build() {
+    final currentYear = ref.watch(nowProvider)().year;
+    return _resolve(currentYear, ref.watch(heatmapYearsProvider).value);
+  }
+
+  /// Selects [year]. A year outside the available list falls back to the
+  /// current year when available, otherwise to the newest available year.
+  void select(int year) {
+    final currentYear = ref.read(nowProvider)().year;
+    final available = ref.read(heatmapYearsProvider).value;
+    if (available != null && available.isNotEmpty && !available.contains(year)) {
+      _preferred = available.contains(currentYear) ? currentYear : available.first;
+    } else {
+      _preferred = year;
+    }
+    state = _resolve(currentYear, available);
+  }
+
+  int _resolve(int currentYear, List<int>? available) {
+    final preferred = _preferred;
+    if (available == null || available.isEmpty) return preferred ?? currentYear;
+    if (preferred != null && available.contains(preferred)) return preferred;
+    if (available.contains(currentYear)) return currentYear;
+    return available.first;
+  }
+}
+
+final selectedHeatmapYearProvider = NotifierProvider<SelectedHeatmapYearNotifier, int>(SelectedHeatmapYearNotifier.new);
+
+/// Yearly activity heatmap for an explicit year. New UI pairs this with
+/// [selectedHeatmapYearProvider]:
+/// `ref.watch(heatmapForYearProvider(ref.watch(selectedHeatmapYearProvider)))`.
+/// [todayHeatmapProvider] keeps its original current-year semantics for the
+/// legacy UI and tests.
+final heatmapForYearProvider = FutureProvider.family<RepositoryResult<HeatmapResponse>, int>((ref, year) async {
+  requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
   final filters = ref.watch(filtersProvider);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchHeatmap(

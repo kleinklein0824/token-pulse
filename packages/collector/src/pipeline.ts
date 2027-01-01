@@ -34,6 +34,24 @@ export function localOffsetMinutes(now: Date = new Date()): number {
 }
 
 /**
+ * Monotonic raw snapshot size used for cross-scan dedupe of the same source_key.
+ * Every adapter canonicalizes output as inclusive of reasoning (shared builder
+ * sets reasoningIncludedInOutput = true), so reasoning is a subset of output and
+ * must not be added on top: the score is the same canonical total the builder
+ * produces (sum of classified components, or the reported total when larger).
+ * A later streaming snapshot with more usage scores higher while a retry of the
+ * same snapshot scores equal and stays a duplicate.
+ */
+export function rawSnapshotTotal(
+  raw: Pick<RawUsageRecord, 'input_tokens' | 'output_tokens' | 'cache_read_tokens' | 'cache_write_tokens' | 'reasoning_tokens' | 'total_tokens'>,
+): number {
+  const n = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0);
+  const output = Math.max(n(raw.output_tokens), n(raw.reasoning_tokens));
+  const sum = n(raw.input_tokens) + output + n(raw.cache_read_tokens) + n(raw.cache_write_tokens);
+  return Math.max(sum, n(raw.total_tokens));
+}
+
+/**
  * Normalize a raw project path before hashing: forward slashes, collapsed separators, no trailing
  * slash, lowercase on Windows. The normalized value is only fed to the salted hash, never stored.
  */

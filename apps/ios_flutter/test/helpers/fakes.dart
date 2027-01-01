@@ -152,6 +152,7 @@ class FakeRepository implements Repository {
     RepositoryResult<VendorOverviewResponse>? vendorOverview,
     RepositoryResult<ModelVendorsResponse>? modelVendors,
     RepositoryResult<HeatmapResponse>? heatmap,
+    RepositoryResult<HeatmapYearsResponse>? heatmapYears,
     RepositoryResult<DevicesResponse>? devices,
     RepositoryResult<CatalogConfig>? catalog,
     DateTime? fetchedAt,
@@ -161,6 +162,8 @@ class FakeRepository implements Repository {
         vendorOverview = vendorOverview ?? RepositoryResult<VendorOverviewResponse>(data: results.vendorOverview(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         modelVendors = modelVendors ?? RepositoryResult<ModelVendorsResponse>(data: results.modelVendors(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         heatmap = heatmap ?? RepositoryResult<HeatmapResponse>(data: results.heatmap(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
+        heatmapYears = heatmapYears ??
+            RepositoryResult<HeatmapYearsResponse>(data: const HeatmapYearsResponse(years: <int>[2026, 2025, 2024]), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         devices = devices ?? RepositoryResult<DevicesResponse>(data: results.devices(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         catalog = catalog ?? RepositoryResult<CatalogConfig>(data: results.catalog(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10));
 
@@ -171,12 +174,15 @@ class FakeRepository implements Repository {
   RepositoryResult<VendorOverviewResponse> vendorOverview;
   RepositoryResult<ModelVendorsResponse> modelVendors;
   RepositoryResult<HeatmapResponse> heatmap;
+  RepositoryResult<HeatmapYearsResponse> heatmapYears;
   RepositoryResult<DevicesResponse> devices;
   RepositoryResult<CatalogConfig> catalog;
 
   final List<String> calls = <String>[];
   final List<String> summaryRanges = <String>[];
   final List<String?> summaryHarnesses = <String?>[];
+  final List<String?> summaryFroms = <String?>[];
+  final List<String?> summaryTos = <String?>[];
   final List<String> overviewRanges = <String>[];
   final List<String> modelOverviewRanges = <String>[];
   final List<String?> modelOverviewHarnesses = <String?>[];
@@ -186,6 +192,8 @@ class FakeRepository implements Repository {
   final List<String> modelVendorRanges = <String>[];
   final List<String?> modelVendorHarnesses = <String?>[];
   int heatmapCalls = 0;
+  int heatmapYearsCalls = 0;
+  final List<int> heatmapRequestedYears = <int>[];
   int devicesCalls = 0;
   int catalogCalls = 0;
   int clearCacheCalls = 0;
@@ -204,6 +212,7 @@ class FakeRepository implements Repository {
   Object? vendorOverviewError;
   Object? modelVendorsError;
   Object? heatmapError;
+  Object? heatmapYearsError;
   Object? devicesError;
   Object? catalogError;
 
@@ -213,6 +222,8 @@ class FakeRepository implements Repository {
   @override
   Future<RepositoryResult<SummaryResponse>> fetchSummary({
     String range = 'today',
+    String? from,
+    String? to,
     String? harness,
     String? model,
     String? vendor,
@@ -221,6 +232,8 @@ class FakeRepository implements Repository {
     calls.add('summary');
     summaryRanges.add(range);
     summaryHarnesses.add(harness);
+    summaryFroms.add(from);
+    summaryTos.add(to);
     final error = summaryError;
     if (error != null) throw error;
     final source = harness == null ? summary : (harnessSummary ?? RepositoryResult<SummaryResponse>(data: summary.data, stale: summary.stale, fetchedAt: summary.fetchedAt));
@@ -288,9 +301,19 @@ class FakeRepository implements Repository {
   Future<RepositoryResult<HeatmapResponse>> fetchHeatmap({required int year, String? harness, String? model, String? vendor, String? device}) async {
     calls.add('heatmap');
     heatmapCalls++;
+    heatmapRequestedYears.add(year);
     final error = heatmapError;
     if (error != null) throw error;
     return heatmap;
+  }
+
+  @override
+  Future<RepositoryResult<HeatmapYearsResponse>> fetchHeatmapYears() async {
+    calls.add('heatmapYears');
+    heatmapYearsCalls++;
+    final error = heatmapYearsError;
+    if (error != null) throw error;
+    return heatmapYears;
   }
 
   @override

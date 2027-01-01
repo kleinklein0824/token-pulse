@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:intl/intl.dart';
 
 /// Number / date formatting helpers. All numeric displays in the UI go through
@@ -6,15 +8,58 @@ import 'package:intl/intl.dart';
 final NumberFormat _intFormat = NumberFormat.decimalPattern('en_US');
 
 /// Full integer with thousands separators, e.g. `1,250,000`.
-String formatInt(num value) => _intFormat.format(value.round());
+/// Non-finite values render as an em dash. Finite doubles beyond 64-bit int
+/// range are formatted through [BigInt] instead of overflowing or clamping.
+String formatInt(num value) {
+  if (!value.isFinite) return '—';
+  if (value is double && value.abs() >= 9223372036854775808.0) {
+    return _formatBigInt(BigInt.from(value));
+  }
+  return _intFormat.format(value.round());
+}
+
+String _formatBigInt(BigInt value) {
+  final digits = value.abs().toString();
+  final buffer = StringBuffer(value.isNegative ? '-' : '');
+  final firstGroup = digits.length % 3;
+  for (var i = 0; i < digits.length; i++) {
+    if (i != 0 && (i - firstGroup) % 3 == 0) buffer.write(',');
+    buffer.write(digits[i]);
+  }
+  return buffer.toString();
+}
 
 /// Compact token count: `999`, `1.3K`, `25.1K`, `1.25M`, `2.4B`.
+/// Non-finite values render as an em dash; rounding that reaches `1000` at a
+/// unit is promoted to the next unit (`999,999` -> `1M`, not `1000K`).
 String formatCompact(num value) {
+  if (!value.isFinite) return '—';
   final sign = value < 0 ? '-' : '';
   final abs = value.abs();
-  if (abs >= 1000000000) return '$sign${_compact(abs / 1000000000, 2)}B';
-  if (abs >= 1000000) return '$sign${_compact(abs / 1000000, 2)}M';
-  if (abs >= 1000) return '$sign${_compact(abs / 1000, 1)}K';
+  if (abs < 1000) {
+    final rounded = abs.round();
+    if (rounded == 0) return '0';
+    if (rounded >= 1000) return '${sign}1K';
+    return '$sign$rounded';
+  }
+  const units = <(double, String)>[
+    (1e12, 'T'),
+    (1e9, 'B'),
+    (1e6, 'M'),
+    (1e3, 'K'),
+  ];
+  for (var i = 0; i < units.length; i++) {
+    final (factor, suffix) = units[i];
+    if (abs < factor) continue;
+    final maxDecimals = suffix == 'K' ? 1 : 2;
+    var text = _compact(abs / factor, maxDecimals);
+    if (text == '1000' && i > 0) {
+      final (nextFactor, nextSuffix) = units[i - 1];
+      text = _compact(abs / nextFactor, 2);
+      return '$sign$text$nextSuffix';
+    }
+    return '$sign$text$suffix';
+  }
   return '$sign${abs.round()}';
 }
 
@@ -31,30 +76,38 @@ String _compact(double value, int maxDecimals) {
 /// USD amount. Small non-zero amounts keep up to 4 decimals (trimmed to >= 2).
 /// `null` renders as an em dash.
 String formatUsd(double? value, {int decimals = 2}) {
-  if (value == null) return '—';
+  if (value == null || !value.isFinite) return '—';
   final abs = value.abs();
+  final negative = value < 0;
   if (abs > 0 && abs < 1 && decimals == 2) {
-    var text = value.toStringAsFixed(4);
+    var text = abs.toStringAsFixed(4);
     text = text.replaceFirst(RegExp(r'0{1,2}$'), '');
     final parts = text.split('.');
     final fraction = parts.length > 1 ? parts[1] : '';
     if (fraction.length < 2) {
       text = '${parts[0]}.${fraction.padRight(2, '0')}';
     }
-    return '\$$text';
+    if (text == '0.00') return r'$0.00';
+    // Keep the minus sign ahead of the currency symbol (`-$0.0123`), matching
+    // the NumberFormat branch used for amounts >= 1.
+    return '${negative ? '-' : ''}\$$text';
   }
-  return NumberFormat.currency(symbol: '\$', decimalDigits: decimals, locale: 'en_US').format(value);
+  // Avoid rendering tiny negative values as `-$0.00` after rounding.
+  final normalized = negative && abs < 0.5 / math.pow(10, decimals) ? 0.0 : value;
+  return NumberFormat.currency(symbol: '\$', decimalDigits: decimals, locale: 'en_US').format(normalized);
 }
 
 /// Ratio (0..1) as a percentage with one decimal; `null` renders as an em dash.
 String formatPercent(double? ratio, {int decimals = 1}) {
-  if (ratio == null) return '—';
-  return '${(ratio * 100).toStringAsFixed(decimals)}%';
+  if (ratio == null || !ratio.isFinite) return '—';
+  final percent = ratio * 100;
+  if (!percent.isFinite) return '—';
+  return '${percent.toStringAsFixed(decimals)}%';
 }
 
 /// Effective cost per million tokens, e.g. `$2.47/M`; `null` renders as an em dash.
 String formatRatePerMtok(double? value) {
-  if (value == null) return '—';
+  if (value == null || !value.isFinite) return '—';
   return '${formatUsd(value)}/M';
 }
 

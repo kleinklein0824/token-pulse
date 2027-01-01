@@ -12,7 +12,7 @@ import {
 import type { CatalogConfig, ProviderType, VendorMapEntry } from '@token-pulse/shared';
 import { loadCachedCatalog } from './catalog.js';
 import type { Engine, SyncResult } from './engine.js';
-import { buildEventFromRaw, serializeUsageEvent } from './pipeline.js';
+import { buildEventFromRaw, rawSnapshotTotal, serializeUsageEvent } from './pipeline.js';
 import type { RawUsageRecord } from './adapters/types.js';
 
 const MAX_TOKEN_COUNT = 1_000_000_000_000;
@@ -252,10 +252,11 @@ export async function ingestHook(engine: Engine, input: unknown, opts: IngestHoo
   const expectedId = computeEventId(engine.config.device_id, harnessId, sourceKey);
   if (event.event_id !== expectedId) throw new HookValidationError('event: id_mismatch');
   const payloadJson = serializeUsageEvent(event);
+  const snapshotTotal = rawSnapshotTotal(raw);
   const queued = engine.state.transaction(() => {
-    const inserted = engine.state.enqueueEvent(event.event_id, payloadJson, nowIso);
-    engine.state.markSeenSource(harnessId, sourceKey, nowIso);
-    return inserted;
+    const action = engine.state.upsertEventSnapshot(event.event_id, payloadJson, nowIso);
+    engine.state.markSeenSource(harnessId, sourceKey, nowIso, snapshotTotal);
+    return action !== 'duplicate';
   });
   const result: IngestHookResult = { ok: true, event_id: event.event_id, queued };
   if (opts.sync) {

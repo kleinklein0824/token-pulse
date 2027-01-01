@@ -4,6 +4,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
   DEFAULT_CATALOG,
+  computeEventId,
   parseIngestBatchResponse,
   resolveHarnessId,
 } from '@token-pulse/shared';
@@ -20,7 +21,7 @@ import {
 import type { CollectorConfig, ResolvedPaths } from './config.js';
 import { loadCachedCatalog, refreshCatalog } from './catalog.js';
 import type { CatalogCacheInfo } from './catalog.js';
-import { buildEventFromRaw, digestEvent, localOffsetMinutes, serializeUsageEvent } from './pipeline.js';
+import { buildEventFromRaw, digestEvent, localOffsetMinutes, rawSnapshotTotal, serializeUsageEvent } from './pipeline.js';
 import type { EventDigest } from './pipeline.js';
 import { CollectorState } from './state.js';
 import { createAdapter, enabledHarnessIds, listHarnessBindings } from './adapters/registry.js';
@@ -433,21 +434,44 @@ export class Engine {
         totals.skipped_lines += skippedLines;
 
         // Build events through the shared pipeline; raw identifiers are hashed and never persisted.
-        const prepared: Array<{ eventId: string; payloadJson: string; sourceKey: string; digest: EventDigest }> = [];
-        const seenInFile = new Set<string>();
+        const prepared: Array<{ eventId: string; payloadJson: string; sourceKey: string; digest: EventDigest; snapshotTotal: number }> = [];
+        // Collapse repeated snapshots of the same source_key inside one chunk: the largest
+        // snapshot wins and keeps the earliest timestamp (matching the server-side correction
+        // path), while the superseded rows still count as duplicates.
+        const chosenInFile = new Map<string, { raw: RawUsageRecord; snapshotTotal: number; order: number }>();
         for (const raw of result.records as RawUsageRecord[]) {
           report.records += 1;
           totals.records += 1;
-          if (seenInFile.has(raw.source_key)) {
+          const snapshotTotal = rawSnapshotTotal(raw);
+          const previous = chosenInFile.get(raw.source_key);
+          if (previous) {
             report.duplicates += 1;
             totals.duplicates += 1;
+            if (snapshotTotal > previous.snapshotTotal) {
+              const earliest =
+                String(previous.raw.timestamp_utc) <= String(raw.timestamp_utc) ? previous.raw.timestamp_utc : raw.timestamp_utc;
+              const merged: RawUsageRecord = { ...raw, timestamp_utc: earliest };
+              if (previous.raw.local_date !== undefined && String(previous.raw.timestamp_utc) <= String(raw.timestamp_utc)) {
+                merged.local_date = previous.raw.local_date;
+              }
+              chosenInFile.set(raw.source_key, { raw: merged, snapshotTotal, order: previous.order });
+            }
             continue;
           }
-          seenInFile.add(raw.source_key);
-          if (this.state.hasSeenSource(binding.id, raw.source_key)) {
-            report.duplicates += 1;
-            totals.duplicates += 1;
-            continue;
+          chosenInFile.set(raw.source_key, { raw, snapshotTotal, order: chosenInFile.size });
+        }
+        const chosenRecords = Array.from(chosenInFile.values()).sort((a, b) => a.order - b.order);
+        for (const { raw, snapshotTotal } of chosenRecords) {
+          const seenMax = this.state.getSeenSourceMaxTotal(binding.id, raw.source_key);
+          if (seenMax !== undefined) {
+            // Legacy rows (no recorded size) fall back to the outbox payload; if that is
+            // unknown too, keep the historical behaviour and treat it as a duplicate.
+            const known = seenMax ?? this.state.getOutboxTotalTokens(computeEventId(this.config.device_id, binding.id, raw.source_key));
+            if (known === null || snapshotTotal <= known) {
+              report.duplicates += 1;
+              totals.duplicates += 1;
+              continue;
+            }
           }
           try {
             const vendor = await adapter.inferVendorContext(raw, { vendorMap: this.config.vendor_map });
@@ -466,6 +490,7 @@ export class Engine {
               payloadJson: serializeUsageEvent(event),
               sourceKey: raw.source_key,
               digest: digestEvent(event),
+              snapshotTotal,
             });
           } catch (error) {
             report.parse_errors += 1;
@@ -501,9 +526,11 @@ export class Engine {
             let enqueued = 0;
             let duplicates = 0;
             for (const item of prepared) {
-              if (this.state.enqueueEvent(item.eventId, item.payloadJson, scanIso)) enqueued += 1;
-              else duplicates += 1;
-              this.state.markSeenSource(binding.id, item.sourceKey, scanIso);
+              // A larger streaming snapshot of the same event upgrades the queued (or
+              // already-sent) outbox row; equal / stale snapshots stay duplicates.
+              if (this.state.upsertEventSnapshot(item.eventId, item.payloadJson, scanIso) === 'duplicate') duplicates += 1;
+              else enqueued += 1;
+              this.state.markSeenSource(binding.id, item.sourceKey, scanIso, item.snapshotTotal);
             }
             for (const [key, value] of Object.entries(kvUpdates)) this.state.setKv(key, value, scanIso);
             this.state.putCursor(nextCursor);

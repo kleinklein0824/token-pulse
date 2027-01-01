@@ -246,6 +246,17 @@ export interface HeatmapResponse {
   days: HeatmapDay[];
 }
 
+/** Query parameters accepted by GET /api/v1/heatmap/years. */
+export interface HeatmapYearsQuery {
+  /** Viewer's UTC offset in minutes (-720..840, default 0 = UTC); selects the current-year boundary. */
+  tz_offset_minutes?: number;
+}
+
+/** GET /api/v1/heatmap/years response: every year that has usage (in the requested offset) plus the current year, ascending. */
+export interface HeatmapYearsResponse {
+  years: number[];
+}
+
 export interface DeviceInfo {
   device_id: string;
   device_name: string;

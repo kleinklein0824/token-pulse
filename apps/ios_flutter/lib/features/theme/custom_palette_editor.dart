@@ -11,19 +11,31 @@ import 'color_picker_dialog.dart';
 /// palette, lets the user rebuild it from any built-in preset, and lists the
 /// nine editable colour roles. Every edit applies and persists immediately.
 class CustomPaletteEditor extends ConsumerWidget {
-  const CustomPaletteEditor({super.key, required this.state, required this.platformBrightness});
+  const CustomPaletteEditor({
+    super.key,
+    required this.state,
+    required this.platformBrightness,
+  });
 
   final ThemeState state;
   final Brightness platformBrightness;
 
-  Future<void> _pickColor(BuildContext context, WidgetRef ref, ThemeSpec spec, ThemeToken token) async {
+  Future<void> _pickColor(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeSpec spec,
+    ThemeToken token,
+  ) async {
     final picked = await showDialog<Color>(
       context: context,
-      builder: (dialogContext) => ColorPickerDialog(initial: spec.colorOf(token), title: token.label),
+      builder: (dialogContext) =>
+          ColorPickerDialog(initial: spec.colorOf(token), title: token.label),
     );
     if (picked == null) return;
     final latest = ref.read(themeProvider).custom ?? spec;
-    await ref.read(themeProvider.notifier).updateCustom(latest.withToken(token, picked));
+    await ref
+        .read(themeProvider.notifier)
+        .updateCustom(latest.withToken(token, picked));
   }
 
   @override
@@ -47,20 +59,36 @@ class CustomPaletteEditor extends ConsumerWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: palette.accent.withValues(alpha: 0.14),
-                    border: Border.all(color: palette.accent.withValues(alpha: 0.32)),
+                    border: Border.all(
+                      color: palette.accent.withValues(alpha: 0.32),
+                    ),
                   ),
-                  child: Icon(Icons.palette_outlined, size: 19, color: palette.accent),
+                  child: Icon(
+                    Icons.palette_outlined,
+                    size: 19,
+                    color: palette.accent,
+                  ),
                 ),
                 const SizedBox(width: 11),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text('我的调色盘', style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                      Text(
+                        '我的调色盘',
+                        style: context.texts.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                       const SizedBox(height: 2),
                       Text(
-                        hasSaved ? '已保存一套自定义配色，随时可以重新启用' : '从当前配色出发，自由调整 9 个颜色角色',
-                        style: context.texts.labelSmall?.copyWith(color: palette.onMuted, height: 1.35),
+                        hasSaved
+                            ? '已保存一套自定义配色，随时可以重新启用'
+                            : '从当前配色出发，自由调整 9 个颜色角色',
+                        style: context.texts.labelSmall?.copyWith(
+                          color: palette.onMuted,
+                          height: 1.35,
+                        ),
                       ),
                     ],
                   ),
@@ -71,10 +99,15 @@ class CustomPaletteEditor extends ConsumerWidget {
             FilledButton.icon(
               key: const ValueKey<String>('theme-enter-custom'),
               onPressed: () async {
-                await ref.read(themeProvider.notifier).activateCustom(platformBrightness: platformBrightness);
+                await ref
+                    .read(themeProvider.notifier)
+                    .activateCustom(platformBrightness: platformBrightness);
               },
               style: FilledButton.styleFrom(minimumSize: const Size(44, 46)),
-              icon: Icon(hasSaved ? Icons.palette_rounded : Icons.tune_rounded, size: 17),
+              icon: Icon(
+                hasSaved ? Icons.palette_rounded : Icons.tune_rounded,
+                size: 17,
+              ),
               label: Text(hasSaved ? '启用我的调色盘' : '开始自定义调色盘'),
             ),
           ],
@@ -85,7 +118,13 @@ class CustomPaletteEditor extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('以预设为起点重建（会覆盖当前自定义颜色）', style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontWeight: FontWeight.w600)),
+        Text(
+          '以预设为起点重建（会覆盖当前自定义颜色）',
+          style: context.texts.labelSmall?.copyWith(
+            color: palette.onMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         const SizedBox(height: 7),
         Wrap(
           spacing: 8,
@@ -95,14 +134,22 @@ class CustomPaletteEditor extends ConsumerWidget {
               OutlinedButton.icon(
                 key: ValueKey<String>('theme-seed-${preset.id.name}'),
                 onPressed: () async {
-                  await ref.read(themeProvider.notifier).seedCustomFrom(preset.id);
+                  await ref
+                      .read(themeProvider.notifier)
+                      .seedCustomFrom(preset.id);
                 },
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(44, 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 7,
+                  ),
                   visualDensity: VisualDensity.compact,
                   side: BorderSide(color: palette.hairline),
-                  textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  textStyle: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 icon: _PresetDot(colors: preset.swatches),
                 label: Text(preset.name),
@@ -118,12 +165,16 @@ class CustomPaletteEditor extends ConsumerWidget {
             children: <Widget>[
               for (var i = 0; i < ThemeToken.values.length; i++) ...<Widget>[
                 _TokenRow(
-                  key: ValueKey<String>('theme-token-${ThemeToken.values[i].name}'),
+                  key: ValueKey<String>(
+                    'theme-token-${ThemeToken.values[i].name}',
+                  ),
                   token: ThemeToken.values[i],
                   color: custom.colorOf(ThemeToken.values[i]),
-                  onTap: () => _pickColor(context, ref, custom, ThemeToken.values[i]),
+                  onTap: () =>
+                      _pickColor(context, ref, custom, ThemeToken.values[i]),
                 ),
-                if (i < ThemeToken.values.length - 1) Divider(height: 1, thickness: 1, color: palette.hairline),
+                if (i < ThemeToken.values.length - 1)
+                  Divider(height: 1, thickness: 1, color: palette.hairline),
               ],
             ],
           ),
@@ -140,7 +191,11 @@ class CustomPaletteEditor extends ConsumerWidget {
             Expanded(
               child: Text(
                 '修改即时应用并保存在本机；背景渐变、玻璃层、热力图与文字对比度会自动派生。',
-                style: context.texts.labelSmall?.copyWith(color: palette.onMuted, height: 1.4, fontSize: 11),
+                style: context.texts.labelSmall?.copyWith(
+                  color: palette.onMuted,
+                  height: 1.4,
+                  fontSize: 11,
+                ),
               ),
             ),
           ],
@@ -162,7 +217,9 @@ class _PresetDot extends StatelessWidget {
       height: 14,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: LinearGradient(colors: colors.length >= 2 ? colors.sublist(0, 2) : colors),
+        gradient: LinearGradient(
+          colors: colors.length >= 2 ? colors.sublist(0, 2) : colors,
+        ),
         border: Border.all(color: context.palette.glassBorder),
       ),
     );
@@ -170,7 +227,12 @@ class _PresetDot extends StatelessWidget {
 }
 
 class _TokenRow extends StatelessWidget {
-  const _TokenRow({super.key, required this.token, required this.color, required this.onTap});
+  const _TokenRow({
+    super.key,
+    required this.token,
+    required this.color,
+    required this.onTap,
+  });
 
   final ThemeToken token;
   final Color color;
@@ -197,8 +259,16 @@ class _TokenRow extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: color,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: palette.ink.withValues(alpha: 0.18)),
-                    boxShadow: <BoxShadow>[BoxShadow(color: color.withValues(alpha: 0.32), blurRadius: 8, offset: const Offset(0, 2))],
+                    border: Border.all(
+                      color: palette.ink.withValues(alpha: 0.18),
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.32),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 11),
@@ -206,16 +276,50 @@ class _TokenRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(token.label, style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w700, fontSize: 13, height: 1.2)),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              token.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.texts.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                                height: 1.2,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            colorToHex(color),
+                            style: context.mono.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: palette.inkSecondary,
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: palette.onMuted,
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 2),
-                      Text(token.hint, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontSize: 10.5, height: 1.3)),
+                      Text(
+                        token.hint,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.texts.labelSmall?.copyWith(
+                          color: palette.onMuted,
+                          fontSize: 10.5,
+                          height: 1.3,
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text(colorToHex(color), style: context.mono.copyWith(fontSize: 11.5, fontWeight: FontWeight.w600, color: palette.inkSecondary)),
-                const SizedBox(width: 1),
-                Icon(Icons.chevron_right_rounded, size: 18, color: palette.onMuted),
               ],
             ),
           ),

@@ -18,8 +18,21 @@ class CachedSnapshot<T> {
 class CacheKeys {
   CacheKeys._();
 
-  static String summary(String range, {String? harness, String? model, String? vendor, String? device}) =>
-      'summary:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
+  static String summary(
+    String range, {
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+    String? from,
+    String? to,
+  }) {
+    final base = 'summary:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
+    final hasFrom = from != null && from.isNotEmpty;
+    final hasTo = to != null && to.isNotEmpty;
+    if (!hasFrom && !hasTo) return base;
+    return '$base:from=${from ?? ''}:to=${to ?? ''}';
+  }
 
   static String harnessOverview(String range, {String? device}) =>
       'harness_overview:$range:${device ?? '*'}';
@@ -38,6 +51,7 @@ class CacheKeys {
 
   static const String devices = 'devices';
   static const String catalog = 'catalog';
+  static const String heatmapYears = 'heatmap_years';
 }
 
 /// Persistent last-known-good snapshots stored as JSON in SharedPreferences

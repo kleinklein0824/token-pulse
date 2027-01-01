@@ -10,6 +10,7 @@ import '../../providers/ui_state_providers.dart';
 import '../../widgets/charts/vendor_stack_chart.dart';
 import '../../widgets/detail_header.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/provider_badge.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
@@ -165,8 +166,8 @@ class _VendorShareRibbonCard extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Container(width: 8, height: 8, decoration: BoxDecoration(color: palette.vendorColors[i % palette.vendorColors.length], borderRadius: BorderRadius.circular(2.5))),
-                    const SizedBox(width: 5),
+                    BrandLogo.vendor(vendors[i].providerVendor, size: 16),
+                    const SizedBox(width: 6),
                     Flexible(child: Text(vendors[i].providerVendor, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: palette.ink))),
                     const SizedBox(width: 4),
                     TabularNumber(formatPercent(vendors[i].tokenShare, decimals: 0), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: palette.onMuted)),
@@ -295,6 +296,8 @@ class _VendorComparisonCard extends StatelessWidget {
           Row(
             children: <Widget>[
               Container(width: 4, height: 30, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+              const SizedBox(width: 9),
+              BrandLogo.vendor(vendor.providerVendor, size: 34),
               const SizedBox(width: 9),
               Expanded(
                 child: Column(

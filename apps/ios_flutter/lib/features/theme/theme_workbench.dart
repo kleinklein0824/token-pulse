@@ -25,7 +25,10 @@ Future<void> showThemeWorkbench(BuildContext context) async {
           elevation: 0,
           insetPadding: const EdgeInsets.all(28),
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 560, maxHeight: size.height * 0.88),
+            constraints: BoxConstraints(
+              maxWidth: 560,
+              maxHeight: size.height * 0.88,
+            ),
             child: const _ThemeWorkbenchBody(roundedTop: false),
           ),
         );
@@ -37,12 +40,15 @@ Future<void> showThemeWorkbench(BuildContext context) async {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
+    useRootNavigator: true,
     backgroundColor: Colors.transparent,
     barrierColor: barrier,
     builder: (sheetContext) {
       final size = MediaQuery.sizeOf(sheetContext);
       return Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: size.height * 0.92),
           child: const _ThemeWorkbenchBody(roundedTop: true),
@@ -62,9 +68,17 @@ class _ThemeWorkbenchBody extends ConsumerWidget {
     final palette = context.palette;
     final brightness = Theme.of(context).brightness;
     final state = ref.watch(themeProvider);
-    final radius = roundedTop ? const BorderRadius.vertical(top: Radius.circular(28)) : BorderRadius.circular(28);
-    final base = Color.alphaBlend(palette.ink.withValues(alpha: 0.02), palette.surface);
-    final panel = Color.alphaBlend(palette.accent.withValues(alpha: 0.04), base);
+    final radius = roundedTop
+        ? const BorderRadius.vertical(top: Radius.circular(28))
+        : BorderRadius.circular(28);
+    final base = Color.alphaBlend(
+      palette.ink.withValues(alpha: 0.02),
+      palette.surface,
+    );
+    final panel = Color.alphaBlend(
+      palette.accent.withValues(alpha: 0.04),
+      base,
+    );
     return Material(
       key: const ValueKey<String>('theme-workbench'),
       color: Colors.transparent,
@@ -73,7 +87,13 @@ class _ThemeWorkbenchBody extends ConsumerWidget {
           borderRadius: radius,
           color: panel.withValues(alpha: 0.985),
           border: Border.all(color: palette.glassBorder, width: 1),
-          boxShadow: <BoxShadow>[BoxShadow(color: Colors.black.withValues(alpha: 0.38), blurRadius: 42, offset: const Offset(0, 18))],
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.38),
+              blurRadius: 42,
+              offset: const Offset(0, 18),
+            ),
+          ],
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -84,7 +104,10 @@ class _ThemeWorkbenchBody extends ConsumerWidget {
               Container(
                 width: 38,
                 height: 4,
-                decoration: BoxDecoration(color: palette.onMuted.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(2)),
+                decoration: BoxDecoration(
+                  color: palette.onMuted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 11, 10, 6),
@@ -94,9 +117,21 @@ class _ThemeWorkbenchBody extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text('主题与调色盘', style: context.texts.titleLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+                        Text(
+                          '主题与调色盘',
+                          style: context.texts.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
                         const SizedBox(height: 2),
-                        Text('预设一键切换 · 调色盘自由定义 · 实时保存', style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontSize: 11.5)),
+                        Text(
+                          '预设一键切换 · 调色盘自由定义 · 实时保存',
+                          style: context.texts.labelSmall?.copyWith(
+                            color: palette.onMuted,
+                            fontSize: 11.5,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -120,7 +155,12 @@ class _ThemeWorkbenchBody extends ConsumerWidget {
             Flexible(
               child: SingleChildScrollView(
                 key: const ValueKey<String>('theme-workbench-scroll'),
-                padding: const EdgeInsets.fromLTRB(18, 6, 18, 22),
+                padding: EdgeInsets.fromLTRB(
+                  18,
+                  6,
+                  18,
+                  22 + MediaQuery.paddingOf(context).bottom,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
@@ -132,10 +172,15 @@ class _ThemeWorkbenchBody extends ConsumerWidget {
                     const SizedBox(height: 16),
                     _SectionLabel(
                       title: '自定义调色盘',
-                      trailing: state.isCustomActive ? '正在使用' : (state.custom != null ? '已保存一套' : '9 个颜色角色'),
+                      trailing: state.isCustomActive
+                          ? '正在使用'
+                          : (state.custom != null ? '已保存一套' : '9 个颜色角色'),
                     ),
                     const SizedBox(height: 8),
-                    CustomPaletteEditor(state: state, platformBrightness: brightness),
+                    CustomPaletteEditor(
+                      state: state,
+                      platformBrightness: brightness,
+                    ),
                   ],
                 ),
               ),
@@ -174,11 +219,39 @@ class _SectionLabel extends StatelessWidget {
     final palette = context.palette;
     return Row(
       children: <Widget>[
-        Container(width: 3, height: 13, decoration: BoxDecoration(color: palette.accent, borderRadius: BorderRadius.circular(2))),
+        Container(
+          width: 3,
+          height: 13,
+          decoration: BoxDecoration(
+            color: palette.accent,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
         const SizedBox(width: 7),
-        Text(title, style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: 0.1)),
-        const Spacer(),
-        Text(trailing, style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontSize: 10.5)),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.texts.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.1,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            trailing,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: context.texts.labelSmall?.copyWith(
+              color: palette.onMuted,
+              fontSize: 10.5,
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -199,31 +272,76 @@ class _ThemePreviewCard extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(15, 12, 15, 13),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: palette.backgroundGradient),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: palette.backgroundGradient,
+          ),
           border: Border.all(color: palette.glassBorder),
-          boxShadow: <BoxShadow>[BoxShadow(color: palette.glassShadow, blurRadius: 18, offset: const Offset(0, 8))],
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: palette.glassShadow,
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Row(
               children: <Widget>[
-                Text('实时预览', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, letterSpacing: 1.0, color: palette.onMuted)),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: palette.ink.withValues(alpha: 0.07),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: palette.hairline),
+                Text(
+                  '实时预览',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: palette.onMuted,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Container(width: 6, height: 6, decoration: BoxDecoration(shape: BoxShape.circle, color: palette.accent)),
-                      const SizedBox(width: 5),
-                      Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: palette.ink, height: 1.2)),
-                    ],
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.ink.withValues(alpha: 0.07),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: palette.hairline),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: palette.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: palette.ink,
+                                height: 1.2,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -236,7 +354,14 @@ class _ThemePreviewCard extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text('今日 Tokens', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: palette.onMuted)),
+                      Text(
+                        '今日 Tokens',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: palette.onMuted,
+                        ),
+                      ),
                       const SizedBox(height: 2),
                       Wrap(
                         spacing: 7,
@@ -251,17 +376,33 @@ class _ThemePreviewCard extends ConsumerWidget {
                               height: 1.05,
                               letterSpacing: -0.9,
                               color: palette.ink,
-                              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                           Padding(
                             padding: const EdgeInsets.only(bottom: 3),
-                            child: Text('+12.4%', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: palette.success)),
+                            child: Text(
+                              '+12.4%',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: palette.success,
+                              ),
+                            ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 3),
-                      Text('估算花费 \$1.284 · 缓存命中率 68%', style: TextStyle(fontSize: 10.5, color: palette.onMuted, height: 1.3)),
+                      Text(
+                        '估算花费 \$1.284 · 缓存命中率 68%',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: palette.onMuted,
+                          height: 1.3,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -274,7 +415,11 @@ class _ThemePreviewCard extends ConsumerWidget {
                 height: 7,
                 child: Row(
                   children: <Widget>[
-                    for (var i = 0; i < 4; i++) Expanded(flex: weights[i], child: Container(color: palette.chartSeries[i])),
+                    for (var i = 0; i < 4; i++)
+                      Expanded(
+                        flex: weights[i],
+                        child: Container(color: palette.chartSeries[i]),
+                      ),
                   ],
                 ),
               ),
@@ -286,25 +431,81 @@ class _ThemePreviewCard extends ConsumerWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-                  decoration: BoxDecoration(color: palette.accent, borderRadius: BorderRadius.circular(10)),
-                  child: Text('保存', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: palette.onAccent, height: 1.2)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.accent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '保存',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: palette.onAccent,
+                      height: 1.2,
+                    ),
+                  ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: palette.hairline)),
-                  child: Text('取消', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: palette.ink, height: 1.2)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: palette.hairline),
+                  ),
+                  child: Text(
+                    '取消',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: palette.ink,
+                      height: 1.2,
+                    ),
+                  ),
                 ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: palette.accentSecondary)),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: palette.accentSecondary,
+                      ),
+                    ),
                     const SizedBox(width: 5),
-                    Text('Output', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: palette.inkSecondary)),
+                    Text(
+                      'Output',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.inkSecondary,
+                      ),
+                    ),
                     const SizedBox(width: 9),
-                    Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: palette.chartSeries[2])),
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: palette.chartSeries[2],
+                      ),
+                    ),
                     const SizedBox(width: 5),
-                    Text('Cache', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: palette.inkSecondary)),
+                    Text(
+                      'Cache',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.inkSecondary,
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -324,7 +525,9 @@ class _PresetGrid extends ConsumerWidget {
 
   Future<void> _select(WidgetRef ref, ThemePresetId id) async {
     HapticFeedback.selectionClick();
-    await ref.read(themeProvider.notifier).selectPreset(id, platformBrightness: platformBrightness);
+    await ref
+        .read(themeProvider.notifier)
+        .selectPreset(id, platformBrightness: platformBrightness);
   }
 
   @override
@@ -349,7 +552,9 @@ class _PresetGrid extends ConsumerWidget {
                     subtitle: '浅色 / 深色自动切换',
                     selected: selected == ThemePresetId.system,
                     onTap: () => _select(ref, ThemePresetId.system),
-                    preview: const _MiniSwatch(palettes: <AppPalette>[AppPalette.light, AppPalette.dark]),
+                    preview: const _MiniSwatch(
+                      palettes: <AppPalette>[AppPalette.light, AppPalette.dark],
+                    ),
                   ),
                 ),
                 for (final preset in builtInPresets)
@@ -361,7 +566,9 @@ class _PresetGrid extends ConsumerWidget {
                       subtitle: preset.subtitle,
                       selected: selected == preset.id,
                       onTap: () => _select(ref, preset.id),
-                      preview: _MiniSwatch(palettes: <AppPalette>[preset.palette]),
+                      preview: _MiniSwatch(
+                        palettes: <AppPalette>[preset.palette],
+                      ),
                     ),
                   ),
               ],
@@ -381,7 +588,14 @@ class _PresetGrid extends ConsumerWidget {
 }
 
 class _PresetTile extends StatelessWidget {
-  const _PresetTile({super.key, required this.name, required this.subtitle, required this.selected, required this.onTap, required this.preview});
+  const _PresetTile({
+    super.key,
+    required this.name,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+    required this.preview,
+  });
 
   final String name;
   final String subtitle;
@@ -393,7 +607,9 @@ class _PresetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 200);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
     return Semantics(
       button: true,
       selected: selected,
@@ -408,10 +624,14 @@ class _PresetTile extends StatelessWidget {
             curve: Curves.easeOutCubic,
             padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
             decoration: BoxDecoration(
-              color: selected ? palette.accent.withValues(alpha: 0.10) : palette.ink.withValues(alpha: 0.035),
+              color: selected
+                  ? palette.accent.withValues(alpha: 0.10)
+                  : palette.ink.withValues(alpha: 0.035),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: selected ? palette.accent.withValues(alpha: 0.82) : palette.hairline,
+                color: selected
+                    ? palette.accent.withValues(alpha: 0.82)
+                    : palette.hairline,
                 width: selected ? 1.4 : 1,
               ),
             ),
@@ -423,14 +643,38 @@ class _PresetTile extends StatelessWidget {
                     Expanded(child: preview),
                     if (selected) ...<Widget>[
                       const SizedBox(width: 6),
-                      Icon(Icons.check_circle_rounded, size: 17, color: palette.accent),
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 17,
+                        color: palette.accent,
+                      ),
                     ],
                   ],
                 ),
                 const SizedBox(height: 9),
-                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: palette.ink, height: 1.2)),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: palette.ink,
+                    height: 1.2,
+                  ),
+                ),
                 const SizedBox(height: 1),
-                Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: palette.onMuted, height: 1.3)),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    color: palette.onMuted,
+                    height: 1.3,
+                  ),
+                ),
               ],
             ),
           ),
@@ -461,7 +705,9 @@ class _MiniSwatch extends StatelessWidget {
           for (final entry in palettes)
             Expanded(
               child: DecoratedBox(
-                decoration: BoxDecoration(gradient: LinearGradient(colors: entry.backgroundGradient)),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: entry.backgroundGradient),
+                ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 5),
                   child: Row(
@@ -470,13 +716,19 @@ class _MiniSwatch extends StatelessWidget {
                       Container(
                         width: 8,
                         height: 8,
-                        decoration: BoxDecoration(shape: BoxShape.circle, color: entry.accentSecondary),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: entry.accentSecondary,
+                        ),
                       ),
                       const SizedBox(width: 3),
                       Container(
                         width: 9,
                         height: 9,
-                        decoration: BoxDecoration(shape: BoxShape.circle, color: entry.accent),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: entry.accent,
+                        ),
                       ),
                     ],
                   ),
@@ -490,7 +742,12 @@ class _MiniSwatch extends StatelessWidget {
 }
 
 class _CustomTile extends StatelessWidget {
-  const _CustomTile({super.key, required this.selected, required this.hasSaved, required this.onTap});
+  const _CustomTile({
+    super.key,
+    required this.selected,
+    required this.hasSaved,
+    required this.onTap,
+  });
 
   final bool selected;
   final bool hasSaved;
@@ -500,7 +757,9 @@ class _CustomTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 200);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
     return Semantics(
       button: true,
       selected: selected,
@@ -514,10 +773,14 @@ class _CustomTile extends StatelessWidget {
             duration: duration,
             padding: const EdgeInsets.fromLTRB(11, 10, 12, 10),
             decoration: BoxDecoration(
-              color: selected ? palette.accent.withValues(alpha: 0.10) : palette.ink.withValues(alpha: 0.035),
+              color: selected
+                  ? palette.accent.withValues(alpha: 0.10)
+                  : palette.ink.withValues(alpha: 0.035),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: selected ? palette.accent.withValues(alpha: 0.82) : palette.hairline,
+                color: selected
+                    ? palette.accent.withValues(alpha: 0.82)
+                    : palette.hairline,
                 width: selected ? 1.4 : 1,
               ),
             ),
@@ -526,27 +789,53 @@ class _CustomTile extends StatelessWidget {
                 Container(
                   width: 34,
                   height: 34,
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(11), gradient: LinearGradient(colors: palette.accentGradient)),
-                  child: Icon(Icons.tune_rounded, size: 17, color: palette.onAccent),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(11),
+                    gradient: LinearGradient(colors: palette.accentGradient),
+                  ),
+                  child: Icon(
+                    Icons.tune_rounded,
+                    size: 17,
+                    color: palette.onAccent,
+                  ),
                 ),
                 const SizedBox(width: 11),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text('自定义调色盘', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: palette.ink, height: 1.2)),
+                      Text(
+                        '自定义调色盘',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: palette.ink,
+                          height: 1.2,
+                        ),
+                      ),
                       const SizedBox(height: 2),
                       Text(
                         hasSaved ? '已保存一套 · 点击启用后逐色微调' : '从当前配色出发，自由调整 9 个颜色角色',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: palette.onMuted, height: 1.3),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w500,
+                          color: palette.onMuted,
+                          height: 1.3,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                Icon(selected ? Icons.check_circle_rounded : Icons.chevron_right_rounded, size: selected ? 17 : 20, color: selected ? palette.accent : palette.onMuted),
+                Icon(
+                  selected
+                      ? Icons.check_circle_rounded
+                      : Icons.chevron_right_rounded,
+                  size: selected ? 17 : 20,
+                  color: selected ? palette.accent : palette.onMuted,
+                ),
               ],
             ),
           ),

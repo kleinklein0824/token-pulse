@@ -39,6 +39,21 @@ void main() {
       expect(Aggregates.zero.totalTokens, 0);
     });
 
+    test('non-finite numeric strings never leak into aggregates', () {
+      final totals = Aggregates.fromJson(<String, dynamic>{
+        'total_tokens': '128000',
+        'input_tokens': ' 30000 ',
+        'estimated_cost_usd': 'NaN',
+        'cache_hit_rate': 'Infinity',
+        'input_output_ratio': '-Infinity',
+      });
+      expect(totals.totalTokens, 128000);
+      expect(totals.inputTokens, 30000);
+      expect(totals.estimatedCostUsd, 0.0);
+      expect(totals.cacheHitRate, isNull);
+      expect(totals.inputOutputRatio, isNull);
+    });
+
     test('toJson round-trips with snake_case keys', () {
       final totals = Aggregates.fromJson(aggregatesJson());
       final json = totals.toJson();
@@ -213,6 +228,51 @@ void main() {
     test('invalid date string yields null dateTime', () {
       const day = HeatmapDay(date: 'not-a-date', totalTokens: 1, estimatedCostUsd: 0, eventCount: 1);
       expect(day.dateTime, isNull);
+    });
+
+    test('max_tokens is derived from the busiest day when missing or stale', () {
+      final missing = HeatmapResponse.fromJson(<String, dynamic>{
+        'year': 2026,
+        'days': <Map<String, dynamic>>[
+          <String, dynamic>{'date': '2026-01-01', 'total_tokens': 120},
+          <String, dynamic>{'date': '2026-01-02', 'total_tokens': 450},
+        ],
+      });
+      expect(missing.maxTokens, 450);
+
+      final stale = HeatmapResponse.fromJson(<String, dynamic>{
+        'year': 2026,
+        'max_tokens': 100,
+        'days': <Map<String, dynamic>>[
+          <String, dynamic>{'date': '2026-01-01', 'total_tokens': 120},
+        ],
+      });
+      expect(stale.maxTokens, 120);
+    });
+  });
+
+  group('HeatmapYearsResponse', () {
+    test('sorts ascending server order newest first and de-duplicates', () {
+      final response = HeatmapYearsResponse.fromJson(<String, dynamic>{'years': <dynamic>[2023, 2026, 2024, 2026, 2025]});
+      expect(response.years, <int>[2026, 2025, 2024, 2023]);
+      expect(response.toJson(), <String, dynamic>{'years': <int>[2026, 2025, 2024, 2023]});
+      final roundTrip = HeatmapYearsResponse.fromJson(response.toJson());
+      expect(roundTrip.years, response.years);
+    });
+
+    test('accepts descending order and drops malformed or out-of-range years', () {
+      final response = HeatmapYearsResponse.fromJson(<String, dynamic>{
+        'years': <dynamic>[2025, '2024', 2023.0, 'abc', null, 1969, 10000, ' 2022 '],
+      });
+      expect(response.years, <int>[2025, 2024, 2023, 2022]);
+      expect(() => response.years.add(2020), throwsUnsupportedError, reason: 'unmodifiable view');
+    });
+
+    test('missing or malformed years payload yields an empty list', () {
+      expect(const HeatmapYearsResponse().years, isEmpty);
+      expect(HeatmapYearsResponse.fromJson(<String, dynamic>{}).years, isEmpty);
+      expect(HeatmapYearsResponse.fromJson(<String, dynamic>{'years': '2026'}).years, isEmpty);
+      expect(HeatmapYearsResponse.fromJson(<String, dynamic>{'years': <dynamic>[null, 'x']}).years, isEmpty);
     });
   });
 

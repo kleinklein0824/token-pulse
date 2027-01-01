@@ -11,6 +11,7 @@ import '../../data/repository.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/ui_state_providers.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/provider_badge.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
@@ -234,6 +235,8 @@ class _HarnessRankRow extends StatelessWidget {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: top ? palette.onAccent : palette.accent, height: 1.1),
                 ),
               ),
+              const SizedBox(width: 8),
+              BrandLogo.harness(item.harnessId, size: 28),
               const SizedBox(width: 11),
               Expanded(
                 child: Column(

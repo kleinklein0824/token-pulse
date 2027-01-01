@@ -1,7 +1,9 @@
 import {
   DEFAULT_CATALOG,
+  estimateUsageCost,
   parseCatalogConfig,
   parseCatalogUpdateRequest,
+  resolveRatesAt,
   validateCatalogConfig,
   type CatalogConfig,
   type CatalogUpdateRequest,
@@ -34,10 +36,92 @@ export function ensureDefaultCatalog(sqlite: Database.Database): void {
     row.updated_at === LEGACY_DEFAULT_UPDATED_AT &&
     DEFAULT_CATALOG.updated_at !== LEGACY_DEFAULT_UPDATED_AT;
   if (untouchedLegacyDefault) {
-    sqlite
-      .prepare('UPDATE catalog_config SET version = ?, catalog_json = ?, updated_at = ? WHERE id = 1')
-      .run(DEFAULT_CATALOG.version, JSON.stringify(DEFAULT_CATALOG), DEFAULT_CATALOG.updated_at);
+    sqlite.transaction(() => {
+      sqlite
+        .prepare('UPDATE catalog_config SET version = ?, catalog_json = ?, updated_at = ? WHERE id = 1')
+        .run(DEFAULT_CATALOG.version, JSON.stringify(DEFAULT_CATALOG), DEFAULT_CATALOG.updated_at);
+      // The upgraded bundled catalog can add time tiers or prices; refresh stored events so
+      // their pricing_tier / cost stay aligned with the catalog now in effect.
+      repriceEventsForCatalog(sqlite, DEFAULT_CATALOG);
+    })();
   }
+}
+
+interface StoredUsageRow {
+  event_id: string;
+  canonical_model: string;
+  provider_vendor: string;
+  timestamp_utc: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  is_unclassified_breakdown: number | boolean;
+  pricing_tier: string;
+  estimated_cost_usd: number;
+  pricing_matched: number | boolean;
+}
+
+function hasUsageEventsTable(sqlite: Database.Database): boolean {
+  const row = sqlite
+    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'usage_events'")
+    .get() as { present: number } | undefined;
+  return row !== undefined;
+}
+
+/**
+ * Recompute the persisted pricing tier and estimated cost of every usage event under `catalog`.
+ * The tier is a function of the event timestamp and the catalog's time windows, so without this
+ * a catalog update that adds/removes tiers (or an unmatched model that later gains pricing)
+ * would leave historical rows grouped under a stale tier. Returns the number of updated rows.
+ */
+export function repriceEventsForCatalog(sqlite: Database.Database, catalog: CatalogConfig): number {
+  if (!hasUsageEventsTable(sqlite)) return 0;
+  const rows = sqlite
+    .prepare(
+      `SELECT event_id, canonical_model, provider_vendor, timestamp_utc, input_tokens, output_tokens,
+              cache_read_tokens, cache_write_tokens, reasoning_tokens, total_tokens,
+              is_unclassified_breakdown, pricing_tier, estimated_cost_usd, pricing_matched
+         FROM usage_events`,
+    )
+    .all() as StoredUsageRow[];
+  if (rows.length === 0) return 0;
+  const update = sqlite.prepare(
+    'UPDATE usage_events SET estimated_cost_usd = ?, pricing_matched = ?, pricing_tier = ? WHERE event_id = ?',
+  );
+  let changed = 0;
+  for (const row of rows) {
+    const pricedAt = resolveRatesAt(catalog, row.canonical_model, row.provider_vendor, row.timestamp_utc);
+    const tierId = pricedAt?.tier_id ?? 'default';
+    const estimate = estimateUsageCost(
+      catalog,
+      row.canonical_model,
+      row.provider_vendor,
+      {
+        input_tokens: row.input_tokens,
+        output_tokens: row.output_tokens,
+        cache_read_tokens: row.cache_read_tokens,
+        cache_write_tokens: row.cache_write_tokens,
+        reasoning_tokens: row.reasoning_tokens,
+        total_tokens: row.total_tokens,
+        is_unclassified_breakdown: Boolean(row.is_unclassified_breakdown),
+      },
+      { tierId },
+    );
+    const pricingMatched = estimate.pricing_matched ? 1 : 0;
+    if (
+      row.pricing_tier === tierId &&
+      row.estimated_cost_usd === estimate.estimated_cost_usd &&
+      Boolean(row.pricing_matched) === Boolean(pricingMatched)
+    ) {
+      continue;
+    }
+    update.run(estimate.estimated_cost_usd, pricingMatched, tierId, row.event_id);
+    changed += 1;
+  }
+  return changed;
 }
 
 /** Load the currently active catalog from the database. */
@@ -119,6 +203,7 @@ export function applyCatalogUpdate(
     sqlite
       .prepare('UPDATE catalog_config SET version = ?, catalog_json = ?, updated_at = ? WHERE id = 1')
       .run(next.version, JSON.stringify(next), next.updated_at);
+    repriceEventsForCatalog(sqlite, next);
     return next;
   });
   return apply();

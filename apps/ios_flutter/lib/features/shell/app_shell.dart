@@ -1,19 +1,35 @@
 import 'dart:ui';
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/formatters/formatters.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/models/summary.dart';
+import '../../data/repository.dart';
+import '../../providers/core_providers.dart';
+import '../../providers/data_providers.dart';
 import '../../widgets/glass_card.dart';
+import '../usage_island/usage_island.dart';
 
 /// Root scaffold of the four tabs: keeps each branch state alive and renders a
 /// floating glass capsule tab bar (58pt tall, 18pt side margins, hairline border
 /// and inner highlight). The selected tab becomes a soft accent-tinted pill.
-class AppShell extends StatelessWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
+
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  static const Duration _autoCollapseDelay = Duration(seconds: 6);
 
   static const List<({IconData icon, IconData activeIcon, String label})> _tabs = <({IconData icon, IconData activeIcon, String label})>[
     (icon: Icons.space_dashboard_outlined, activeIcon: Icons.space_dashboard_rounded, label: '概览'),
@@ -21,6 +37,53 @@ class AppShell extends StatelessWidget {
     (icon: Icons.hub_outlined, activeIcon: Icons.hub_rounded, label: 'Models'),
     (icon: Icons.settings_outlined, activeIcon: Icons.settings_rounded, label: '设置'),
   ];
+
+  bool _expanded = false;
+  bool _autoScheduled = false;
+  UsageIslandTab _tab = UsageIslandTab.day;
+  Timer? _autoCollapseTimer;
+
+  StatefulNavigationShell get navigationShell => widget.navigationShell;
+
+  @override
+  void dispose() {
+    _autoCollapseTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelAutoCollapse() {
+    _autoCollapseTimer?.cancel();
+    _autoCollapseTimer = null;
+  }
+
+  void _armAutoCollapse() {
+    _cancelAutoCollapse();
+    _autoCollapseTimer = Timer(_autoCollapseDelay, () {
+      _autoCollapseTimer = null;
+      if (!mounted) return;
+      setState(() => _expanded = false);
+    });
+  }
+
+  /// Called when the user taps any control inside the island: the automatic
+  /// collapse is cancelled so the card stays open while the user reads it.
+  void _onIslandInteraction() {
+    _cancelAutoCollapse();
+  }
+
+  void _onExpandedChanged(bool expanded) {
+    _cancelAutoCollapse();
+    if (_expanded != expanded) setState(() => _expanded = expanded);
+  }
+
+  void _onTabChanged(UsageIslandTab tab) {
+    if (_tab != tab) setState(() => _tab = tab);
+  }
+
+  void _refreshUsage() {
+    ref.invalidate(todaySummaryProvider);
+    ref.invalidate(monthSummaryProvider);
+  }
 
   void _onTap(int index) {
     if (index == navigationShell.currentIndex) {
@@ -36,11 +99,58 @@ class AppShell extends StatelessWidget {
     final palette = context.palette;
     final isDark = context.isDark;
     final radius = BorderRadius.circular(31);
+    final config = ref.watch(configProvider).value;
+    final configured = config?.isConfigured ?? false;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final showIsland = configured && !keyboardOpen;
+    if (!showIsland) _autoScheduled = false;
+    if (showIsland && !_autoScheduled) {
+      _autoScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (!_expanded) setState(() => _expanded = true);
+        _armAutoCollapse();
+      });
+    }
+    const AsyncValue<RepositoryResult<SummaryResponse>> noData = AsyncValue<RepositoryResult<SummaryResponse>>.loading();
+    final daySummary = showIsland ? ref.watch(todaySummaryProvider) : noData;
+    final monthSummary = showIsland ? ref.watch(monthSummaryProvider) : noData;
+    final now = ref.watch(nowProvider)();
+    final monthStart = DateTime(now.year, now.month, 1);
+    final monthRangeLabel = '${formatDate(monthStart)} 至 ${formatDate(now)}';
+    final todayLabel = formatDate(now);
     return AppBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
-        body: navigationShell,
+        body: Column(
+          children: <Widget>[
+            if (showIsland)
+              SafeArea(
+                bottom: false,
+                child: UsageIsland(
+                  key: const ValueKey<String>('usage-island'),
+                  daySummary: daySummary,
+                  monthSummary: monthSummary,
+                  expanded: _expanded,
+                  tab: _tab,
+                  monthRangeLabel: monthRangeLabel,
+                  todayLabel: todayLabel,
+                  onTabChanged: _onTabChanged,
+                  onExpandedChanged: _onExpandedChanged,
+                  onRefresh: _refreshUsage,
+                  onInteraction: _onIslandInteraction,
+                ),
+              ),
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: showIsland,
+                child: navigationShell,
+              ),
+            ),
+          ],
+        ),
         bottomNavigationBar: SafeArea(
           top: false,
           child: Padding(

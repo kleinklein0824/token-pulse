@@ -169,6 +169,104 @@ void main() {
       expect(result.data.days, hasLength(5));
     });
 
+    test('fetchHeatmapYears hits /heatmap/years with only the tz offset and sorts newest first', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(<String, dynamic>{'years': <int>[2023, 2024, 2026]}));
+      final result = await h.repository.fetchHeatmapYears();
+      final request = h.last.options;
+      expect(request.method, 'GET');
+      expect(request.path, '/heatmap/years');
+      expect(request.baseUrl, 'https://example.test/api/v1');
+      expect(request.uri.queryParameters.keys, unorderedEquals(<String>['tz_offset_minutes']));
+      expect(request.uri.queryParameters['tz_offset_minutes'], '${DateTime(2026, 3, 15, 10, 0).timeZoneOffset.inMinutes}');
+      expect(result.stale, isFalse);
+      expect(result.data.years, <int>[2026, 2024, 2023]);
+    });
+
+    test('fetchHeatmapYears returns an empty list on unsupported endpoints without caching', () async {
+      for (final status in <int>[404, 405, 501]) {
+        final h = await _buildHarness(responder: (options, body) async => _json(<String, dynamic>{'error': 'unsupported'}, status: status));
+        final result = await h.repository.fetchHeatmapYears();
+        expect(result.data.years, isEmpty, reason: 'status $status');
+        expect(result.stale, isFalse, reason: 'status $status');
+        expect(result.error, isNull, reason: 'status $status');
+        expect(h.cache.entryCount, 0, reason: 'status $status');
+      }
+    });
+
+    test('fetchHeatmapYears isolates snapshots per timezone and rethrows supported errors', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(<String, dynamic>{'years': <int>[2024, 2026]}));
+      Repository shifted() => Repository(
+            client: ApiClient(dio: Dio()..httpClientAdapter = h.adapter),
+            configStore: h.store,
+            cache: h.cache,
+            clock: () => DateTime(2026, 3, 15, 10, 0),
+            timezoneOffsetMinutes: () => 480,
+          );
+      final online = await shifted().fetchHeatmapYears();
+      expect(online.data.years, <int>[2026, 2024]);
+      expect(h.last.options.uri.queryParameters['tz_offset_minutes'], '480');
+
+      h.adapter.responder = (options, body) async => throw DioException.connectionError(requestOptions: options, reason: 'offline');
+      final cached = await shifted().fetchHeatmapYears();
+      expect(cached.stale, isTrue);
+      expect(cached.data.years, <int>[2026, 2024]);
+      final otherTz = Repository(
+        client: ApiClient(dio: Dio()..httpClientAdapter = h.adapter),
+        configStore: h.store,
+        cache: h.cache,
+        clock: () => DateTime(2026, 3, 15, 10, 0),
+        timezoneOffsetMinutes: () => 60,
+      );
+      await expectLater(otherTz.fetchHeatmapYears(), throwsA(isA<ApiException>()));
+
+      h.adapter.responder = (options, body) async => _json(<String, dynamic>{'error': 'unauthorized'}, status: 401);
+      await expectLater(
+        otherTz.fetchHeatmapYears(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 401)),
+      );
+    });
+
+    test('fetchSummary sends from/to only for custom ranges and keys snapshots by date window', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(summaryJson(preset: 'custom')));
+      final first = await h.repository.fetchSummary(
+        range: 'custom',
+        from: '2026-03-01',
+        to: '2026-03-15',
+        harness: 'codex',
+      );
+      expect(h.last.options.uri.queryParameters.keys, unorderedEquals(<String>['range', 'tz_offset_minutes', 'from', 'to', 'harness']));
+      expect(h.last.options.uri.queryParameters['range'], 'custom');
+      expect(h.last.options.uri.queryParameters['from'], '2026-03-01');
+      expect(h.last.options.uri.queryParameters['to'], '2026-03-15');
+      expect(first.stale, isFalse);
+
+      await h.repository.fetchSummary(
+        range: 'custom',
+        from: '2026-03-01',
+        to: '2026-03-16',
+        harness: 'codex',
+      );
+      expect(h.cache.entryCount, 2, reason: 'different date windows must not share a snapshot');
+
+      final preset = await h.repository.fetchSummary(range: '7d', from: '2026-03-01', to: '2026-03-15');
+      expect(h.last.options.uri.queryParameters.keys, unorderedEquals(<String>['range', 'tz_offset_minutes']));
+      expect(preset.stale, isFalse);
+    });
+
+    test('custom summary snapshots stay isolated when offline', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(summaryJson(preset: 'custom')));
+      await h.repository.fetchSummary(range: 'custom', from: '2026-03-01', to: '2026-03-15');
+      h.adapter.responder = (options, body) async => throw DioException.connectionError(requestOptions: options, reason: 'offline');
+
+      final cached = await h.repository.fetchSummary(range: 'custom', from: '2026-03-01', to: '2026-03-15');
+      expect(cached.stale, isTrue);
+      await expectLater(
+        h.repository.fetchSummary(range: 'custom', from: '2026-03-02', to: '2026-03-15'),
+        throwsA(isA<ApiException>()),
+        reason: 'a different date window must not reuse the cached snapshot',
+      );
+    });
+
     test('timezone-bucketed snapshots are isolated per offset so stale data never crosses timezones', () async {
       final h = await _buildHarness();
       await h.repository.fetchSummary(range: 'today');

@@ -13,7 +13,7 @@ import type {
   ScanResult,
 } from './types.js';
 
-const LAST_ID_KV = 'minimax.last_id';
+const LAST_ID_KV_PREFIX = 'minimax.last_id';
 
 function defaultDbPath(homeDir: string): string {
   return path.join(homeDir, '.minimax', 'v2', 'sqlite', 'runtime-state.sqlite');
@@ -116,7 +116,10 @@ export class MiniMaxAdapter extends BaseAdapter {
       if (!tables.has('local_runtime_token_usage')) {
         return { records: [], nextByteOffset: ctx.file.size, nextLineOffset: 0, warnings: ['minimax schema mismatch'], degraded: true };
       }
-      const savedRaw = ctx.kv.get(LAST_ID_KV);
+      // One cursor per database file/identity/parser version: sharing a single last_id across
+      // several DBs would skip rows whose id is below another DB's high-water mark.
+      const lastIdKv = `${LAST_ID_KV_PREFIX}:${ctx.fileKey}:${ctx.file.inode}:${this.parserVersion}`;
+      const savedRaw = ctx.kv.get(lastIdKv);
       const savedId = savedRaw !== null && Number.isFinite(Number(savedRaw)) ? Number(savedRaw) : 0;
       const firstScan = savedRaw === null;
       const lookbackMs = ctx.initialLookbackDays.minimax * 24 * 60 * 60 * 1000;
@@ -182,7 +185,7 @@ export class MiniMaxAdapter extends BaseAdapter {
         nextByteOffset: ctx.file.size,
         nextLineOffset: 0,
         parseErrors,
-        kvUpdates: maxId > savedId || firstScan ? { [LAST_ID_KV]: String(maxId) } : {},
+        kvUpdates: maxId > savedId || firstScan ? { [lastIdKv]: String(maxId) } : {},
       };
     } finally {
       try {
