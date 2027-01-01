@@ -367,7 +367,7 @@ private final class TokenPulseFeedback: NSObject {
   }
 
   @objc private func handleWillResignActive() {
-    hapticEngine?.stop()
+    hapticEngine?.stop(completionHandler: { _ in })
     hapticEngineRunning = false
     players.values.forEach { $0.stop() }
     if audioSessionConfigured {
