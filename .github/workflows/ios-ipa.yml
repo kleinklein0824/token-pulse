@@ -58,6 +58,20 @@ jobs:
           zip -qry ../../TokenPulse-unsigned.ipa Payload
           ls -lh ../../TokenPulse-unsigned.ipa
 
+      - name: Verify no embedded token or cloud preset
+        run: |
+          set -euo pipefail
+          APP=build/ios/iphoneos/Runner.app
+          if grep -R -a -E -q 'tp_(rd|dev)_[A-Za-z0-9_-]{8,}' "$APP"; then
+            echo "::error::IPA contains a token-like string (tp_rd_/tp_dev_)"
+            exit 1
+          fi
+          if grep -R -a -E -q 'TOKEN_PULSE_(CLOUD|LOCAL)_(URL|TOKEN)' "$APP"; then
+            echo "::error::IPA contains a cloud/local endpoint preset reference"
+            exit 1
+          fi
+          echo "OK: no embedded Read/Device token or cloud preset in Runner.app"
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
