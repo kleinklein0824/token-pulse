@@ -192,6 +192,7 @@ flutter run -d <iphone-id> # iOS 模拟器 / 真机（需 macOS + Xcode）
 ```
 
 - **Web 开发预览**：建议使用 VSCode 具名配置（仓库根目录与 `apps/ios_flutter/` 各有 `.vscode/launch.json`），固定端口 5273 并持久化浏览器配置（令牌只填一次）；或执行 `flutter run -d chrome --web-port 5273 "--web-browser-flag=--user-data-dir=$env:USERPROFILE/.token-pulse/chrome-dev-profile"`。直接 `flutter run -d chrome` 使用随机端口 + 临时配置，来源变化会导致已保存的 Token 失效。
+- **本机一键启动（Web）**：浏览器不能直接拉起本地进程，设置页「本机模式 → 一键拉起本机服务」依赖本机启动助手（`http://127.0.0.1:8790`）。推荐用 `pnpm run dev:web` 启动（会先自动确保助手在线），或先另开终端执行 `pnpm local:helper` 再 `flutter run -d chrome --web-port 5273`；直接 `flutter run` 而未启动助手时会提示「未检测到本机启动助手」。
 - **Web 跨域**：iOS / Windows 原生客户端不走浏览器 CORS；浏览器访问时服务端需配置 `CORS_ORIGIN`（逗号分隔来源，支持 `http://localhost:*` 端口通配），例如 `CORS_ORIGIN=http://localhost:5273`，保存后重启服务端。
 - 在应用「设置 → 数据来源 → 云端模式」填入云端地址与 Read Token。模拟器访问宿主机可用 `http://127.0.0.1:8787`；真机请用局域网 / 公网 HTTPS 地址。
 - **Flutter 应用只是只读看板，本身不扫描本机 Harness 日志**，必须连接一个 Server（本地或云端）才能看到数据；本机采集由 Collector 完成。不想部署云端时可直接用下一节「零部署本机模式」。

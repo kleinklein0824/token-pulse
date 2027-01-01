@@ -19,3 +19,11 @@ apps/ios_flutter/.dart_tool/
 .prompt-*.md
 local-secrets/
 在服务器上签发 Token.md
+
+# local runtime artifacts and IDE settings (never commit)
+*.log
+*.db
+*.sqlite3
+backups/
+.dsh-*
+**/.vscode/settings.json
