@@ -14,30 +14,32 @@
 
 ## 界面预览
 
+> 以下截图统一使用内置主题 **霓虹黑曜（Obsidian Neon）** + 琉璃光效 **流光溢彩**：黑曜石底 + 荧光粉强调色，卡片边缘是无框柔光。主题与光效可在 App 设置页随时切换。
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/overview.png" alt="概览页：用量灵动岛、四指标与热力图" width="100%" /></td>
-    <td width="50%"><img src="docs/images/usage-overlay.png" alt="用量日卡顶层蒙版与极光幻彩琉璃光效" width="100%" /></td>
+    <td width="50%"><img src="docs/images/overview.png" alt="霓虹黑曜主题概览页：粉色荧光强调色、用量灵动岛、四指标与热力图" width="100%" /></td>
+    <td width="50%"><img src="docs/images/usage-overlay.png" alt="霓虹黑曜主题下的用量日卡顶层蒙版与粉色流光溢彩柔光" width="100%" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>概览页：用量灵动岛、四指标与热力图年份切换</sub></td>
-    <td align="center"><sub>日/月卡顶层蒙版：极光幻彩琉璃光效 + 卡片复制 / 下载</sub></td>
+    <td align="center"><sub>概览页（霓虹黑曜）：荧光粉主色、用量灵动岛、四指标与热力图年份切换</sub></td>
+    <td align="center"><sub>日/月卡顶层蒙版：流光溢彩琉璃光效（跟随主色呈霓虹粉柔光）+ 卡片复制 / 下载</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/liuli-settings.png" alt="设置页：琉璃光效五款可选" width="100%" /></td>
-    <td width="50%"><img src="docs/images/usage-card-export.png" alt="导出的用量卡片 PNG" width="100%" /></td>
+    <td width="50%"><img src="docs/images/liuli-settings.png" alt="设置页外观与主题：当前霓虹黑曜，琉璃光效当前流光溢彩，五款光效卡片可选" width="100%" /></td>
+    <td width="50%"><img src="docs/images/usage-card-export.png" alt="霓虹黑曜主题下导出的粉色用量卡片 PNG" width="100%" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>设置页：5 款琉璃光效 + 关闭，选择即自动预览并持久化</sub></td>
-    <td align="center"><sub>一键导出的透明圆角卡片 PNG（3×，干净回执版不含操作按钮）</sub></td>
+    <td align="center"><sub>设置页：外观与主题（当前 霓虹黑曜）；5 款琉璃光效 + 关闭，当前 流光溢彩，选择即自动预览并持久化</sub></td>
+    <td align="center"><sub>一键导出的透明圆角卡片 PNG（3×，干净回执版不含操作按钮，粉色柔光来自流光溢彩）</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/mobile-overview.png" alt="手机宽度视口下的概览页" width="55%" /></td>
-    <td width="50%"><img src="docs/images/mobile-usage-overlay.png" alt="手机宽度视口下的用量蒙版" width="55%" /></td>
+    <td width="50%"><img src="docs/images/mobile-overview.png" alt="手机宽度视口下的霓虹黑曜概览页" width="55%" /></td>
+    <td width="50%"><img src="docs/images/mobile-usage-overlay.png" alt="手机宽度视口下的霓虹黑曜用量蒙版" width="55%" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>手机宽度视口：灵动岛、指标卡与底栏无溢出、无重叠</sub></td>
-    <td align="center"><sub>手机宽度视口：用量蒙版置顶卡片 + 柔光扩散</sub></td>
+    <td align="center"><sub>手机宽度视口（霓虹黑曜）：灵动岛、指标卡与底栏无溢出、无重叠</sub></td>
+    <td align="center"><sub>手机宽度视口（霓虹黑曜）：用量蒙版置顶卡片 + 霓虹粉柔光扩散</sub></td>
   </tr>
 </table>
 
@@ -315,6 +317,262 @@ Settings 页「数据来源」可在 **本机模式 / 云端模式** 间切换�
 - **云端采集器自动守护**：启动助手在 `--ensure` 与 `POST /launch` 时还会检查 `~/.token-pulse/config.json`：若已配置云端地址与设备 Token 且本机 `daemon` 未运行（例如开机后没自启、或手动停止过），会自动执行 `daemon start`；若 `local` 已配置混合同步到同一云端则跳过，避免重复采集。`GET http://127.0.0.1:8790/health` 的 `cloud_daemon` 字段会返回 `running / started / skipped / error`。这就是云端配置下「今天用量显示为 0」的根因修复：看板只读，采集守护进程必须在运行。
 
 > **边界**：纯本机模式下数据仅在当前电脑可看；iPhone 无法直接读取电脑日志。需要手机远程查看时，把本机数据同步到已部署的云端（上面的混合同步，Flutter 设置里切到云端配置档即可查看），或把 `token-pulse local` 的后端通过局域网反向代理暴露给手机（默认只监听 `127.0.0.1`）。
+
+## 云端联动部署：Server ↔ Collector ↔ 看板 全链路
+
+> 目标：在一台云服务器上部署自托管 Server，让多台电脑上的 Collector 自动上报用量，iPhone / Windows / Web 看板随时查看。下面按「云端 Server → HTTPS/SSE → Collector → 看板 → 验收 → 升级 → 排障」的顺序给出完整联动步骤。本机零部署与混合同步见上文「零部署本机模式」；宝塔面板逐步细节见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)，日常启动与令牌保存位置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+
+### 1. 链路总览与角色分工
+
+```text
+每台电脑                                     云服务器                              看板
+┌───────────────────────────┐   HTTPS    ┌──────────────────────────────┐  HTTPS   ┌────────────────────────┐
+│ AI 编程 Harness 本地日志    │  上报      │ 安全组：仅放行 80 / 443       │  查询/SSE │ iOS App / Windows 桌面  │
+│   ↓ 只读扫描（不调厂商 API）│ ─────────▶ │ 宝塔 Nginx：HTTPS + SSE 反代  │ ◀──────── │ 浏览器 Web 看板         │
+│ Collector daemon（30s 一轮）│            │   ↓ proxy_pass 127.0.0.1:8787 │          │ 设置 → 数据来源 → 云端  │
+│ ~/.token-pulse/            │            │ Docker: token-pulse-server    │          │ 填云端地址 + Read Token │
+│  config.json + outbox      │            │ SQLite 卷 token-pulse-data    │          │ 只读展示，不扫描日志     │
+└───────────────────────────┘            └──────────────────────────────┘          └────────────────────────┘
+```
+
+| 角色 | 运行位置 | 凭据 | 职责 |
+| --- | --- | --- | --- |
+| **Server**（`token-pulse-server` 容器） | 云服务器，容器内 8787 仅映射到宿主机 `127.0.0.1` | `.env` 中的 `TOKEN_PULSE_ADMIN_KEY`（由 `deploy.sh` 自动生成，不出服务器） | 接收心跳与用量批次、权威重算成本、提供查询 API 与 SSE 实时流 |
+| **Collector** | 每台产生 AI 用量的电脑 | 每台一个 **device Token**（`tp_dev_…`） | 只读扫描本地 Harness 日志/SQLite/Hook，增量上报；断网写入 outbox 后补传 |
+| **看板**（iOS App / Windows 桌面 / Web） | 手机、电脑或浏览器 | 每客户端一个 **read Token**（`tp_rd_…`） | 只读查询汇总、设备、模型×厂商矩阵、热力图，并订阅 SSE |
+
+三者的配置互相独立：Server 只认数据库里签发过的 Token 哈希；Collector 的配置在每台电脑的 `~/.token-pulse/config.json`；看板的地址与 Read Token 存在各自客户端的安全存储里。
+
+### 2. 准备清单
+
+1. **云服务器**：安装宝塔面板，并在软件商店安装 **Docker 管理器** 与 **Compose 插件**，确认 `docker compose version` 可用（首次构建会拉取 `node:22-bookworm-slim` 并编译 `better-sqlite3` 原生模块，约 3–10 分钟）。
+2. **域名与 HTTPS**：准备一个域名（示例 `pulse.example.com`）并添加 A 记录指向服务器公网 IP；iOS 的 ATS 与浏览器 SSE 都要求 HTTPS。
+3. **安全组 / 防火墙**：只放行 `80`、`443`；**不要**放行 `8787`（容器端口默认只绑定 `127.0.0.1`，由 Nginx 本机反代访问）。
+4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.0.zip`（与 `dist/tokenpulse-server-baota.zip` 内容一致），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.0.zip`。压缩包解压后是 `token-pulse-server/` 目录。
+5. **各台电脑**：安装 Node.js 22 与 pnpm，在仓库根目录执行过 `pnpm install` 与 `pnpm build`（至少 `pnpm --filter @token-pulse/collector build`）。
+6. **看板端**：安装 iOS 无签名 IPA（自行重签）或 Windows 桌面版；Web 端可用 `flutter run -d chrome --web-port 5273` 调试，或 `flutter build web --release` 托管。
+
+### 3. 第一步：在宝塔面板部署云端 Server
+
+把 `tokenpulse-server-baota-v0.3.0.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里直接上传解压，或 SSH）：
+
+```bash
+cd /www/wwwroot
+unzip tokenpulse-server-baota-v0.3.0.zip      # 得到 /www/wwwroot/token-pulse-server/
+cd token-pulse-server
+ls                                            # deploy.sh / create-token.sh / docker-compose.yml / .env.example / repair-history.sh / nginx-baota-snippet.conf ...
+bash deploy.sh                                # 首次会生成 .env、构建镜像并启动容器
+```
+
+`deploy.sh` 做了这些事：
+
+- 检查 `docker compose`（或旧版 `docker-compose`）是否可用；
+- 若目录下没有 `.env`，用 `openssl rand -hex 32` 生成 64 位十六进制 `TOKEN_PULSE_ADMIN_KEY` 写入 `.env` 并 `chmod 600`（**不会打印到终端**）；已存在 `.env` 时原样保留，所以升级不会更换 Admin Key；
+- 执行 `docker compose up -d --build`（容器名 `token-pulse-server`，`restart: unless-stopped`，数据在命名卷 `token-pulse-data` 的 `/data/tokenpulse.sqlite`）；
+- 在容器内轮询 `http://127.0.0.1:8787/health` 最多 60 次 × 2 秒（120 秒），失败时打印最近 80 行日志。
+
+`.env` 主要变量（模板见 `.env.example`）：
+
+| 变量 | 默认 / 示例 | 说明 |
+| --- | --- | --- |
+| `TOKEN_PULSE_ADMIN_KEY` | `deploy.sh` 自动生成 64 位 hex | 管理密钥，只在服务器上使用，用于签发/查看/吊销 Token 与修改 Catalog |
+| `TOKEN_PULSE_BIND` | `127.0.0.1` | 宿主机监听地址；保持 `127.0.0.1`，公网只经 Nginx 进入 |
+| `TOKEN_PULSE_PORT` | `8787` | 宿主机端口；修改后要同步修改 Nginx 两处 `proxy_pass` |
+| `CORS_ORIGIN` | 空（原生 App 不需要） | 仅浏览器跨域访问时需要：逗号分隔的来源，如 `https://dashboard.example.com`、`http://localhost:5273`；支持 `http://localhost:*` 端口通配与 `*`。**只填浏览器页面的来源，不带路径与末尾斜杠**，不是 API 自身域名 |
+| `INGEST_RENORMALIZE` | `on` | 入库时按服务端归一化规则重算模型名/厂商归因 |
+| `APT_MIRROR` / `NPM_REGISTRY` | 默认 `mirrors.aliyun.com` / `https://registry.npmmirror.com` | 国内构建加速；npm 镜像缺包时可改为 `https://registry.npmjs.org` |
+
+验证容器与健康检查：
+
+```bash
+cd /www/wwwroot/token-pulse-server
+docker compose ps
+curl -s http://127.0.0.1:8787/health
+# 期望：{"ok":true,"name":"token-pulse","version":"0.3.0","time":"..."}
+docker compose logs --tail=80 token-pulse-server
+```
+
+### 4. 第二步：签发 device / read 两类 Token
+
+容器运行后，在 `/www/wwwroot/token-pulse-server/` 目录执行（Admin Key 由脚本在容器内部读取，不出现在命令行与 shell 历史里）：
+
+```bash
+# 每台电脑一个 device Token（第三个参数是设备初始显示名）
+bash create-token.sh device "Workstation-Win" "Workstation-Win"
+# 每个看板客户端 / Web 建议单独签发 read Token，便于分别吊销
+bash create-token.sh read "iOS 看板"
+bash create-token.sh read "Web 看板"
+```
+
+脚本输出 JSON，其中 `token` 明文**只显示一次**（服务端只保存 SHA-256 哈希），请立即复制到对应客户端或密码管理器。两种 Token 的区别：
+
+- **device Token（`tp_dev_…`）**：给 Collector 的 `init --device-token`。Collector 首次心跳/上报时通过 `X-Device-Id` 绑定到该 Token 派生的 `device_id`，**绑定后不能换到另一台设备**（其他 `X-Device-Id` 会得到 403）。每台电脑各签发一个，显示名（`device_name`）之后可在看板/接口中识别。
+- **read Token（`tp_rd_…`）**：给 App / Web 的「Read Token」输入框。只能只读查询与订阅 SSE，不能上报、不能管理 Token。把 device Token 当 read Token 填会得到 403。
+- Token 不会自动过期；只在手动吊销或删除时失效。轮换步骤：先签发新 Token → 在客户端填入并保存校验 → 再吊销旧 Token（历史事件不受影响）。
+
+查看已有 Token（不显示明文）与吊销：
+
+```bash
+# 列表
+docker compose exec -T token-pulse-server node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/api/v1/admin/tokens", { headers: { "X-Admin-Key": process.env.TOKEN_PULSE_ADMIN_KEY } }); console.log(JSON.stringify(await r.json(), null, 2));'
+# 吊销：DELETE /api/v1/admin/tokens/<token-id>，请求头 X-Admin-Key
+```
+
+### 5. 第三步：域名、HTTPS 反代与 SSE（宝塔建站）
+
+1. 宝塔「网站 → 添加站点」：域名填 `pulse.example.com`，PHP 版本选「纯静态」，不创建数据库。
+2. 站点设置 → **SSL**：申请 Let's Encrypt 证书，开启「强制 HTTPS」。
+3. 站点设置 → **配置文件**：把部署包里的 `nginx-baota-snippet.conf` 两段 `location` 粘贴进该站点的 `server { ... }` 中（一个专用于 SSE 的 `/api/v1/stream/live`，一个通用 `location /` 反代到 `http://127.0.0.1:8787`）。**不要**再在宝塔「反向代理」界面重复添加 `location /`，否则 Nginx 报重复 location。
+   - SSE 段的关键项：`proxy_http_version 1.1`、`Connection ""`、`proxy_buffering off`、`proxy_request_buffering off`、`proxy_cache off`、`gzip off`、`chunked_transfer_encoding on`、`proxy_read_timeout 3600s`、`proxy_send_timeout 3600s`、`access_log off`（避免只读 Token 的 `?token=` 查询串写入访问日志）；
+   - 通用段包含 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto`、`client_max_body_size 8m`、`proxy_read_timeout 120s`；
+   - 若改了 `TOKEN_PULSE_PORT`，两处 `proxy_pass` 的端口都要同步改，然后 `nginx -t && nginx -s reload`。
+4. 验证 HTTPS 与 SSE（把 `<READ_TOKEN>` 换成第 4 步的 `tp_rd_…`）：
+
+```bash
+curl -s https://pulse.example.com/health
+curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"
+# 期望先输出 retry: 5000 与 event: hello，然后连接保持不断开（Ctrl+C 退出）
+```
+
+5. **CORS（仅浏览器 Web 看板跨域时需要）**：原生 iOS / Windows 不走浏览器 CORS。浏览器里打开 Web 看板的来源与 API 域名不同时，在 `.env` 增加 `CORS_ORIGIN=https://dashboard.example.com,http://localhost:5273`（或 `http://localhost:*` 方便本地固定 5273 调试），保存后 `docker compose up -d`（无需 `--build`）或重新 `bash deploy.sh` 生效。CORS 填的是**浏览器页面地址的来源**，例如 Web 页面在 `https://dashboard.example.com`、API 在 `https://pulse.example.com`，就填 `https://dashboard.example.com`；填错时浏览器控制台会报 CORS，而 `curl` 却能正常返回。
+
+### 6. 第四步：让每台电脑的 Collector 上报
+
+在每台需要采集的电脑上（Windows / macOS / Linux 通用；下文的 `token-pulse` 也可以写成 `node packages/collector/dist/cli.js`，在仓库根目录执行）：
+
+```bash
+# 1) 构建（仓库根目录，只需一次；升级后重新执行）
+pnpm install
+pnpm build
+
+# 2) 绑定云端：填自己的域名 + 该电脑专属 device Token + 设备显示名
+token-pulse init \
+  --server-url https://pulse.example.com \
+  --device-token tp_dev_xxxxxxxxxxxxxxxx \
+  --device-name Workstation-Win
+
+# 3) 自检：配置、连通性、已启用适配器
+token-pulse doctor
+
+# 4) 先干跑预览，确认能扫到事件但不写入/不上传
+token-pulse scan --once --dry-run --json
+
+# 5) 正式扫描一轮并上传
+token-pulse scan --once
+
+# 6) 启动后台守护：默认每 30 秒增量扫描并上传，断网写入本地 outbox 自动补传
+token-pulse daemon start
+token-pulse status
+```
+
+`init` 写入 `~/.token-pulse/config.json`（Windows 为 `%USERPROFILE%\.token-pulse\config.json`，权限 0600），包含 `server_url`、`device_token`、`device_id`、`device_name` 与每设备独立 salt；守护日志在 `~/.token-pulse/daemon.log`，增量状态库在 `~/.token-pulse/collector-state.sqlite`。可用 `--config <目录>` 或环境变量 `TOKEN_PULSE_HOME` 把整套目录隔离到别处（不影响看板的 `local` 模式目录 `~/.token-pulse/local/`）。
+
+云端侧验证这台设备已经联上（用 read Token）：
+
+```bash
+curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices
+# 返回 JSON 的 devices 数组中应出现该设备：online: true、last_heartbeat_at / last_sync_at 为最近时间、event_count_30d > 0、collector_version 与 platform 已填充
+```
+
+`online: true` 的含义是最近 120 秒内收到过该设备的心跳或上报。若 Collector 刚启动，等 30 秒或执行 `token-pulse scan --once` 后再看。**Collector 的 daemon 默认不会随系统自启**，长期无人值守请按下文「Collector 开机自启」配置 Windows 任务计划程序 / macOS launchd / Linux systemd（统一交给系统运行前台 `token-pulse daemon run`）。
+
+### 7. 第五步：看板接入云端
+
+#### 7.1 iOS App / Windows 桌面 / Web 看板通用步骤
+
+1. 打开 App，进入 **设置**（标题「设置与设备」）；
+2. 在「数据来源」选择 **云端模式**；
+3. 在「云端连接」卡片填写：
+   - **云端服务地址**：`https://pulse.example.com`（只填到域名，不要带页面路径、末尾斜杠或 `/api/v1`；客户端会自动补全 `/api/v1`）；
+   - **Read Token**：粘贴 `tp_rd_…` 本体，不要带 `Bearer ` 前缀、引号或空格；
+4. 点击保存并校验。成功时提示「连接校验成功，配置已保存」，卡片状态变为「连接正常 · 已校验云端服务与 Read Token」；
+5. 回到概览页，前台运行时通过 SSE 实时刷新；App 进入后台或网络断开后，下拉刷新与定时拉取会补齐数据。
+
+令牌保存位置（每个客户端各存一份）：
+
+| 客户端 | 保存位置 | 说明 |
+| --- | --- | --- |
+| Windows 桌面 | 系统安全存储（DPAPI，本机凭据文件） | 同一台电脑同一用户可复用 |
+| iOS | Keychain（`first_unlock_this_device`） | 重装/换设备需重新填写 |
+| 浏览器本地 Web | 按页面来源的 WebCrypto 本地存储 | 固定 `http://localhost:5273` 才可复用；换端口/主机/清站点数据/`flutter clean` 删除 `.dart_tool` 后需重填 |
+| 浏览器访问已部署 Web 域名 | 按该 HTTPS 域名的本地存储 | 用持久化浏览器 profile 即可长期保留 |
+
+看板本地缓存快照只保存查询结果（按端点与查询条件做键），不包含 Read Token 或服务地址。
+
+#### 7.2 把 Web 看板托管到云端（可选）
+
+Web 端有两种用法：
+
+- **本地开发**：`cd apps/ios_flutter && flutter run -d chrome --web-port 5273 "--web-browser-flag=--user-data-dir=$env:USERPROFILE/.token-pulse/chrome-dev-profile"`，页面来源固定为 `http://localhost:5273`（注意是 `localhost` 而非 `127.0.0.1`，两者是不同来源，已保存的 Token 不互通）。云端 Server 的 `.env` 中 `CORS_ORIGIN` 需包含 `http://localhost:5273` 或 `http://localhost:*`。
+- **生产部署**：在 `apps/ios_flutter` 执行 `flutter build web --release`，把生成的 `build/web/` 上传到任意 HTTPS 静态站点（如 `dashboard.example.com`）。若站点与 API 不同域名，把该站点的来源加入云端 `.env` 的 `CORS_ORIGIN` 并 `docker compose up -d`；然后打开该站点，在「设置 → 数据来源 → 云端模式」中填 API 域名与 Read Token 即可。
+
+#### 7.3 混合同步（可选：本机为主库，同时镜像到云端）
+
+若想在这台电脑上用 `token-pulse local` 看本机实时数据，又希望手机在外网也能看到：在电脑上执行 `token-pulse local --cloud-url https://pulse.example.com --cloud-token <该电脑的 device Token>`（或设置 `TOKEN_PULSE_CLOUD_SYNC_URL` / `TOKEN_PULSE_CLOUD_SYNC_TOKEN`），或直接复用已有 `~/.token-pulse/config.json`。本机数据库始终是主存储，云端不可达不影响本机看板；同步器按 `event_id` 幂等补传、上报心跳并回写云端更高版本的 Catalog。详见上文「混合同步（本机为主库，云端可选）」。
+
+### 8. 全链路验收清单
+
+按顺序逐项确认，任何一步失败都可以用下一节的定位表处理：
+
+| # | 检查 | 命令 / 位置 | 通过标准 |
+| --- | --- | --- | --- |
+| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.0",...}` |
+| 2 | HTTPS 与反代 | 任意机器 `curl -s https://pulse.example.com/health` | 返回同上 JSON（不是 502/504） |
+| 3 | Read Token 有效 | `curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices` | `200`（401 = Token 错/被吊销；403 = 误用了 device Token） |
+| 4 | SSE 不断流 | `curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"` | 立即输出 `retry: 5000` 与 `event: hello` 并保持连接 |
+| 5 | Collector 配置正常 | 电脑 `token-pulse doctor`、`token-pulse status` | 云端地址可达、无 `last_error`、daemon 运行中 |
+| 6 | 设备已联上云端 | `curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices` | 设备出现在列表，`online: true`、`last_sync_at` 为最近时间、`event_count_30d > 0` |
+| 7 | 看板连接正常 | App「设置 → 云端连接」 | 显示「连接正常 · 已校验云端服务与 Read Token」 |
+| 8 | 数据可见与实时 | 看板概览页 / 热力图 / 设备页 | 出现该设备今日 Token 与费用；新产生用量在 30 秒内（一轮 daemon 扫描）出现在看板 |
+
+### 9. 升级、备份与恢复（联动视角）
+
+**升级顺序：先 Server，再 Collector，最后看板 App/Web。** 服务端向后兼容旧客户端；若版本说明要求「服务端 + App 同时更新」（例如时区口径修复），请两端一起升级。
+
+1. **云端 Server**：上传新 zip 解压覆盖 `/www/wwwroot/token-pulse-server/`（**不要删除 `.env`**，`deploy.sh` 会保留已有 Admin Key 与配置）→ `cd /www/wwwroot/token-pulse-server && bash deploy.sh`。命名卷 `token-pulse-data` 中的数据不受影响，已签发的 device/read Token 继续有效，看板与 Collector 无需重填。
+2. **每台电脑的 Collector**：拉取新代码后重新 `pnpm install && pnpm build`，再 `token-pulse daemon stop` → `token-pulse daemon start`（或 `rescan`，见下）。
+3. **看板**：iOS 重装新 IPA（保持同一 Bundle ID 与签名即可保留 Keychain 中的 Token）；Windows 替换新版；Web 重新 `flutter build web --release` 并覆盖静态站点。
+4. **仅当版本说明涉及归因/解析口径或官方定价目录升级**，才需要在服务器执行 `bash repair-history.sh` 删除历史用量事件（保留设备、Token、审计日志与目录，除非加 `--keep-catalog`），再在每台电脑执行 `token-pulse rescan --json` 全量重扫上传。`repair-history.sh` 必须先上传新包并 `deploy.sh` 之后再执行；可按 `--device <device_id>` 只重刷某台设备。详见下文「历史数据重刷」。
+5. **备份与恢复**（在服务器 `/www/wwwroot/token-pulse-server`，备份 `tokenpulse.sqlite` 及其 `-wal` / `-shm`）：
+
+```bash
+# 备份到 ./backups/
+docker compose stop token-pulse-server
+mkdir -p backups
+docker run --rm -v token-pulse-data:/data -v "$PWD/backups:/backup" alpine sh -c "cp /data/tokenpulse.sqlite* /backup/"
+docker compose start token-pulse-server
+
+# 恢复（会覆盖当前数据库）
+docker compose stop token-pulse-server
+docker run --rm -v token-pulse-data:/data -v "$PWD/backups:/backup" alpine sh -c "rm -f /data/tokenpulse.sqlite* && cp /backup/tokenpulse.sqlite* /data/ && chown 1000:1000 /data/tokenpulse.sqlite*"
+docker compose start token-pulse-server
+```
+
+6. **修改配置**：编辑 `.env` 后执行 `docker compose up -d`（无需 `--build`）。修改 `TOKEN_PULSE_ADMIN_KEY` 不会影响已签发的 device/read Token；修改 `TOKEN_PULSE_PORT` 必须同步修改 Nginx 两处 `proxy_pass`；修改 `CORS_ORIGIN` 后执行 `docker compose up -d` 让容器按新环境变量重建。
+
+### 10. 联动故障定位表
+
+| 现象 | 最可能原因 | 处理 |
+| --- | --- | --- |
+| 浏览器访问域名返回 502 / 504 | 容器未启动、端口不一致或 `proxy_pass` 写错 | 服务器 `docker compose ps`、`docker compose logs --tail=100 token-pulse-server`、`curl http://127.0.0.1:8787/health`；改过端口则同步 Nginx 两处 `proxy_pass` 后 `nginx -t && nginx -s reload` |
+| 看板 SSE 不实时刷新，或 `curl -N` 几秒后断开 | Nginx 未粘贴 SSE 专用 `location`，或缓冲未关闭 | 按第 5 步粘贴 `nginx-baota-snippet.conf` 的 `stream/live` 段并 reload；确认 `proxy_buffering off` 等项；检查浏览器 EventSource URL 是否带 `?token=<READ_TOKEN>` |
+| 浏览器控制台报 CORS，但 `curl` 正常 | `.env` 的 `CORS_ORIGIN` 未包含浏览器页面来源 | 在 `.env` 中填页面来源（不带路径/末尾斜杠），`docker compose up -d`；本地开发固定 `http://localhost:5273` 或填 `http://localhost:*` |
+| 看板提示 Read Token 无效或连接失败（401/403） | Token 粘贴错（带 `Bearer`、引号、空格）、用了 device Token、Token 被吊销，或填了 `http://` 明文 | 只粘贴 `tp_rd_…` 本体；用验收清单第 3 步 curl 确认 200；iOS 必须用 HTTPS 域名 |
+| 看板「连接正常」但没有任何数据 | Collector 未运行/未绑定/扫描不到事件，或 30 秒窗口内还没有上报 | 电脑上 `token-pulse status` 看 daemon 与 `last_error`；`token-pulse scan --once --dry-run --json` 看适配器是否扫到事件；`/api/v1/devices` 看 `online: true` 与 `event_count_30d`；刚启动等一轮（≤30 秒）或下拉刷新 |
+| 设备一直显示离线 | daemon 未启动、电脑重启后未自启、配置被清 | `token-pulse daemon start`；按「Collector 开机自启」注册系统任务；检查 `~/.token-pulse/daemon.log` |
+| `rescan` 报 `EBUSY` 或数据库被占用 | `collector-state.sqlite` 仍被 daemon 或其他进程打开 | `token-pulse daemon stop`，等 2–3 秒后重试；关闭其它占用该文件的进程 |
+| 更新后仍是旧行为/旧界面 | 镜像未重建、App 未更新、浏览器缓存 | `docker compose ps` 确认新容器；看板强刷或重启；按版本说明确认是否两端都要升级 |
+| 构建卡在 `apt-get` 或 npm 拉包失败 | 国内镜像慢或镜像缺包 | 默认已配置阿里云 APT 与 npmmirror；可在 `.env` 显式设置 `APT_MIRROR` / `NPM_REGISTRY`（缺包时用 `https://registry.npmjs.org`），用 `docker compose build --progress=plain` 查看细节；Docker Hub 拉基础镜像慢请配置 Docker 镜像加速 |
+| 令牌疑似泄漏 | device/read Token 被他人获取 | 按第 4 步签发新 Token → 在对应客户端替换并保存校验 → 吊销旧 Token 的 `token-id`；历史事件不受影响 |
+
+更多宝塔问题（Q1–Q10）见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)，日常排障（7.1–7.8）与令牌保存位置见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+
+### 11. 安全边界提醒
+
+- 安全组只开 `80/443`，不要把 `8787` 暴露到公网；`.env` 权限保持 `600`，Admin Key 不出现在聊天记录、命令行参数或仓库里。
+- 生产环境全程 HTTPS：iOS ATS 会拦截明文 HTTP；SSE 的只读 Token 以 `?token=` 出现在 URL 中，Nginx 已对 `stream/live` 关闭 `access_log`，请保持该项并定期轮换为 Web 单独签发的 Read Token。
+- 每台电脑一个 device Token、每个看板/Web 一个 read Token；Token 明文只在签发时显示一次，服务端只存哈希。
+- Collector 只访问你配置的自有云端，不调用任何 AI 厂商接口；采集内容不含 API Key、Prompt、回复或代码片段。
 
 ## 云端部署（Docker Compose）
 

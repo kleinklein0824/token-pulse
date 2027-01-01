@@ -11,7 +11,9 @@ node_modules, dist output, data, .env files and real secrets are never added.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shutil
 import stat
 import sys
 import zipfile
@@ -113,7 +115,16 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "tokenpulse-server-baota.zip")
     args = parser.parse_args()
     output = args.output if args.output.is_absolute() else (ROOT / args.output)
-    return build(output.resolve())
+    resolved = output.resolve()
+    code = build(resolved)
+    # Keep a versioned copy next to the generic bundle so local dist/ mirrors
+    # the asset name published on GitHub Releases.
+    if resolved.name == "tokenpulse-server-baota.zip":
+        version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+        versioned = resolved.with_name(f"tokenpulse-server-baota-v{version}.zip")
+        shutil.copyfile(resolved, versioned)
+        print(f"versioned copy: {versioned.relative_to(ROOT).as_posix()}")
+    return code
 
 
 if __name__ == "__main__":
