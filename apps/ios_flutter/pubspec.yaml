@@ -20,6 +20,7 @@ dependencies:
   shared_preferences: ^2.5.6
   web: ^1.1.0
   flutter_svg: ^2.6.0
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:
@@ -34,3 +35,4 @@ flutter:
   assets:
     - assets/brands/harness/
     - assets/brands/vendor/
+    - assets/audio/

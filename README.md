@@ -579,6 +579,7 @@ journalctl -u token-pulse-collector -f
 ## Flutter iOS 真机调试与 WidgetKit
 
 - 看板支持 5 种外观：跟随系统、Porcelain Frost（浅色）、Obsidian Glass（深色）、Obsidian Neon（黑曜石黑 + 荧光粉）与自定义调色盘；偏好持久化到 `tp_ui_theme`，琉璃光效持久化到 `tp_ui_liuli`，动效尊重系统「减弱动态效果」。
+- **灵动岛声效与 iPhone 触感**：展开/收起用量灵动岛、切换日卡/月卡、导出卡片成功时播放克制的轻提示音；5 种琉璃光效各自对应一段专属音色与 **Core Haptics** 定制节奏（瞬态轻点 + 连续振动，与水滴/极光/星云/日曜/霓虹的音效节拍对齐）。iPhone 上可在「设置 → 声效与触感」分别开关声效/触感、选择轻柔/标准/沉浸三档强度并试听；偏好持久化到 `tp_ui_sound` / `tp_ui_haptic` / `tp_ui_haptic_strength`。声效使用 `AVAudioSession.ambient`，遵循系统静音开关并与其他音频混播；Core Haptics 不可用时回退系统 UIImpact/UISelection/UINotification 反馈。Web 端在支持的浏览器使用系统振动，Windows 仅播放声效。
 - 真机调试：用 Xcode 打开 `apps/ios_flutter/ios/Runner.xcworkspace`，在 Runner target 的 Signing & Capabilities 选择自己的 Team 并修改唯一 Bundle ID（如 `com.example.tokenpulse`），连接 iPhone 后 `flutter run --release`。
 - 桌面小组件：Flutter 每次刷新后通过 `home_widget` 写入 App Group 共享快照（今日总 Token、今日费用、Top 1 Harness、Top 1 Model）；`ios/TokenPulseWidget/` 提供 SwiftUI WidgetKit Small & Medium 模板。主 App 与 Widget Extension 需使用同一个 App Group ID，步骤见 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
 - iOS ATS 默认拦截明文 HTTP（非 localhost），云端请配置 HTTPS。

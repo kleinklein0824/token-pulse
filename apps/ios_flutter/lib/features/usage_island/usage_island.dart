@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/formatters/formatters.dart';
+import '../../core/feedback/feedback_events.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/liuli_style.dart';
 import '../../data/models/summary.dart';
 import '../../data/repository.dart';
 import '../../providers/liuli_provider.dart';
+import '../../providers/feedback_provider.dart';
 import '../../services/card_exporter.dart';
 import '../../widgets/rim_wave.dart';
 
@@ -301,6 +303,11 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
       final bytes = await exporter.capturePng(_cardBoundaryKey);
       final bool ok = await exporter.copyPng(bytes);
       _showNotice(ok ? '已复制卡片图片到剪贴板' : '当前环境无法复制图片，可改用下载 PNG');
+      if (ok) {
+        unawaited(
+          ref.read(feedbackControllerProvider).play(FeedbackEvent.exportSuccess),
+        );
+      }
     } catch (_) {
       _showNotice('导出图片失败，请稍后重试');
     } finally {
@@ -331,6 +338,11 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
       final bytes = await exporter.capturePng(_cardBoundaryKey);
       final String? saved = await exporter.downloadPng(bytes, _cardFileName());
       _showNotice(saved == null ? '下载失败，请稍后重试' : '已保存卡片图片：$saved');
+      if (saved != null) {
+        unawaited(
+          ref.read(feedbackControllerProvider).play(FeedbackEvent.exportSuccess),
+        );
+      }
     } catch (_) {
       _showNotice('导出图片失败，请稍后重试');
     } finally {

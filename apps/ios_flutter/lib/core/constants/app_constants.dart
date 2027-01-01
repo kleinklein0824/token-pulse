@@ -31,6 +31,11 @@ class AppConstants {
   /// Persisted glazed-light (琉璃光) effect style id for the usage island.
   static const String uiLiuliKey = 'tp_ui_liuli';
 
+  /// Persisted sound / haptic switches and haptic strength for the island.
+  static const String uiFeedbackSoundKey = 'tp_ui_sound';
+  static const String uiFeedbackHapticKey = 'tp_ui_haptic';
+  static const String uiFeedbackHapticStrengthKey = 'tp_ui_haptic_strength';
+
   // ---- Secure storage keys (Keychain via flutter_secure_storage) ----
   static const String serverUrlKey = 'server_url';
   static const String readTokenKey = 'read_token';

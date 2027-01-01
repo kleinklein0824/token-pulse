@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/errors/api_exception.dart';
+import '../../core/feedback/feedback_events.dart';
 import '../../core/formatters/formatters.dart';
 import '../../core/storage/config_store.dart';
 import '../../core/theme/app_theme.dart';
@@ -12,6 +15,7 @@ import '../../data/models/catalog.dart';
 import '../../data/models/devices.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/feedback_provider.dart';
 import '../../providers/liuli_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/ui_state_providers.dart';
@@ -48,6 +52,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(ref.read(feedbackControllerProvider).prepare());
     final config = ref.read(configProvider).value;
     if (config != null) {
       _baseUrl.text = config.baseUrl;
@@ -394,6 +399,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final catalogAsync = ref.watch(catalogProvider);
     final themeState = ref.watch(themeProvider);
     final LiuliEffectStyle liuliStyle = ref.watch(liuliStyleProvider);
+    final FeedbackSettings feedbackSettings = ref.watch(feedbackSettingsProvider);
 
     return SafeArea(
       bottom: false,
@@ -736,6 +742,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             },
             onPreview: () => ref.read(liuliPreviewTickProvider.notifier).play(),
           ),
+          const SizedBox(height: 12),
+          _FeedbackCard(
+            settings: feedbackSettings,
+            onSoundChanged: (value) {
+              ref.read(feedbackSettingsProvider.notifier).setSoundEnabled(value);
+            },
+            onHapticsChanged: (value) {
+              ref.read(feedbackSettingsProvider.notifier).setHapticsEnabled(value);
+            },
+            onStrengthChanged: (strength) {
+              ref.read(feedbackSettingsProvider.notifier).setHapticStrength(strength);
+            },
+            onPreview: () {
+              final LiuliEffectStyle style = ref.read(liuliStyleProvider);
+              ref
+                  .read(feedbackControllerProvider)
+                  .play(
+                    style.isEnabled
+                        ? feedbackEventForLiuli(style)
+                        : FeedbackEvent.islandOpen,
+                  );
+            },
+          ),
           const SizedBox(height: 20),
           const SectionHeader(title: '设备', subtitle: '各开发机采集器状态与在线心跳'),
           SnapshotView<DevicesResponse>(
@@ -909,6 +938,247 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 }
+
+/// Sound + haptic preferences for the usage island. Each glazed-light style
+/// has its own sound/haptic signature; the switches and strength apply to all
+/// island feedback (open/close, day-month switch, card export).
+class _FeedbackCard extends StatelessWidget {
+  const _FeedbackCard({
+    required this.settings,
+    required this.onSoundChanged,
+    required this.onHapticsChanged,
+    required this.onStrengthChanged,
+    required this.onPreview,
+  });
+
+  final FeedbackSettings settings;
+  final ValueChanged<bool> onSoundChanged;
+  final ValueChanged<bool> onHapticsChanged;
+  final ValueChanged<HapticStrength> onStrengthChanged;
+  final VoidCallback onPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final bool anyEnabled = settings.soundEnabled || settings.hapticsEnabled;
+    return GlassCard(
+      key: const ValueKey<String>('settings-feedback-card'),
+      tier: GlassTier.inset,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  color: palette.accent.withValues(alpha: 0.16),
+                  border: Border.all(
+                    color: palette.accent.withValues(alpha: 0.32),
+                    width: 0.6,
+                  ),
+                ),
+                child: Icon(
+                  Icons.graphic_eq_rounded,
+                  size: 15,
+                  color: palette.accent,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '声效与触感',
+                      style: context.texts.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '每种琉璃光效拥有专属轻音与振动节奏，展开、收起、切卡和导出卡片时也会响应。',
+                      style: context.texts.labelSmall?.copyWith(
+                        color: palette.onMuted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _FeedbackSwitchRow(
+            switchKey: const ValueKey<String>('settings-feedback-sound'),
+            icon: Icons.volume_up_rounded,
+            title: '声效',
+            subtitle: '液体玻璃质感的轻提示音，音量克制，不打断专注',
+            value: settings.soundEnabled,
+            onChanged: onSoundChanged,
+          ),
+          Divider(height: 18, color: palette.hairline.withValues(alpha: 0.7)),
+          _FeedbackSwitchRow(
+            switchKey: const ValueKey<String>('settings-feedback-haptics'),
+            icon: Icons.vibration_rounded,
+            title: '触感',
+            subtitle: 'iOS 上以 Core Haptics 定制振动节奏；Web 在支持的浏览器使用系统振动',
+            value: settings.hapticsEnabled,
+            onChanged: onHapticsChanged,
+          ),
+          if (settings.hapticsEnabled) ...<Widget>[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Text(
+                  '触感强度',
+                  style: context.texts.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: palette.inkSecondary,
+                  ),
+                ),
+                for (final HapticStrength strength in HapticStrength.values)
+                  ChoiceChip(
+                    key: ValueKey<String>(
+                      'settings-feedback-strength-${strength.storageId}',
+                    ),
+                    label: Text(strength.label),
+                    selected: settings.hapticStrength == strength,
+                    onSelected: (_) => onStrengthChanged(strength),
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    labelStyle: context.texts.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: settings.hapticStrength == strength
+                          ? palette.accent
+                          : palette.inkSecondary,
+                    ),
+                    selectedColor: palette.accent.withValues(alpha: 0.16),
+                    backgroundColor: palette.surface.withValues(alpha: 0.5),
+                    side: BorderSide(
+                      color: settings.hapticStrength == strength
+                          ? palette.accent.withValues(alpha: 0.55)
+                          : palette.hairline,
+                      width: 0.7,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'iOS 声效遵循系统静音开关；Windows 仅播放声效。',
+                  style: context.texts.labelSmall?.copyWith(
+                    fontSize: 9.8,
+                    height: 1.3,
+                    color: palette.onMuted,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const ValueKey<String>('settings-feedback-preview'),
+                onPressed: anyEnabled ? onPreview : null,
+                icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                label: const Text('试听'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: palette.accent,
+                  side: BorderSide(
+                    color: anyEnabled
+                        ? palette.accent.withValues(alpha: 0.45)
+                        : palette.hairline,
+                    width: 0.8,
+                  ),
+                  textStyle: context.texts.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FeedbackSwitchRow extends StatelessWidget {
+  const _FeedbackSwitchRow({
+    required this.switchKey,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final Key switchKey;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Row(
+      children: <Widget>[
+        Icon(icon, size: 18, color: palette.inkSecondary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                style: context.texts.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: palette.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: context.texts.labelSmall?.copyWith(
+                  fontSize: 10,
+                  height: 1.3,
+                  color: palette.onMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 6),
+        Switch(
+          key: switchKey,
+          value: value,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+}
+
 
 /// Segmented switch between the cloud profile and the zero-deployment local
 /// profile. Both profiles stay saved, switching only changes the active mode.

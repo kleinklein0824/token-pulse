@@ -7,12 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/formatters/formatters.dart';
+import '../../core/feedback/feedback_events.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/liuli_style.dart';
 import '../../data/models/summary.dart';
 import '../../data/repository.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/feedback_provider.dart';
 import '../../providers/liuli_provider.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/rim_wave.dart';
@@ -61,6 +63,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   StatefulNavigationShell get navigationShell => widget.navigationShell;
 
   @override
+  void initState() {
+    super.initState();
+    // Warm the audio cache / haptic engine once the shell is mounted.
+    unawaited(ref.read(feedbackControllerProvider).prepare());
+  }
+
+  @override
   void dispose() {
     _previewTimer?.cancel();
     super.dispose();
@@ -81,6 +90,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       _previewStyle = style;
       _previewToken++;
     });
+    unawaited(ref.read(feedbackControllerProvider).playForLiuli(style));
     _previewTimer = Timer(const Duration(milliseconds: 3050), () {
       if (mounted && _previewStyle != null) {
         setState(() => _previewStyle = null);
@@ -93,11 +103,27 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _onIslandInteraction() {}
 
   void _onExpandedChanged(bool expanded) {
-    if (_expanded != expanded) setState(() => _expanded = expanded);
+    if (_expanded == expanded) return;
+    setState(() => _expanded = expanded);
+    final FeedbackController feedback = ref.read(feedbackControllerProvider);
+    if (expanded) {
+      final LiuliEffectStyle style = ref.read(liuliStyleProvider);
+      unawaited(
+        feedback.play(
+          style.isEnabled
+              ? feedbackEventForLiuli(style)
+              : FeedbackEvent.islandOpen,
+        ),
+      );
+    } else {
+      unawaited(feedback.play(FeedbackEvent.islandClose));
+    }
   }
 
   void _onTabChanged(UsageIslandTab tab) {
-    if (_tab != tab) setState(() => _tab = tab);
+    if (_tab == tab) return;
+    setState(() => _tab = tab);
+    unawaited(ref.read(feedbackControllerProvider).play(FeedbackEvent.tabSwitch));
   }
 
   void _refreshUsage() {
