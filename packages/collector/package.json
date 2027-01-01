@@ -1,6 +1,6 @@
 {
   "name": "@token-pulse/collector",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "TokenPulse local collector: incremental harness log adapters, offline outbox, CLI and daemon",
   "type": "module",
   "main": "./dist/index.js",
