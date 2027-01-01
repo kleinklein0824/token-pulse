@@ -12,6 +12,35 @@
 
 **日常运行、令牌保存（每个客户端只填一次）、电脑/iPhone 启动方式与排障**见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/overview.png" alt="概览页：用量灵动岛、四指标与热力图" width="100%" /></td>
+    <td width="50%"><img src="docs/images/usage-overlay.png" alt="用量日卡顶层蒙版与极光幻彩琉璃光效" width="100%" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>概览页：用量灵动岛、四指标与热力图年份切换</sub></td>
+    <td align="center"><sub>日/月卡顶层蒙版：极光幻彩琉璃光效 + 卡片复制 / 下载</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/liuli-settings.png" alt="设置页：琉璃光效五款可选" width="100%" /></td>
+    <td width="50%"><img src="docs/images/usage-card-export.png" alt="导出的用量卡片 PNG" width="100%" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>设置页：5 款琉璃光效 + 关闭，选择即自动预览并持久化</sub></td>
+    <td align="center"><sub>一键导出的透明圆角卡片 PNG（3×，干净回执版不含操作按钮）</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/mobile-overview.png" alt="手机宽度视口下的概览页" width="55%" /></td>
+    <td width="50%"><img src="docs/images/mobile-usage-overlay.png" alt="手机宽度视口下的用量蒙版" width="55%" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>手机宽度视口：灵动岛、指标卡与底栏无溢出、无重叠</sub></td>
+    <td align="center"><sub>手机宽度视口：用量蒙版置顶卡片 + 柔光扩散</sub></td>
+  </tr>
+</table>
+
 ## Token 数据来源：来自 Harness，不来自厂商 API
 
 这是本项目最容易被误解的一点：**TokenPulse 的 token 数字来自本机 Harness 自己写下的计量记录，不会为了拿 token 数据去访问任何模型厂商**。模型厂商在整条链路里只是记录上的一个归因标签（`provider_vendor`），不是数据源。
@@ -68,7 +97,7 @@
 
 ### 5. 用量灵动岛、琉璃光效、热力图年份切换与品牌 Logo
 
-- **用量灵动岛（日卡 / 月卡）**：配置就绪后，每个主 Tab 顶部显示紧凑胶囊「用量灵动岛」（`apps/ios_flutter/lib/features/usage_island/usage_island.dart`，纯 Flutter 原创实现：金属流光边框 + 斜向扫光 + 深色玻璃底，交互理念参考开源项目 Sharkode 的 Live Activity，未复制其代码或素材）。点击胶囊会以**顶层全屏蒙版弹窗**打开（覆盖页面与底部导航，背景高斯模糊），卡片在顶部竖直排版，小屏可滚动；内部可切换**日卡**（今日实时累计）与**月卡**（当月 1 日至今日），显示 Token 总量、估算花费、调用次数、缓存命中与输出 Token；点击遮罩、关闭按钮或切换 Tab 可收起，右上角可刷新；未配置或键盘弹出时不显示。卡片右上角提供**导出图片**：一键复制卡片 PNG 到剪贴板或下载 PNG（`apps/ios_flutter/lib/services/card_exporter.dart`，3× 分辨率、透明圆角卡片、不含背景蒙版；Web 使用 Clipboard API + Blob 下载，Windows/macOS/Linux 桌面走原生剪贴板与 `Downloads` 目录，导出期间按钮禁用并在底部提示结果）。
+- **用量灵动岛（日卡 / 月卡）**：配置就绪后，每个主 Tab 顶部显示紧凑胶囊「用量灵动岛」（`apps/ios_flutter/lib/features/usage_island/usage_island.dart`，纯 Flutter 原创实现：金属流光边框 + 斜向扫光 + 深色玻璃底，交互理念参考开源项目 Sharkode 的 Live Activity，未复制其代码或素材）。点击胶囊会以**顶层全屏蒙版弹窗**打开（覆盖页面与底部导航，背景高斯模糊），卡片在顶部竖直排版，小屏可滚动；内部可切换**日卡**（今日实时累计）与**月卡**（当月 1 日至今日），显示 Token 总量、估算花费、调用次数、缓存命中与输出 Token；点击遮罩、关闭按钮或切换 Tab 可收起，右上角可刷新；未配置或键盘弹出时不显示。卡片右上角提供**导出图片**：一键复制卡片 PNG 到剪贴板或下载 PNG（`apps/ios_flutter/lib/services/card_exporter.dart`，3× 分辨率、透明圆角卡片、不含背景蒙版；导出时会自动切换为**干净回执版**，去掉复制/下载/刷新/收起按钮与日/月切换按钮，保留标题、`TOKEN PULSE` 标识、核心数字与日期范围；Web 使用 Clipboard API + Blob 下载，Windows/macOS/Linux 桌面走原生剪贴板与 `Downloads` 目录，导出期间按钮禁用并在底部提示结果）。
 - **琉璃光效（5 款可选）**：设置页「琉璃光效」卡片（`apps/ios_flutter/lib/core/theme/liuli_style.dart`、`apps/ios_flutter/lib/providers/liuli_provider.dart`）提供 流光溢彩（随主题主色流动的液光）、极光幻彩、星云星尘、暖阳金辉、霓虹脉冲 与 关闭光效 六档，选择后持久化到 `SharedPreferences`（`tp_ui_liuli`）并立即自动预览，也可点击「预览光效」重播。打开日卡 / 月卡蒙版时，`CenterRimWave`（`apps/ios_flutter/lib/widgets/rim_wave.dart`）从卡片后方以无框柔光云雾 + 色散光团 + 边缘光池与星点的方式向外扩散 2.8 秒后消散；所有款式共用同一套径向渐变柔光机制，仅调整色相与流速/光池/闪烁参数，保持一致的丝滑质感与无硬边效果；不再绘制整页外圈边框，卡片自身保留金属描边 + 斜向扫光。系统开启「减少动效」时自动跳过光效。
 - **热力图年份切换**：概览页热力图支持按年份查看历史 Token 用量记录。年份列表来自服务端 `GET /api/v1/heatmap/years?tz_offset_minutes=`（按请求时区偏移分桶的 `usage_events` 年份 ∪ 当前年，升序）；切换年份会按该年重新拉取 `/heatmap?year=`（保留当前设备/厂商/模型过滤与缓存）；接口不可用（旧版服务端 404）时回退到最近 6 年，当前年数据保持可用。
 - **品牌 Logo**：Harness 与模型厂商在概览状态胶囊、Harnesses 排行与详情、Models × Vendors 视角卡片、矩阵图例中统一显示 `BrandLogo`（`apps/ios_flutter/lib/widgets/brand_logo.dart`，支持 SVG/PNG，加载失败或未知 id 自动回退到首字母 monogram）。资产位于 `apps/ios_flutter/assets/brands/`，覆盖 `HARNESS_CATALOG` 的 36 个 Harness 与 `BUILTIN_VENDORS` 的 28 个厂商（57 SVG + 7 PNG）：22 个来自官方仓库/官网、35 个取自 Simple Icons / LobeHub Icons 社区图标索引、7 个为无可用图标时自绘的 monogram 回退（**非官方 Logo**）。来源、许可与归一化说明见 [`apps/ios_flutter/assets/brands/SOURCES.md`](apps/ios_flutter/assets/brands/SOURCES.md) 与同目录 `manifest.json`；所有商标归各自所有者，仅用于识别性展示，不代表背书或合作，公开/商业再分发前请自行核对各品牌规范。
@@ -489,11 +518,11 @@ journalctl -u token-pulse-collector -f
 
 工作流：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 版本标签自动触发，也在 GitHub 仓库 **Releases** 页面展示。
 
-- 触发方式：`git tag v0.2.0 && git push origin v0.2.0`（后续版本沿用 `vX.Y.Z` 标签）。
+- 触发方式：`git tag v0.3.0 && git push origin v0.3.0`（后续版本沿用 `vX.Y.Z` 标签）。
 - 流程：`verify-node`（pnpm 安装、构建、类型检查、shared/server/collector 全部测试）→ `build-ipa`（复用 `ios-ipa.yml` 的 Flutter analyze/test/无签名 IPA 打包）→ `build-server-bundle`（Python 生成宝塔部署包并校验内容）→ `publish`（用内置 `gh` 发布 Release 并上传 `TokenPulse-unsigned-<tag>.ipa` 与 `tokenpulse-server-baota-<tag>.zip`）。
 - Release 说明来自 `.github/release-notes/<tag>.md`；没有对应文件时自动生成占位说明。
-- 当前发布：`v0.2.0`（标题 `TokenPulse v0.2.0`），包含采集精度加固与服务端历史重定价、`/api/v1/heatmap/years`、日/月卡灵动岛、热力图年份切换、小屏与调色盘自适应修复、本机一键拉起按钮和品牌 Logo；说明见 `.github/release-notes/v0.2.0.md`。
-- 宝塔是否需要重新上传：**本版建议升级**。云端 Server 新增了 `/api/v1/heatmap/years` 接口，并在默认目录升级或 `PUT /api/v1/config/catalog` 更新后重算历史事件定价；不升级也能继续接收上报，但 App 端热力图年份切换会回退为最近 6 年，历史事件也不会按新目录重定价。升级方法：解压 `tokenpulse-server-baota-v0.2.0.zip` 后在 `token-pulse-server/` 执行 `bash deploy.sh`（保留 `.env` 与数据卷），无需删除数据。
+- 当前发布：`v0.3.0`（标题 `TokenPulse v0.3.0`），包含用量卡片顶层蒙版与无框柔光琉璃光效（5 款可选 + 关闭）、干净回执版卡片 PNG 复制/下载、Web 端本机启动助手一键拉起与云端采集器自动守护、采集精度继续加固（WAL 指纹、事件时间戳时区、OpenCode `time_updated`、Codex `response_id` 去重等）；说明见 `.github/release-notes/v0.3.0.md`。
+- 宝塔是否需要重新上传：**本版建议升级**。服务端包含精度相关修复与接口测试更新；若只使用客户端新界面（蒙版、琉璃光效、导出图片），可先只更新 IPA / 客户端；要让采集端精度修复在云端生效，需要更新服务器与各设备 collector，并执行一次 `token-pulse rescan --json`。升级方法：解压 `tokenpulse-server-baota-v0.3.0.zip` 后在 `token-pulse-server/` 执行 `bash deploy.sh`（保留 `.env` 与数据卷），无需删除数据。
 
 ## 安全与隐私边界
 
@@ -524,6 +553,7 @@ cd apps/ios_flutter && flutter analyze && flutter test
   - Collector 对同一 `source_key` 的多次扫描/同次扫描内若出现更大的 usage 快照（如流式输出逐步补齐），会把该事件升级为最大快照并重新入 outbox（`seen_sources.max_total_tokens` 持久化，兼容旧状态库自动迁移），不再「只保留第一次看到的快照」。
   - 未分类总量计算不再把已含在 `output` 里的 `reasoning_tokens` 重复相加；Codex `token_usage_record` 跨 chunk 抑制 `token_count` 回退并按 `response_id` 去重；DeepSeek Harness 按 `turn:step` 在 chunk 间归一化关联同一 assistant/attempt 事件，避免同 turn/step 重复计数；OpenCode / MiniMax 的增量游标 kv 按 `fileKey + inode + parserVersion` 隔离，多数据库不再串游标漏计或重计。
   - 共享 Schema 的 `total_tokens` 收紧为整数校验（未分类浮点总额不再绕过校验）；服务端在默认目录升级或 `PUT /api/v1/config/catalog` 更新后，会按事件时间档**重算历史事件**的 `pricing_tier`、`estimated_cost_usd` 与 `pricing_matched`，无需为调价/补充费率而清库重扫（厂商归因变化仍需重扫）。
+  - SQLite 数据源（OpenCode / MiniMax 等）的文件指纹纳入 `-wal` 大小与修改时间，避免 WAL 中新增行被跳过；OpenCode 按 `time_updated` 增量读取消息行，同一行 usage 增长后会升级快照并重新入 outbox；Codex 同一 chunk 中带 `response_id` 的 `token_count` 与更丰富的 `token_usage_record` 去重，同时保留没有 `response_id` 的真实用量；hook 时间戳兼容秒/毫秒/数字字符串并按事件自身时间计算时区；本机混合同步已上传事件被更大快照修正时清除 `local_cloud_sync` 标记后重新上传云端。
   - 以上修复只影响新采集/新重扫的事件：升级服务端与 Collector 后，建议按「历史数据重刷」一节在采集端执行一次 `token-pulse rescan --json` 以修正旧日志中少计/多计的历史事件。
 - 非内置（`planned`）Harness 可通过 `harness add --adapter <builtin> --path <glob>` 复用内置解析器，或通过 `ingest-hook` 实时推送；若其日志格式与任何内置适配器都不兼容，需要新增适配器。
 - 归一化规则的默认 patterns 区分大小写（`cleanModelName` 会先转小写）；自定义规则如匹配原始大小写文本请显式加 `flags: "i"`。
@@ -561,4 +591,4 @@ token-pulse rescan --json    # 自动停止 daemon → 删除 collector-state.sq
 - 仓库已上传至 `https://github.com/kleinklein0824/token-pulse`（`main` 分支）。
 - **仓库名**：`token-pulse`；**描述**：`Cross-device AI token metering: local harness log collector, self-hosted aggregation server, and Flutter iOS/Web dashboard with widgets.`
 - 工作流文件：`.github/workflows/ios-ipa.yml`（手动 / main 触发的无签名 IPA artifact）、`.github/workflows/release.yml`（`v*` 标签触发的校验 + IPA + 宝塔包 + GitHub Release）均已提交到远端 `main`。后续若推送凭据缺少 `workflow` scope，可在 GitHub 网页创建或编辑这两个文件，或使用带 `workflow` 权限的 PAT 推送。
-- 版本号：根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.2.0`，Flutter 应用 `pubspec.yaml` 为 `1.1.0+2`；发布标签使用 `v0.2.0`。
+- 版本号：根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.0`，Flutter 应用 `pubspec.yaml` 为 `1.2.0+3`；发布标签使用 `v0.3.0`。

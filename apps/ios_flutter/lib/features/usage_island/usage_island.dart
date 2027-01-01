@@ -222,6 +222,7 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     debugLabel: 'usage-island-export',
   );
   bool _exporting = false;
+  bool _snapshotMode = false;
   String? _exportNotice;
   Timer? _noticeTimer;
 
@@ -295,6 +296,7 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     widget.onInteraction();
     setState(() => _exporting = true);
     try {
+      await _enterSnapshotMode();
       final CardExporter exporter = ref.read(cardExporterProvider);
       final bytes = await exporter.capturePng(_cardBoundaryKey);
       final bool ok = await exporter.copyPng(bytes);
@@ -302,8 +304,21 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     } catch (_) {
       _showNotice('导出图片失败，请稍后重试');
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) {
+        setState(() {
+          _exporting = false;
+          _snapshotMode = false;
+        });
+      }
     }
+  }
+
+  /// Renders a clean receipt (no interactive controls) for one frame while
+  /// the PNG is captured, then restores the interactive card.
+  Future<void> _enterSnapshotMode() async {
+    setState(() => _snapshotMode = true);
+    await WidgetsBinding.instance.endOfFrame;
+    await Future<void>.delayed(Duration.zero);
   }
 
   Future<void> _downloadCardImage() async {
@@ -311,6 +326,7 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     widget.onInteraction();
     setState(() => _exporting = true);
     try {
+      await _enterSnapshotMode();
       final CardExporter exporter = ref.read(cardExporterProvider);
       final bytes = await exporter.capturePng(_cardBoundaryKey);
       final String? saved = await exporter.downloadPng(bytes, _cardFileName());
@@ -318,7 +334,12 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     } catch (_) {
       _showNotice('导出图片失败，请稍后重试');
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) {
+        setState(() {
+          _exporting = false;
+          _snapshotMode = false;
+        });
+      }
     }
   }
 
@@ -429,6 +450,7 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
                                   activeAsync,
                                   color,
                                   reduceMotion,
+                                  receipt: _snapshotMode,
                                 ),
                               ),
                             ),
@@ -467,8 +489,9 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     AppPalette palette,
     AsyncValue<RepositoryResult<SummaryResponse>> activeAsync,
     Color color,
-    bool reduceMotion,
-  ) {
+    bool reduceMotion, {
+    bool receipt = false,
+  }) {
     final totals = activeAsync.value?.data.totals;
     final hasError = activeAsync.hasError && !activeAsync.hasValue;
     final loading = activeAsync.isLoading && !activeAsync.hasValue;
@@ -514,72 +537,119 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
                   ),
                 ),
               ),
-              _IslandIconButton(
-                key: const ValueKey<String>('usage-island-copy'),
-                icon: Icons.copy_rounded,
-                tooltip: '复制卡片图片',
-                color: color,
-                onTap: _exporting ? null : _copyCardImage,
-              ),
-              const SizedBox(width: 6),
-              _IslandIconButton(
-                key: const ValueKey<String>('usage-island-download'),
-                icon: Icons.download_rounded,
-                tooltip: '下载卡片 PNG',
-                color: color,
-                onTap: _exporting ? null : _downloadCardImage,
-              ),
-              const SizedBox(width: 6),
-              _IslandIconButton(
-                key: const ValueKey<String>('usage-island-refresh'),
-                icon: Icons.refresh_rounded,
-                tooltip: '刷新用量',
-                color: color,
-                onTap: () {
-                  widget.onInteraction();
-                  widget.onRefresh();
-                },
-              ),
-              const SizedBox(width: 6),
-              _IslandIconButton(
-                key: const ValueKey<String>('usage-island-collapse'),
-                icon: Icons.close_rounded,
-                tooltip: '收起用量卡片',
-                color: color,
-                onTap: () {
-                  widget.onInteraction();
-                  widget.onClose();
-                },
-              ),
+              if (receipt)
+                Text(
+                  'TOKEN PULSE',
+                  style: TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
+                    color: color.withValues(alpha: 0.82),
+                    letterSpacing: 1.5,
+                    height: 1.2,
+                  ),
+                )
+              else ...[
+                _IslandIconButton(
+                  key: const ValueKey<String>('usage-island-copy'),
+                  icon: Icons.copy_rounded,
+                  tooltip: '复制卡片图片',
+                  color: color,
+                  onTap: _exporting ? null : _copyCardImage,
+                ),
+                const SizedBox(width: 6),
+                _IslandIconButton(
+                  key: const ValueKey<String>('usage-island-download'),
+                  icon: Icons.download_rounded,
+                  tooltip: '下载卡片 PNG',
+                  color: color,
+                  onTap: _exporting ? null : _downloadCardImage,
+                ),
+                const SizedBox(width: 6),
+                _IslandIconButton(
+                  key: const ValueKey<String>('usage-island-refresh'),
+                  icon: Icons.refresh_rounded,
+                  tooltip: '刷新用量',
+                  color: color,
+                  onTap: () {
+                    widget.onInteraction();
+                    widget.onRefresh();
+                  },
+                ),
+                const SizedBox(width: 6),
+                _IslandIconButton(
+                  key: const ValueKey<String>('usage-island-collapse'),
+                  icon: Icons.close_rounded,
+                  tooltip: '收起用量卡片',
+                  color: color,
+                  onTap: () {
+                    widget.onInteraction();
+                    widget.onClose();
+                  },
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 14),
-          _IslandTabButton(
-            key: const ValueKey<String>('usage-island-tab-day'),
-            icon: Icons.today_rounded,
-            label: '日卡',
-            caption: '今日 · 实时累计',
-            selected: isDay,
-            color: dayColor,
-            onTap: () {
-              widget.onInteraction();
-              widget.onTabChanged(UsageIslandTab.day);
-            },
-          ),
-          const SizedBox(height: 8),
-          _IslandTabButton(
-            key: const ValueKey<String>('usage-island-tab-month'),
-            icon: Icons.calendar_month_rounded,
-            label: '月卡',
-            caption: '本月 · 1 日至今',
-            selected: !isDay,
-            color: monthColor,
-            onTap: () {
-              widget.onInteraction();
-              widget.onTabChanged(UsageIslandTab.month);
-            },
-          ),
-          const SizedBox(height: 18),
+          if (receipt) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.65),
+                        blurRadius: 8,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  isDay ? '今日 · 实时累计' : '本月 · 1 日至今',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: color.withValues(alpha: 0.92),
+                    letterSpacing: 0.2,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+          ] else ...[
+            const SizedBox(height: 14),
+            _IslandTabButton(
+              key: const ValueKey<String>('usage-island-tab-day'),
+              icon: Icons.today_rounded,
+              label: '日卡',
+              caption: '今日 · 实时累计',
+              selected: isDay,
+              color: dayColor,
+              onTap: () {
+                widget.onInteraction();
+                widget.onTabChanged(UsageIslandTab.day);
+              },
+            ),
+            const SizedBox(height: 8),
+            _IslandTabButton(
+              key: const ValueKey<String>('usage-island-tab-month'),
+              icon: Icons.calendar_month_rounded,
+              label: '月卡',
+              caption: '本月 · 1 日至今',
+              selected: !isDay,
+              color: monthColor,
+              onTap: () {
+                widget.onInteraction();
+                widget.onTabChanged(UsageIslandTab.month);
+              },
+            ),
+            const SizedBox(height: 18),
+          ],
           Text(
             isDay ? '今日已用 Token' : '本月已用 Token',
             textAlign: TextAlign.center,

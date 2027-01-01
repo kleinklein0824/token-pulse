@@ -1,7 +1,7 @@
 name: token_pulse
 description: "TokenPulse dashboard — Flutter client (iOS, Web, Windows) for the TokenPulse metering server."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.12.2
