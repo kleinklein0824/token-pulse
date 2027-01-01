@@ -13,14 +13,14 @@
 - 宝塔面板逐步部署指南：[`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)
 - GitHub 仓库：[`kleinklein0824/token-pulse`](https://github.com/kleinklein0824/token-pulse)（`main` 分支）
 
-## v0.3.2 更新亮点
+## v0.3.3 更新亮点
 
-- **局域网模式**：没有云服务器时，电脑本机模式可开启局域网访问，同一 Wi‑Fi 下的手机 IPA 直接读取电脑数据；设置页提供开关、地址展示、一键复制配对信息与手机端手动连接。
-- **统计更精准**：修复 Antigravity `gen_metadata` / `StepUsage` 解析与去重（`parserVersion=3`）；新增 `source_key_hash` 逻辑去重、云端历史重复数据修复脚本与 `local resync-cloud` 重传工具。
-- **同步与展示**：API 响应 `Cache-Control: no-store` 防止看板缓存旧数字，手机端请求加 no-cache，混合同步透传逻辑事件 hash。
+- **云端模式恢复连接**：修复 v0.3.2 客户端请求携带 `Cache-Control` / `Pragma` 触发 CORS 预检、而服务端未放行导致的“无法连接服务器 / CORS”报错；客户端不再发送这两个非安全头，服务端 `Access-Control-Allow-Headers` 同步补上以兼容旧客户端。
+- **概览比例标签更正**：服务端 `input_output_ratio` 实际为“输入 ÷ 输出”，界面误标为“输出 / 输入”，现统一为“输入 / 输出”。
+- **同步与去重收尾**：本机全量重扫补齐 `source_key_hash`，配合云端历史重复清理与 `local resync-cloud` 重传后，今日 / 近 7 天 / 近 30 天云端与本机 Token、事件数逐项一致。
 - **发布自动化**：推送 `v*` 标签后由 GitHub Actions 自动构建并上传 Windows 安装包 / 免安装包、无签名 IPA 与宝塔部署包。
 
-> 完整升级说明、历史重复计数清理步骤与已知边界见 [v0.3.2 Release Notes](.github/release-notes/v0.3.2.md)。
+> 完整升级说明与验证记录见 [v0.3.3 Release Notes](.github/release-notes/v0.3.3.md)。
 
 ## 界面预览
 
@@ -61,12 +61,12 @@
 
 ## 下载安装（Windows 桌面版）
 
-[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.2) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
+[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.3) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
 
 | 下载文件 | 适用场景 | 使用方式 |
 | --- | --- | --- |
-| `TokenPulse-v0.3.2-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
-| `TokenPulse-v0.3.2-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
+| `TokenPulse-v0.3.3-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
+| `TokenPulse-v0.3.3-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
 
 **安装后直接使用本机模式**：
 
@@ -319,16 +319,16 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 1. **云服务器**：安装宝塔面板，并在软件商店安装 **Docker 管理器** 与 **Compose 插件**，确认 `docker compose version` 可用（首次构建拉取 `node:22-bookworm-slim` 并编译 `better-sqlite3`，约 3–10 分钟）。
 2. **域名与 HTTPS**：域名（示例 `pulse.example.com`）添加 A 记录指向服务器公网 IP；iOS ATS 与浏览器 SSE 都要求 HTTPS。
 3. **安全组 / 防火墙**：只放行 `80`、`443`；**不要**放行 `8787`。
-4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.2.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.2.zip`。解压后是 `token-pulse-server/` 目录。
+4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.3.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.3.zip`。解压后是 `token-pulse-server/` 目录。
 5. **各台电脑**：安装 Node.js 22 与 pnpm，并已在仓库根目录执行 `pnpm install` 与 `pnpm build`。看板端安装 iOS 无签名 IPA（自行重签）或 Windows 桌面版；Web 端可本地调试或 `flutter build web --release` 托管。
 
 ### 3. 第一步：部署云端 Server（宝塔）
 
-把 `tokenpulse-server-baota-v0.3.2.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
+把 `tokenpulse-server-baota-v0.3.3.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
 
 ```bash
 cd /www/wwwroot
-unzip tokenpulse-server-baota-v0.3.2.zip      # 得到 /www/wwwroot/token-pulse-server/
+unzip tokenpulse-server-baota-v0.3.3.zip      # 得到 /www/wwwroot/token-pulse-server/
 cd token-pulse-server
 bash deploy.sh                                # 首次生成 .env、构建镜像并启动容器
 ```
@@ -354,7 +354,7 @@ bash deploy.sh                                # 首次生成 .env、构建镜像
 cd /www/wwwroot/token-pulse-server
 docker compose ps
 curl -s http://127.0.0.1:8787/health
-# 期望：{"ok":true,"name":"token-pulse","version":"0.3.2","time":"..."}
+# 期望：{"ok":true,"name":"token-pulse","version":"0.3.3","time":"..."}
 docker compose logs --tail=80 token-pulse-server
 ```
 
@@ -465,7 +465,7 @@ curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1
 
 | # | 检查 | 命令 / 位置 | 通过标准 |
 | --- | --- | --- | --- |
-| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.2",...}` |
+| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.3",...}` |
 | 2 | HTTPS 与反代 | 任意机器 `curl -s https://pulse.example.com/health` | 返回同上 JSON（不是 502/504） |
 | 3 | Read Token 有效 | `curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices` | `200`（401 = Token 错/被吊销；403 = 误用了 device Token） |
 | 4 | SSE 不断流 | `curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"` | 立即输出 `retry: 5000` 与 `event: hello` 并保持连接 |
@@ -614,8 +614,8 @@ journalctl -u token-pulse-collector -f
 
 - **无签名 IPA**：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)，推送到 `main` 且改动 `apps/ios_flutter/**` 时自动运行，或在 Actions 页手动触发；产物为 Actions Artifacts 中的 `TokenPulse-unsigned-ipa`（保留 30 天）。这是未签名 IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号 7 天有效），或用自有证书重签。
 - **IPA 不内置云端预设**：App 默认 `baseUrl` / `readToken` 为空，工作流不注入任何 `--dart-define` 或 Secrets，打包后还会扫描 `Runner.app` 确认不含 `tp_rd_` / `tp_dev_` Token 或云端环境变量。你在手机上已经填好的地址与 Token 保存在 iOS 本地安全存储中（升级或重装时可能被系统保留），不属于安装包；新用户首次打开需自行填写自己的服务器地址与 Read Token。
-- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.2 && git push origin v0.3.2`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
-- **当前版本**：`v0.3.2`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.2`，Flutter 应用 `pubspec.yaml` 为 `1.3.1+5`），说明见 `.github/release-notes/v0.3.2.md`。
+- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.3 && git push origin v0.3.3`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
+- **当前版本**：`v0.3.3`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.3`，Flutter 应用 `pubspec.yaml` 为 `1.3.2+6`），说明见 `.github/release-notes/v0.3.3.md`。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费。
 
 ## 安全与隐私边界

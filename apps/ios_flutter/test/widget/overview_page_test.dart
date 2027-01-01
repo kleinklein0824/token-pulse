@@ -65,6 +65,7 @@ void main() {
       // Instrument row: input:output ratio bar and token composition.
       await scrollTo(tester, find.byKey(const ValueKey<String>('overview-ratio')));
       expect(find.text('输入 : 输出'), findsOneWidget);
+      expect(find.text('输入 / 输出 = 3.75'), findsOneWidget);
       await scrollTo(tester, find.byKey(const ValueKey<String>('overview-composition')));
       expect(find.text('Token 构成'), findsOneWidget);
       expect(find.byType(StackedShareBar), findsWidgets);

@@ -236,7 +236,7 @@ token-pulse rescan --json
 **服务器端（只需一次）**：
 
 1. 先按下一节「备份与恢复」备份数据卷（或停容器复制 `/data/tokenpulse.sqlite*`）。
-2. 上传新的 `tokenpulse-server-baota.zip` 解压覆盖到 `/www/wwwroot/token-pulse-server/`（保留 `.env`），执行 `bash deploy.sh`；启动时会自动执行迁移 `0004_source_key_hash.sql`。确认 `curl -s http://127.0.0.1:8787/health` 的 `version` 为 `0.3.2` 或更高。
+2. 上传新的 `tokenpulse-server-baota.zip` 解压覆盖到 `/www/wwwroot/token-pulse-server/`（保留 `.env`），执行 `bash deploy.sh`；启动时会自动执行迁移 `0004_source_key_hash.sql`。确认 `curl -s http://127.0.0.1:8787/health` 的 `version` 为 `0.3.3` 或更高。
 3. 删除这台电脑旧的重复历史：
 
    ```bash

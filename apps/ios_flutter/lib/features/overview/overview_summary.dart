@@ -545,7 +545,7 @@ class _RatioCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            '输出 / 输入 = ${ratio == null ? '—' : ratio.toStringAsFixed(2)}',
+            '输入 / 输出 = ${ratio == null ? '—' : ratio.toStringAsFixed(2)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

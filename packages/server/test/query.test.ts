@@ -681,6 +681,9 @@ describe('CORS, method handling and body limits', () => {
     expect(pre.headers.get('access-control-allow-origin')).toBe('http://second.example');
     expect(pre.headers.get('access-control-allow-methods')).toContain('GET');
     expect((pre.headers.get('access-control-allow-headers') ?? '').toLowerCase()).toContain('authorization');
+    const allowHeaders = (pre.headers.get('access-control-allow-headers') ?? '').toLowerCase();
+    expect(allowHeaders).toContain('cache-control');
+    expect(allowHeaders).toContain('pragma');
     const plain = newHarness();
     const h1 = await plain.fetch('/health', { headers: { Origin: 'http://allowed.example' } });
     expect(h1.headers.get('access-control-allow-origin')).toBeNull();

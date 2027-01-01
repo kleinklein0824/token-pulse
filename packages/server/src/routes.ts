@@ -261,6 +261,8 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
           'X-Device-Id',
           'If-Match',
           'If-None-Match',
+          'Cache-Control',
+          'Pragma',
         ],
         exposeHeaders: ['ETag'],
         maxAge: 600,

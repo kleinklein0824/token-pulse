@@ -31,7 +31,7 @@ class Aggregates {
   /// `cache_read_tokens / (input + cache_read + cache_write)`; null when empty.
   final double? cacheHitRate;
 
-  /// `output_tokens / input_tokens`; null when input is 0.
+  /// `input_tokens / output_tokens`; null when output is 0.
   final double? inputOutputRatio;
 
   static const Aggregates zero = Aggregates();

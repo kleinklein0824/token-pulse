@@ -72,8 +72,9 @@ class ApiClient {
       data: body,
       headers: <String, dynamic>{
         'Accept': 'application/json',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache',
+        // Do not send Cache-Control/Pragma here: they are not CORS-safelisted
+        // request headers and would force a preflight that older servers reject.
+        // The server already answers /api/v1/* with Cache-Control: no-store.
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
         ...?headers,
         if (body != null) 'Content-Type': 'application/json',
