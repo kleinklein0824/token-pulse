@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -26,11 +26,12 @@ Future<void> main() async {
   } catch (error) {
     if (kDebugMode) debugPrint('HomeWidget.setAppGroupId skipped: $error');
   }
-  // Desktop shells start the local backend automatically (no-op on web/mobile).
+  // Desktop shells start the local backend automatically (no-op on mobile).
+  // On web the user starts it explicitly from Settings via the launcher helper.
   // The call is not awaited so the first frame does not wait for node to boot;
   // the Settings page shows the supervisor state while it comes up.
   final LocalBackendSupervisor localBackend = createLocalBackendSupervisor();
-  if (localBackend.status.available) {
+  if (localBackend.status.available && !kIsWeb) {
     unawaited(localBackend.ensureRunning());
   }
   runApp(

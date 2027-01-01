@@ -36,7 +36,15 @@ class _MonthAwareRepository extends FakeRepository {
       summaryTos.add(to);
       return monthSummary;
     }
-    return super.fetchSummary(range: range, from: from, to: to, harness: harness, model: model, vendor: vendor, device: device);
+    return super.fetchSummary(
+      range: range,
+      from: from,
+      to: to,
+      harness: harness,
+      model: model,
+      vendor: vendor,
+      device: device,
+    );
   }
 }
 
@@ -45,7 +53,14 @@ RepositoryResult<SummaryResponse> _monthResult(int totalTokens, double cost) {
   return RepositoryResult<SummaryResponse>(
     data: SummaryResponse(
       range: base.range,
-      totals: Aggregates(totalTokens: totalTokens, inputTokens: totalTokens ~/ 2, outputTokens: 4200, eventCount: 321, estimatedCostUsd: cost, cacheHitRate: 0.66),
+      totals: Aggregates(
+        totalTokens: totalTokens,
+        inputTokens: totalTokens ~/ 2,
+        outputTokens: 4200,
+        eventCount: 321,
+        estimatedCostUsd: cost,
+        cacheHitRate: 0.66,
+      ),
       trend: base.trend,
       generatedAt: base.generatedAt,
     ),
@@ -55,79 +70,217 @@ RepositoryResult<SummaryResponse> _monthResult(int totalTokens, double cost) {
 }
 
 void main() {
-  testWidgets('usage island auto-pops, switches day/month and auto-collapses', (tester) async {
-    setPhoneViewport(tester);
-    final prefs = await mockPrefs();
-    final month = _monthResult(9876543, 12.34);
-    final repo = _MonthAwareRepository(monthSummary: month);
-    await tester.pumpWidget(ProviderScope(overrides: testOverrides(prefs: prefs, repository: repo), child: const TokenPulseApp()));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'usage island opens as a top overlay, switches day/month and dismisses',
+    (tester) async {
+      setPhoneViewport(tester);
+      final prefs = await mockPrefs();
+      final month = _monthResult(9876543, 12.34);
+      final repo = _MonthAwareRepository(monthSummary: month);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: testOverrides(prefs: prefs, repository: repo),
+          child: const TokenPulseApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    // Auto-expanded on launch.
-    expect(find.byKey(const ValueKey<String>('usage-island-card')), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('usage-island-compact')), findsNothing);
-    expect(find.text('用量日卡 · 今日'), findsOneWidget);
-    final dayTokens = formatCompact(results.summary().totals.totalTokens);
-    expect(find.byKey(const ValueKey<String>('usage-island-tokens')), findsOneWidget);
-    expect(tester.widget<Text>(find.byKey(const ValueKey<String>('usage-island-tokens'))).data, dayTokens);
+      // Compact capsule sits in the top bar; the expanded card is not inline.
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-card')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-overlay')),
+        findsNothing,
+      );
 
-    // Month-to-date query is issued for the local calendar month.
-    final now = DateTime.now();
-    final monthStart = DateTime(now.year, now.month, 1);
-    expect(repo.summaryRanges, contains('custom'));
-    expect(repo.summaryFroms.last, formatDate(monthStart));
-    expect(repo.summaryTos.last, formatDate(now));
+      // Tapping the capsule opens the vertical top-layer overlay with blur.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-overlay')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-card')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-barrier')),
+        findsOneWidget,
+      );
+      expect(find.text('用量日卡 · 今日'), findsOneWidget);
+      final dayTokens = formatCompact(results.summary().totals.totalTokens);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey<String>('usage-island-tokens')),
+            )
+            .data,
+        dayTokens,
+      );
 
-    // Switch to the month card: distinct numbers and cost.
-    await tester.tap(find.byKey(const ValueKey<String>('usage-island-tab-month')));
-    await tester.pumpAndSettle();
-    expect(find.text('用量月卡 · 本月'), findsOneWidget);
-    expect(tester.widget<Text>(find.byKey(const ValueKey<String>('usage-island-tokens'))).data, formatCompact(9876543));
-    expect(tester.widget<Text>(find.byKey(const ValueKey<String>('usage-island-cost'))).data, r'$12.34');
-    expect(find.textContaining(formatDate(monthStart)), findsOneWidget);
+      // Month-to-date query is issued for the local calendar month.
+      final now = DateTime.now();
+      final monthStart = DateTime(now.year, now.month, 1);
+      expect(repo.summaryRanges, contains('custom'));
+      expect(repo.summaryFroms.last, formatDate(monthStart));
+      expect(repo.summaryTos.last, formatDate(now));
 
-    // User interaction cancels the automatic collapse timer.
-    await tester.pump(const Duration(seconds: 8));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey<String>('usage-island-card')), findsOneWidget);
+      // Switch to the month card: distinct numbers and cost.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-tab-month')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('用量月卡 · 本月'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey<String>('usage-island-tokens')),
+            )
+            .data,
+        formatCompact(9876543),
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey<String>('usage-island-cost')),
+            )
+            .data,
+        r'$12.34',
+      );
+      expect(find.textContaining(formatDate(monthStart)), findsOneWidget);
 
-    // Collapse manually to the compact pill, then expand again from the pill.
-    await tester.tap(find.byKey(const ValueKey<String>('usage-island-collapse')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey<String>('usage-island-card')), findsNothing);
-    expect(find.byKey(const ValueKey<String>('usage-island-compact')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey<String>('usage-island-compact')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey<String>('usage-island-card')), findsOneWidget);
-  });
+      // The overlay stays open until the user dismisses it.
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-card')),
+        findsOneWidget,
+      );
 
-  testWidgets('usage island auto-collapses when untouched', (tester) async {
-    setPhoneViewport(tester);
-    final prefs = await mockPrefs();
-    await tester.pumpWidget(ProviderScope(overrides: testOverrides(prefs: prefs, repository: FakeRepository()), child: const TokenPulseApp()));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey<String>('usage-island-card')), findsOneWidget);
-    await tester.pump(const Duration(seconds: 7));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey<String>('usage-island-card')), findsNothing);
-    expect(find.byKey(const ValueKey<String>('usage-island-compact')), findsOneWidget);
-  });
+      // Close with the collapse button, then reopen from the capsule.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-collapse')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-overlay')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-card')),
+        findsOneWidget,
+      );
 
-  testWidgets('usage island has no overflow on a 320px phone at 1.3x text', (tester) async {
+      // Tapping the blurred barrier dismisses the overlay too.
+      await tester.tapAt(const Offset(8, 300));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-overlay')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'usage island overlay covers the page and blocks navigation taps',
+    (tester) async {
+      setPhoneViewport(tester);
+      final prefs = await mockPrefs();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: testOverrides(prefs: prefs, repository: FakeRepository()),
+          child: const TokenPulseApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+      );
+      await tester.pumpAndSettle();
+      // The overlay is the last child of the root Stack, above the Scaffold.
+      final overlay = find.byKey(
+        const ValueKey<String>('usage-island-overlay'),
+      );
+      expect(overlay, findsOneWidget);
+      final overlayRect = tester.getRect(overlay);
+      final screenSize =
+          tester.view.physicalSize / tester.view.devicePixelRatio;
+      expect(overlayRect.width, screenSize.width);
+      expect(overlayRect.height, screenSize.height);
+      // Tapping the bottom tab bar area hits the barrier and dismisses instead.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('tab-1')),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-overlay')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('overview-hero')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('usage island has no overflow on a 320px phone at 1.3x text', (
+    tester,
+  ) async {
     setPhoneViewport(tester, logicalSize: const Size(320, 568));
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final prefs = await mockPrefs();
-    final repo = _MonthAwareRepository(monthSummary: _monthResult(9876543, 12.34));
-    await tester.pumpWidget(ProviderScope(overrides: testOverrides(prefs: prefs, repository: repo), child: const TokenPulseApp()));
+    final repo = _MonthAwareRepository(
+      monthSummary: _monthResult(9876543, 12.34),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: testOverrides(prefs: prefs, repository: repo),
+        child: const TokenPulseApp(),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const ValueKey<String>('usage-island-tab-month')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('usage-island-compact')),
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const ValueKey<String>('usage-island-collapse')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('usage-island-tab-month')),
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const ValueKey<String>('usage-island-compact')), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('usage-island-collapse')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('usage-island-compact')),
+      findsOneWidget,
+    );
   });
 }

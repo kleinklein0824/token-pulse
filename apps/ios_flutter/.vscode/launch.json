@@ -5,6 +5,7 @@
       "name": "TokenPulse · Chrome (Web)",
       "type": "dart",
       "request": "launch",
+      "preLaunchTask": "TokenPulse: 启动本机启动助手",
       "program": "lib/main.dart",
       "deviceId": "chrome",
       "toolArgs": [
@@ -17,6 +18,7 @@
       "name": "TokenPulse · Edge (Web)",
       "type": "dart",
       "request": "launch",
+      "preLaunchTask": "TokenPulse: 启动本机启动助手",
       "program": "lib/main.dart",
       "deviceId": "edge",
       "toolArgs": [

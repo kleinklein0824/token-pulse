@@ -9,6 +9,8 @@
     "test": "pnpm --filter @token-pulse/shared test && pnpm --filter @token-pulse/server test && pnpm --filter @token-pulse/collector test",
     "typecheck": "pnpm --filter @token-pulse/shared typecheck && pnpm --filter @token-pulse/server typecheck && pnpm --filter @token-pulse/collector typecheck",
     "local": "pnpm --filter @token-pulse/collector exec node dist/cli.js local",
+    "local:helper": "node scripts/local-launcher.mjs --ensure",
+    "dev:web": "node scripts/dev-web.mjs",
     "build:shared": "pnpm --filter @token-pulse/shared build",
     "test:shared": "pnpm --filter @token-pulse/shared test",
     "typecheck:shared": "pnpm --filter @token-pulse/shared typecheck",

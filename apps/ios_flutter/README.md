@@ -10,7 +10,7 @@ TokenPulse 的 iOS 客户端：一个面向个人开发者的 AI Token 计量仪
 
 | Tab | 内容 |
 | --- | --- |
-| **概览 Overview** | 顶部**用量灵动岛**（可展开/收起的胶囊，日卡 / 月卡切换，自动展开 6 秒后收起，金属流光边框与扫光，键盘弹出或未配置时隐藏）、今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、**用量四指标**（总输入 / 总输出 / Cache 读取 / Cache 写入，带 ⓘ 口径说明与四项合计对账）、**每小时 / 每日 Cache 命中率柱状图**（点选查看读取 / 提示侧）、**模型用量排行 Top 5**、活跃 Harness 胶囊（带品牌 Logo）、**可切换年份的** GitHub 风格热力图（年份来自 `/heatmap/years`，接口不可用时回退最近 6 年）。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停；恢复前台或收到 SSE 事件时检查时区偏移并自动按新偏移刷新。 |
+| **概览 Overview** | 顶部**用量灵动岛**（紧凑胶囊，点击后以顶层全屏模糊蒙版弹窗打开，卡片顶部竖直排版并可滚动；日卡 / 月卡切换，金属流光边框与扫光，点击遮罩 / 关闭 / 切 Tab 收起；弹出与切换时从中心向屏幕边缘扩散能量波，全局玻璃卡片与底部导航带流光描边，减少动效时静态降级；键盘弹出或未配置时隐藏）、今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、**用量四指标**（总输入 / 总输出 / Cache 读取 / Cache 写入，带 ⓘ 口径说明与四项合计对账）、**每小时 / 每日 Cache 命中率柱状图**（点选查看读取 / 提示侧）、**模型用量排行 Top 5**、活跃 Harness 胶囊（带品牌 Logo）、**可切换年份的** GitHub 风格热力图（年份来自 `/heatmap/years`，接口不可用时回退最近 6 年）。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停；恢复前台或收到 SSE 事件时检查时区偏移并自动按新偏移刷新。 |
 | **Harnesses** | 调用 `/matrix/harness-overview` 展示总览与 **Harness 用量构成**（堆叠占比条 + 图例），以及各 Harness 消耗排行（Token 占比、成本、Cache 命中、Top 模型/厂商、品牌 Logo）；点击进入 `/harnesses/:id` 详情：`/summary?harness=` 趋势与缓存、该 Harness 的 models/vendors 分布（带厂商 Logo），以及用 `/matrix/model-vendors` 交叉展示的跨厂商对比。 |
 | **Models × Vendors** | 默认「按模型统一统计」：调用 `/matrix/model-overview`，先显示 **模型用量构成**（归一化模型占比）再展示每个 canonical_model 的总 Token、成本、家族、实际厂商数/Harness 数，并在模型卡片内精确列出该模型用过的各厂商 Token 与占该模型比例（厂商带品牌 Logo）；点击模型进入 `/models/:canonicalModel` 跨厂商对比矩阵（`/matrix/model-vendors?canonical_model=&range=`：厂商份额带、堆叠柱状图、Token 占比、Cache 命中率、等效每百万 Token 成本、来源 Harness、`provider_type` 徽标）。切换「按厂商统计」调用 `/matrix/vendor-overview`，先显示 **厂商用量构成** 再展示各厂商总 Token/成本/占比、模型数与 Harness 数，并精确拆出该厂商下各模型的 Token 与占该厂商比例（点模型同样进入矩阵页）。两视角均随 `RangeSelector` 刷新、离线回退缓存快照。 |
 | **设置与设备 Settings & Devices** | 配置云端 URL 与 Read Token（`flutter_secure_storage`，保存前用 `/devices` 校验，可清除/切换）；选择时间范围（today / 7d / 30d）；查看设备在线状态、最后同步/心跳时间、平台、collector 版本、已启用 Harness、30 天事件数；在线编辑 Catalog（`GET/PUT /config/catalog`：exact 别名增删改、新增 canonical_model 定价、编辑默认费率与厂商价格覆盖，保存确认与 409 版本冲突处理，PUT 请求体严格为 `{normalization, pricing}` 并带 `If-Match` 版本号）；手动触发同步与清理本地缓存。 |
@@ -81,7 +81,7 @@ flutter run -d windows
 - 电脑上先构建仓库（`pnpm build`），再运行 `node packages/collector/dist/cli.js local`（或 `pnpm local`）：同一进程启动仅监听 `127.0.0.1:8787` 的本机 Server、SQLite 与 Collector 扫描循环，自动生成本机 Token 并托管 `build/web` 看板（详见仓库根 `README.md` 的「零部署本机模式」）。
 - 默认纯本机；若本机已有云端模式生成的 `~/.token-pulse/config.json`、`local.json` 保存过同步目标，或设置了 `TOKEN_PULSE_CLOUD_SYNC_URL` / `TOKEN_PULSE_CLOUD_SYNC_TOKEN`，`token-pulse local` 会自动进入混合同步：本机 SQLite 仍是主存储，事件按 `event_id` 幂等补传到云端，断网时保留待传并在后续轮次重试，云端 Catalog 版本更高时会回写本机；云端故障不影响本机看板。也可用 `--cloud-url` / `--cloud-token` 显式指定（保存到 `local.json`），或用 `--no-cloud-sync` 在本次启动强制纯本机。桌面应用自动拉起后端时不带额外参数，因此已有云端配置的电脑会默认启用混合同步。
 - **Windows 桌面应用**启动时会自动识别启动依赖（Node.js 按 `TOKEN_PULSE_NODE` → PATH → 常见安装目录查找），并探测、拉起本机后端（仓库中的 `packages/collector/dist/cli.js local --no-open --port 8787`，可用 `TOKEN_PULSE_LOCAL_CLI` 指定 CLI，或把 `cli.js` 放进可执行文件旁 `local-backend/`，或让 PATH 中有 `token-pulse`）。后端已运行则直接复用、不重复启动；每 10 秒守护一次，后端意外退出会自动重启；退出应用时仅关闭由自己启动的后端（CLI 通过 `--parent-pid` 感知父进程退出后自动结束）。
-- 在 **设置与设备 → 数据来源** 切换「本机模式 / 云端模式」：两套配置同时保存、互不覆盖。本机模式下点击「一键拉起本机服务」即自动拉起/复用本机后端并完成配对与校验；也可点击「自动发现本机服务」调用本机 `GET /api/v1/local/pair` 自动取得地址与只读 Token 并校验（Web 页面走同源，Windows 访问 `http://127.0.0.1:8787`）；后端连接状态行显示「桌面应用已启动并守护本机后端（127.0.0.1:8787）」或「已连接到正在运行的本机后端」。
+- 在 **设置与设备 → 数据来源** 切换「本机模式 / 云端模式」：两套配置同时保存、互不覆盖。本机模式下点击「一键拉起本机服务」即自动拉起/复用本机后端并完成配对与校验；Web 开发模式（`localhost:5273`）通过本机启动助手 `http://127.0.0.1:8790` 的 `POST /launch` 拉起服务（VS Code 运行配置的 `TokenPulse: 启动本机启动助手` 任务或 `pnpm run local:helper` 会启动它，也可直接 `pnpm run dev:web`）；助手还会在检测到 `~/.token-pulse/config.json` 且云端 collector daemon 未运行时自动 `daemon start`。也可点击「自动发现本机服务」调用本机 `GET /api/v1/local/pair` 自动取得地址与只读 Token 并校验（Web 页面走同源，Windows 访问 `http://127.0.0.1:8787`）；后端连接状态行显示「桌面应用已启动并守护本机后端（127.0.0.1:8787）」「已拉起本机后端并连接」或「已连接到正在运行的本机后端（127.0.0.1:8787）」。
 - 纯本机模式下数据只在当前电脑可见；手机远程查看可开启混合同步后切到云端配置档，或自行在同一局域网把本机端口经反向代理暴露给手机。
 - 构建提示：Windows 桌面构建（CMake/MSBuild）对含中文的工作区路径可能报 `Unable to read file ... app.dill` 编码错误；将仓库放到纯 ASCII 路径，或用 `New-Item -ItemType Junction -Path C:\tp-build -Target <仓库路径>` 建立 ASCII 目录联接后在该目录构建即可。
 
@@ -139,7 +139,9 @@ apps/ios_flutter/
 │  ├─ services/widget_bridge.dart       WidgetSnapshot 构建 + home_widget 写入（App Group）
 │  ├─ router/app_router.dart            GoRouter：StatefulShellRoute 4 Tab + /harnesses/:id + /models/:canonicalModel + /settings/catalog
 │  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card / overview_metrics_panel / overview_cache_rate_card / overview_top_models_card）、harnesses、models（models_page 双视角 + model_vendor_matrix_page）、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
-│  ├─ features/usage_island/usage_island.dart  顶部用量灵动岛（日卡 / 月卡、自动展开收起、金属流光扫光）
+│  ├─ features/usage_island/usage_island.dart  顶部紧凑胶囊 + 顶层蒙版弹窗（日卡 / 月卡、竖直排版、金属流光扫光）
+│  ├─ widgets/rim_wave.dart             全局金属描边 RimBorder / AppScreenRim 与中心扩散能量波 CenterRimWave
+│  ├─ services/local_launcher_client.dart / local_backend_web.dart  Web 开发模式调用本机启动助手拉起后端
 │  ├─ brand/brand_registry.dart         Harness 36 + 厂商 28 的品牌元数据（monogram、品牌色、资产路径、是否回退）
 │  ├─ widgets/brand_logo.dart           BrandLogo.harness / BrandLogo.vendor（SVG/PNG，失败回退 monogram）
 │  └─ widgets/                          GlassCard（hero/standard/inset 三档）、TabularNumber、PulseTrace、GaugeRing、ShareBar/StackedShareBar/VendorShareRibbon/ShareDistributionCard、StatusPill/PulseDot、GlassSegmentedControl、ThemeButton、DetailHeader、图表（含 CacheHitBars）与状态视图

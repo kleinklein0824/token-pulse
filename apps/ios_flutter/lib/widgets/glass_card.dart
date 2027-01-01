@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
+import 'rim_wave.dart';
 
 /// Visual weight of a [GlassCard].
 ///
@@ -54,7 +55,13 @@ class GlassCard extends StatelessWidget {
     if (onTap != null) {
       inner = Material(
         type: MaterialType.transparency,
-        child: InkWell(borderRadius: radius, onTap: onTap, splashFactory: NoSplash.splashFactory, highlightColor: palette.ink.withValues(alpha: 0.03), child: inner),
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: palette.ink.withValues(alpha: 0.03),
+          child: inner,
+        ),
       );
     }
 
@@ -64,8 +71,18 @@ class GlassCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: radius,
             boxShadow: <BoxShadow>[
-              BoxShadow(color: palette.glassShadow, blurRadius: 32, offset: const Offset(0, 14)),
-              BoxShadow(color: palette.accent.withValues(alpha: context.isDark ? 0.10 : 0.06), blurRadius: 42, offset: const Offset(0, 6)),
+              BoxShadow(
+                color: palette.glassShadow,
+                blurRadius: 32,
+                offset: const Offset(0, 14),
+              ),
+              BoxShadow(
+                color: palette.accent.withValues(
+                  alpha: context.isDark ? 0.10 : 0.06,
+                ),
+                blurRadius: 42,
+                offset: const Offset(0, 6),
+              ),
             ],
           ),
           child: ClipRRect(
@@ -77,7 +94,9 @@ class GlassCard extends StatelessWidget {
                   color: gradient == null ? (tint ?? palette.heroFill) : null,
                   gradient: gradient,
                   borderRadius: radius,
-                  border: Border.all(color: borderColor ?? palette.glassBorder, width: 1),
+                  border: borderColor == null
+                      ? Border.all(color: Colors.transparent, width: 0)
+                      : Border.all(color: borderColor!, width: 1),
                 ),
                 child: DecoratedBox(
                   // Inner top highlight — the thin bright edge of real glass.
@@ -87,7 +106,9 @@ class GlassCard extends StatelessWidget {
                       begin: Alignment.topCenter,
                       end: Alignment.center,
                       colors: <Color>[
-                        Colors.white.withValues(alpha: context.isDark ? 0.07 : 0.24),
+                        Colors.white.withValues(
+                          alpha: context.isDark ? 0.07 : 0.24,
+                        ),
                         Colors.white.withValues(alpha: 0.0),
                       ],
                     ),
@@ -98,12 +119,28 @@ class GlassCard extends StatelessWidget {
             ),
           ),
         );
-        return margin == null ? card : Padding(padding: margin!, child: card);
+        final rimmed = RimBorder(
+          borderRadius: radius,
+          strokeWidth: 1.1,
+          accent: palette.accentBright,
+          glow: true,
+          solidColor: borderColor,
+          child: card,
+        );
+        return margin == null
+            ? rimmed
+            : Padding(padding: margin!, child: rimmed);
       case GlassTier.standard:
         final card = Container(
           decoration: BoxDecoration(
             borderRadius: radius,
-            boxShadow: <BoxShadow>[BoxShadow(color: palette.glassShadow, blurRadius: 18, offset: const Offset(0, 6))],
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: palette.glassShadow,
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
           ),
           child: ClipRRect(
             borderRadius: radius,
@@ -112,24 +149,47 @@ class GlassCard extends StatelessWidget {
                 color: gradient == null ? (tint ?? palette.glassFill) : null,
                 gradient: gradient,
                 borderRadius: radius,
-                border: Border.all(color: borderColor ?? palette.glassBorder, width: 1),
+                border: borderColor == null
+                    ? Border.all(color: Colors.transparent, width: 0)
+                    : Border.all(color: borderColor!, width: 1),
               ),
               child: inner,
             ),
           ),
         );
-        return margin == null ? card : Padding(padding: margin!, child: card);
+        final rimmed = RimBorder(
+          borderRadius: radius,
+          strokeWidth: 1,
+          accent: palette.accentBright,
+          solidColor: borderColor,
+          child: card,
+        );
+        return margin == null
+            ? rimmed
+            : Padding(padding: margin!, child: rimmed);
       case GlassTier.inset:
         final card = DecoratedBox(
           decoration: BoxDecoration(
             color: gradient == null ? (tint ?? palette.insetFill) : null,
             gradient: gradient,
             borderRadius: radius,
-            border: Border.all(color: borderColor ?? palette.hairline, width: 0.8),
+            border: borderColor == null
+                ? Border.all(color: Colors.transparent, width: 0)
+                : Border.all(color: borderColor!, width: 0.8),
           ),
           child: ClipRRect(borderRadius: radius, child: inner),
         );
-        return margin == null ? card : Padding(padding: margin!, child: card);
+        final rimmed = RimBorder(
+          borderRadius: radius,
+          strokeWidth: 0.8,
+          accent: palette.accent,
+          subtle: true,
+          solidColor: borderColor,
+          child: card,
+        );
+        return margin == null
+            ? rimmed
+            : Padding(padding: margin!, child: rimmed);
     }
   }
 }
@@ -169,6 +229,7 @@ class AppBackground extends StatelessWidget {
             child: IgnorePointer(child: _Glow(color: skyGlow, size: 380)),
           ),
           child,
+          const Positioned.fill(child: AppScreenRim()),
         ],
       ),
     );
@@ -188,7 +249,9 @@ class _Glow extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: RadialGradient(colors: <Color>[color, color.withValues(alpha: 0)]),
+        gradient: RadialGradient(
+          colors: <Color>[color, color.withValues(alpha: 0)],
+        ),
       ),
     );
   }

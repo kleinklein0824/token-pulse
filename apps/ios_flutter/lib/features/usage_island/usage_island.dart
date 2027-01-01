@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,69 +8,62 @@ import '../../core/formatters/formatters.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/summary.dart';
 import '../../data/repository.dart';
+import '../../widgets/rim_wave.dart';
 
 /// Which usage card the island currently shows.
 enum UsageIslandTab { day, month }
 
-/// A dark, metallic 'dynamic island' style usage card that sits at the top of
-/// the app shell. It shows today's usage (日卡) or this month's usage (月卡),
-/// pops open automatically on launch, and can be collapsed into a slim pill.
+/// A dark, metallic 'dynamic island' pill that sits at the top of the app shell
+/// and acts as the trigger for the usage receipt. Tapping it opens the
+/// [UsageIslandOverlay] — a full-screen, blurred, top-pinned modal card.
 ///
 /// Visual language (original implementation, inspired by the dynamic-island
-/// receipt cards of Sharkode): a slowly rotating chrome-gradient rim, a radial
-/// vignette inside the dark glass, a coloured glow and a one-shot diagonal
-/// highlight sweep whenever the card expands, switches tab or receives fresh
-/// numbers. No infinite animations are used, so reduced-motion and widget tests
-/// stay deterministic.
+/// receipt cards of Sharkode): a chrome-gradient rim, a radial vignette inside
+/// the dark glass, a coloured glow and a one-shot diagonal highlight sweep
+/// whenever the compact pill receives fresh numbers. No infinite animations are
+/// used, so reduced-motion and widget tests stay deterministic.
 class UsageIsland extends StatefulWidget {
   const UsageIsland({
     super.key,
     required this.daySummary,
     required this.monthSummary,
-    required this.expanded,
     required this.tab,
-    required this.monthRangeLabel,
-    required this.todayLabel,
-    required this.onTabChanged,
-    required this.onExpandedChanged,
-    required this.onRefresh,
+    required this.onOpen,
     required this.onInteraction,
   });
 
   final AsyncValue<RepositoryResult<SummaryResponse>> daySummary;
   final AsyncValue<RepositoryResult<SummaryResponse>> monthSummary;
-  final bool expanded;
   final UsageIslandTab tab;
-  final String monthRangeLabel;
-  final String todayLabel;
-  final ValueChanged<UsageIslandTab> onTabChanged;
-  final ValueChanged<bool> onExpandedChanged;
-  final VoidCallback onRefresh;
+  final VoidCallback onOpen;
   final VoidCallback onInteraction;
 
   @override
   State<UsageIsland> createState() => _UsageIslandState();
 }
 
-class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin {
+class _UsageIslandState extends State<UsageIsland>
+    with SingleTickerProviderStateMixin {
   late final AnimationController _sweep;
 
   @override
   void initState() {
     super.initState();
-    _sweep = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+    _sweep = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    );
     _sweep.forward();
   }
 
   @override
   void didUpdateWidget(covariant UsageIsland oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final dayChanged = _tokenCount(oldWidget.daySummary) != _tokenCount(widget.daySummary);
-    final monthChanged = _tokenCount(oldWidget.monthSummary) != _tokenCount(widget.monthSummary);
-    if (oldWidget.expanded != widget.expanded ||
-        oldWidget.tab != widget.tab ||
-        dayChanged ||
-        monthChanged) {
+    final dayChanged =
+        _tokenCount(oldWidget.daySummary) != _tokenCount(widget.daySummary);
+    final monthChanged =
+        _tokenCount(oldWidget.monthSummary) != _tokenCount(widget.monthSummary);
+    if (oldWidget.tab != widget.tab || dayChanged || monthChanged) {
       _sweep.forward(from: 0);
     }
   }
@@ -80,38 +74,16 @@ class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin
     super.dispose();
   }
 
-  int? _tokenCount(AsyncValue<RepositoryResult<SummaryResponse>> value) => value.value?.data.totals.totalTokens;
-
-  Color _tabColor(AppPalette palette, UsageIslandTab tab) {
-    if (tab == UsageIslandTab.day) return palette.accentBright;
-    final hsl = HSLColor.fromColor(palette.accentBright);
-    final hue = (hsl.hue + 68) % 360;
-    return hsl.withHue(hue).withSaturation(math.max(hsl.saturation, 0.68)).withLightness(0.68).toColor();
-  }
+  int? _tokenCount(AsyncValue<RepositoryResult<SummaryResponse>> value) =>
+      value.value?.data.totals.totalTokens;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final activeAsync = widget.tab == UsageIslandTab.day ? widget.daySummary : widget.monthSummary;
-    final color = _tabColor(palette, widget.tab);
-    final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 320);
-    return AnimatedSize(
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: widget.expanded
-          ? _buildExpanded(context, palette, activeAsync, color)
-          : _buildCompact(context, palette, activeAsync, color),
-    );
-  }
-
-  Widget _buildCompact(
-    BuildContext context,
-    AppPalette palette,
-    AsyncValue<RepositoryResult<SummaryResponse>> activeAsync,
-    Color color,
-  ) {
+    final activeAsync = widget.tab == UsageIslandTab.day
+        ? widget.daySummary
+        : widget.monthSummary;
+    final color = islandTabColor(palette, widget.tab);
     final totals = activeAsync.value?.data.totals;
     final label = widget.tab == UsageIslandTab.day ? '日卡 · 今日' : '月卡 · 本月';
     final value = totals == null ? '—' : formatCompact(totals.totalTokens);
@@ -121,13 +93,13 @@ class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin
       child: Center(
         child: Semantics(
           button: true,
-          label: '$label $value tokens $cost，轻点展开',
+          label: '$label $value tokens $cost，轻点展开用量卡片',
           child: GestureDetector(
             key: const ValueKey<String>('usage-island-compact'),
             behavior: HitTestBehavior.opaque,
             onTap: () {
               widget.onInteraction();
-              widget.onExpandedChanged(true);
+              widget.onOpen();
             },
             child: _IslandChrome(
               color: color,
@@ -144,7 +116,13 @@ class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin
                   Text(
                     label,
                     maxLines: 1,
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xE6FFFFFF), height: 1.1, letterSpacing: 0.2),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xE6FFFFFF),
+                      height: 1.1,
+                      letterSpacing: 0.2,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Flexible(
@@ -155,12 +133,23 @@ class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin
                           children: <InlineSpan>[
                             TextSpan(
                               text: value,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: -0.2, height: 1.1),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                letterSpacing: -0.2,
+                                height: 1.1,
+                              ),
                             ),
                             if (cost.isNotEmpty)
                               TextSpan(
                                 text: ' · $cost',
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color, height: 1.1),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: color,
+                                  height: 1.1,
+                                ),
                               ),
                           ],
                         ),
@@ -169,7 +158,11 @@ class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin
                     ),
                   ),
                   const SizedBox(width: 3),
-                  const Icon(Icons.expand_more_rounded, size: 17, color: Color(0xB3FFFFFF)),
+                  const Icon(
+                    Icons.expand_more_rounded,
+                    size: 17,
+                    color: Color(0xB3FFFFFF),
+                  ),
                 ],
               ),
             ),
@@ -178,176 +171,409 @@ class _UsageIslandState extends State<UsageIsland> with TickerProviderStateMixin
       ),
     );
   }
+}
 
-  Widget _buildExpanded(
+/// Full-screen, top-pinned modal receipt for today's (日卡) or this month's
+/// (月卡) usage. The page behind it is blurred and dimmed; the card itself is
+/// arranged vertically (header, two full-width tab rows, hero number, cost and
+/// one metric per row) so narrow phones never squeeze numbers side by side.
+///
+/// When the overlay opens, [CenterRimWave] fires a one-shot light wave from
+/// the centre of the screen out to the viewport border, where seven uneven
+/// rim lights drift and breathe before settling into the static gradient rim.
+class UsageIslandOverlay extends StatefulWidget {
+  const UsageIslandOverlay({
+    super.key,
+    required this.daySummary,
+    required this.monthSummary,
+    required this.tab,
+    required this.monthRangeLabel,
+    required this.todayLabel,
+    required this.onTabChanged,
+    required this.onClose,
+    required this.onRefresh,
+    required this.onInteraction,
+  });
+
+  final AsyncValue<RepositoryResult<SummaryResponse>> daySummary;
+  final AsyncValue<RepositoryResult<SummaryResponse>> monthSummary;
+  final UsageIslandTab tab;
+  final String monthRangeLabel;
+  final String todayLabel;
+  final ValueChanged<UsageIslandTab> onTabChanged;
+  final VoidCallback onClose;
+  final VoidCallback onRefresh;
+  final VoidCallback onInteraction;
+
+  @override
+  State<UsageIslandOverlay> createState() => _UsageIslandOverlayState();
+}
+
+class _UsageIslandOverlayState extends State<UsageIslandOverlay>
+    with TickerProviderStateMixin {
+  late final AnimationController _enter;
+  late final AnimationController _wave;
+  late final AnimationController _sweep;
+
+  @override
+  void initState() {
+    super.initState();
+    _enter = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 460),
+    )..forward();
+    _wave = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2300),
+    )..forward();
+    _sweep = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1300),
+    )..forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant UsageIslandOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final dayChanged =
+        _tokenCount(oldWidget.daySummary) != _tokenCount(widget.daySummary);
+    final monthChanged =
+        _tokenCount(oldWidget.monthSummary) != _tokenCount(widget.monthSummary);
+    final tabChanged = oldWidget.tab != widget.tab;
+    if (tabChanged || dayChanged || monthChanged) {
+      _sweep.forward(from: 0);
+    }
+    if (tabChanged) {
+      // Switching day/month re-fires the centre-to-rim wave so the new card
+      // gets the same 'materialising' feedback as the automatic pop-up.
+      _wave.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _enter.dispose();
+    _wave.dispose();
+    _sweep.dispose();
+    super.dispose();
+  }
+
+  int? _tokenCount(AsyncValue<RepositoryResult<SummaryResponse>> value) =>
+      value.value?.data.totals.totalTokens;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final isDark = context.isDark;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final activeAsync = widget.tab == UsageIslandTab.day
+        ? widget.daySummary
+        : widget.monthSummary;
+    final color = islandTabColor(palette, widget.tab);
+    final Animation<double> enter = reduceMotion
+        ? kAlwaysCompleteAnimation
+        : _enter;
+    // The overlay sits above the Scaffold, so give it its own transparent
+    // Material ancestor: otherwise debug builds paint yellow text underlines
+    // (text outside a Material) and ink feedback has no surface.
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        key: const ValueKey<String>('usage-island-overlay'),
+        fit: StackFit.expand,
+        children: <Widget>[
+          GestureDetector(
+            key: const ValueKey<String>('usage-island-barrier'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              widget.onInteraction();
+              widget.onClose();
+            },
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: AnimatedBuilder(
+                animation: enter,
+                builder: (context, _) => ColoredBox(
+                  color: Colors.black.withValues(
+                    alpha: (isDark ? 0.52 : 0.34) * enter.value,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (!reduceMotion)
+            Positioned.fill(
+              child: CenterRimWave(
+                animation: _wave,
+                color: color,
+                secondaryColor: palette.accentSecondary,
+              ),
+            ),
+          SafeArea(
+            bottom: false,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: 460,
+                        maxHeight: math.max(120.0, constraints.maxHeight - 10),
+                      ),
+                      child: SingleChildScrollView(
+                        key: const ValueKey<String>('usage-island-scroll'),
+                        physics: const ClampingScrollPhysics(),
+                        child: AnimatedBuilder(
+                          animation: enter,
+                          builder: (context, child) {
+                            final t = Curves.easeOutCubic.transform(
+                              enter.value,
+                            );
+                            return Opacity(
+                              opacity: t,
+                              child: Transform.translate(
+                                offset: Offset(0, -26 * (1 - t)),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {},
+                            child: _buildCard(
+                              context,
+                              palette,
+                              activeAsync,
+                              color,
+                              reduceMotion,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCard(
     BuildContext context,
     AppPalette palette,
     AsyncValue<RepositoryResult<SummaryResponse>> activeAsync,
     Color color,
+    bool reduceMotion,
   ) {
     final totals = activeAsync.value?.data.totals;
     final hasError = activeAsync.hasError && !activeAsync.hasValue;
     final loading = activeAsync.isLoading && !activeAsync.hasValue;
-    final value = totals == null ? (loading ? '…' : '—') : formatCompact(totals.totalTokens);
+    final value = totals == null
+        ? (loading ? '…' : '—')
+        : formatCompact(totals.totalTokens);
     final cost = totals == null ? '—' : formatUsd(totals.estimatedCostUsd);
     final calls = totals == null ? '—' : formatInt(totals.eventCount);
     final cacheRate = totals == null ? '—' : formatPercent(totals.cacheHitRate);
     final output = totals == null ? '—' : formatCompact(totals.outputTokens);
-    final dayColor = _tabColor(palette, UsageIslandTab.day);
-    final monthColor = _tabColor(palette, UsageIslandTab.month);
-    final footer = widget.tab == UsageIslandTab.day
+    final isDay = widget.tab == UsageIslandTab.day;
+    final dayColor = islandTabColor(palette, UsageIslandTab.day);
+    final monthColor = islandTabColor(palette, UsageIslandTab.month);
+    final footer = isDay
         ? '${widget.todayLabel} · 今日实时累计'
         : '${widget.monthRangeLabel} · 本月累计（1 日至今）';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
-      child: _IslandChrome(
-        key: const ValueKey<String>('usage-island-card'),
-        color: color,
-        radius: 26,
-        sweep: _sweep,
-        sweepWidth: 84,
-        padding: const EdgeInsets.fromLTRB(15, 10, 12, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
+    return _IslandChrome(
+      key: const ValueKey<String>('usage-island-card'),
+      color: color,
+      radius: 28,
+      sweep: _sweep,
+      sweepWidth: 96,
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              _Orb(color: color, size: 8),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isDay ? '用量日卡 · 今日' : '用量月卡 · 本月',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xE6FFFFFF),
+                    letterSpacing: 0.3,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+              _IslandIconButton(
+                key: const ValueKey<String>('usage-island-refresh'),
+                icon: Icons.refresh_rounded,
+                tooltip: '刷新用量',
+                color: color,
+                onTap: () {
+                  widget.onInteraction();
+                  widget.onRefresh();
+                },
+              ),
+              const SizedBox(width: 6),
+              _IslandIconButton(
+                key: const ValueKey<String>('usage-island-collapse'),
+                icon: Icons.close_rounded,
+                tooltip: '收起用量卡片',
+                color: color,
+                onTap: () {
+                  widget.onInteraction();
+                  widget.onClose();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _IslandTabButton(
+            key: const ValueKey<String>('usage-island-tab-day'),
+            icon: Icons.today_rounded,
+            label: '日卡',
+            caption: '今日 · 实时累计',
+            selected: isDay,
+            color: dayColor,
+            onTap: () {
+              widget.onInteraction();
+              widget.onTabChanged(UsageIslandTab.day);
+            },
+          ),
+          const SizedBox(height: 8),
+          _IslandTabButton(
+            key: const ValueKey<String>('usage-island-tab-month'),
+            icon: Icons.calendar_month_rounded,
+            label: '月卡',
+            caption: '本月 · 1 日至今',
+            selected: !isDay,
+            color: monthColor,
+            onTap: () {
+              widget.onInteraction();
+              widget.onTabChanged(UsageIslandTab.month);
+            },
+          ),
+          const SizedBox(height: 18),
+          Text(
+            isDay ? '今日已用 Token' : '本月已用 Token',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: Color(0x8CFFFFFF),
+              height: 1.2,
+              letterSpacing: 0.4,
+            ),
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: <Widget>[
-                _Orb(color: color, size: 8),
-                const SizedBox(width: 7),
-                Expanded(
+                Text(
+                  value,
+                  key: const ValueKey<String>('usage-island-tokens'),
+                  style: const TextStyle(
+                    fontSize: 42,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -1.2,
+                    height: 1.05,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  'tokens',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0x8CFFFFFF),
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              const Text(
+                '估算花费',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0x8CFFFFFF),
+                  height: 1.2,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
                   child: Text(
-                    widget.tab == UsageIslandTab.day ? '用量日卡 · 今日' : '用量月卡 · 本月',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xD9FFFFFF), letterSpacing: 0.3, height: 1.2),
-                  ),
-                ),
-                _IslandIconButton(
-                  key: const ValueKey<String>('usage-island-refresh'),
-                  icon: Icons.refresh_rounded,
-                  tooltip: '刷新用量',
-                  color: color,
-                  onTap: () {
-                    widget.onInteraction();
-                    widget.onRefresh();
-                  },
-                ),
-                const SizedBox(width: 4),
-                _IslandIconButton(
-                  key: const ValueKey<String>('usage-island-collapse'),
-                  icon: Icons.expand_less_rounded,
-                  tooltip: '收起用量卡片',
-                  color: color,
-                  onTap: () {
-                    widget.onInteraction();
-                    widget.onExpandedChanged(false);
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: _IslandTabButton(
-                    key: const ValueKey<String>('usage-island-tab-day'),
-                    label: '日卡',
-                    caption: '今日',
-                    selected: widget.tab == UsageIslandTab.day,
-                    color: dayColor,
-                    onTap: () {
-                      widget.onInteraction();
-                      widget.onTabChanged(UsageIslandTab.day);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _IslandTabButton(
-                    key: const ValueKey<String>('usage-island-tab-month'),
-                    label: '月卡',
-                    caption: '本月',
-                    selected: widget.tab == UsageIslandTab.month,
-                    color: monthColor,
-                    onTap: () {
-                      widget.onInteraction();
-                      widget.onTabChanged(UsageIslandTab.month);
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: <Widget>[
-                        Text(
-                          value,
-                          key: const ValueKey<String>('usage-island-tokens'),
-                          style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: -1.0, height: 1.05),
-                        ),
-                        const SizedBox(width: 5),
-                        const Text(
-                          'tokens',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0x8CFFFFFF), height: 1.1),
-                        ),
-                      ],
+                    cost,
+                    key: const ValueKey<String>('usage-island-cost'),
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                      height: 1.15,
+                      letterSpacing: -0.3,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      cost,
-                      key: const ValueKey<String>('usage-island-cost'),
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color, height: 1.15, letterSpacing: -0.3),
-                    ),
-                    const SizedBox(height: 1),
-                    const Text('估算花费', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w500, color: Color(0x8CFFFFFF), height: 1.1)),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 9),
-            Row(
-              children: <Widget>[
-                Expanded(child: _IslandStat(value: calls, label: '次调用', color: color)),
-                const _IslandDivider(),
-                Expanded(child: _IslandStat(value: cacheRate, label: '缓存命中', color: color)),
-                const _IslandDivider(),
-                Expanded(child: _IslandStat(value: output, label: '输出 Token', color: color)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                Icon(hasError ? Icons.cloud_off_rounded : Icons.sync_rounded, size: 11, color: hasError ? palette.warning : const Color(0x73FFFFFF)),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: Text(
-                    hasError ? '数据暂不可用 · 点刷新重试' : footer,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w500, color: hasError ? palette.warning : const Color(0x8CFFFFFF), height: 1.2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const _IslandHairline(),
+          const SizedBox(height: 8),
+          _IslandStatRow(label: '调用次数', value: '$calls 次', color: color),
+          _IslandStatRow(label: '缓存命中', value: cacheRate, color: color),
+          _IslandStatRow(label: '输出 Token', value: output, color: color),
+          const SizedBox(height: 6),
+          const _IslandHairline(),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Icon(
+                hasError ? Icons.cloud_off_rounded : Icons.sync_rounded,
+                size: 12,
+                color: hasError ? palette.warning : const Color(0x73FFFFFF),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  hasError ? '数据暂不可用 · 点刷新重试' : footer,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                    color: hasError ? palette.warning : const Color(0x8CFFFFFF),
+                    height: 1.25,
                   ),
                 ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -387,8 +613,17 @@ class _IslandChrome extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: border,
             boxShadow: <BoxShadow>[
-              BoxShadow(color: color.withValues(alpha: 0.34), blurRadius: 20, spreadRadius: -3, offset: const Offset(0, 7)),
-              BoxShadow(color: Colors.black.withValues(alpha: 0.30), blurRadius: 16, offset: const Offset(0, 6)),
+              BoxShadow(
+                color: color.withValues(alpha: 0.36),
+                blurRadius: 22,
+                spreadRadius: -3,
+                offset: const Offset(0, 8),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.30),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
             ],
           ),
           child: Container(
@@ -421,7 +656,11 @@ class _IslandChrome extends StatelessWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
-                          colors: <Color>[Color(0xFF101922), Color(0xFF060A0F), Color(0xFF0B1219)],
+                          colors: <Color>[
+                            Color(0xFF101922),
+                            Color(0xFF060A0F),
+                            Color(0xFF0B1219),
+                          ],
                         ),
                       ),
                     ),
@@ -470,11 +709,19 @@ class _IslandChrome extends StatelessWidget {
                                           colors: <Color>[
                                             Colors.transparent,
                                             color.withValues(alpha: 0.42),
-                                            Colors.white.withValues(alpha: 0.62),
+                                            Colors.white.withValues(
+                                              alpha: 0.62,
+                                            ),
                                             color.withValues(alpha: 0.30),
                                             Colors.transparent,
                                           ],
-                                          stops: const <double>[0.0, 0.35, 0.52, 0.68, 1.0],
+                                          stops: const <double>[
+                                            0.0,
+                                            0.35,
+                                            0.52,
+                                            0.68,
+                                            1.0,
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -497,6 +744,18 @@ class _IslandChrome extends StatelessWidget {
   }
 }
 
+/// Shared accent colour for a day (teal) or month (blue-violet) card.
+Color islandTabColor(AppPalette palette, UsageIslandTab tab) {
+  if (tab == UsageIslandTab.day) return palette.accentBright;
+  final hsl = HSLColor.fromColor(palette.accentBright);
+  final hue = (hsl.hue + 68) % 360;
+  return hsl
+      .withHue(hue)
+      .withSaturation(math.max(hsl.saturation, 0.68))
+      .withLightness(0.68)
+      .toColor();
+}
+
 class _Orb extends StatelessWidget {
   const _Orb({required this.color, required this.size});
 
@@ -511,14 +770,26 @@ class _Orb extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: color,
-        boxShadow: <BoxShadow>[BoxShadow(color: color.withValues(alpha: 0.9), blurRadius: 9, spreadRadius: 1)],
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: color.withValues(alpha: 0.9),
+            blurRadius: 9,
+            spreadRadius: 1,
+          ),
+        ],
       ),
     );
   }
 }
 
 class _IslandIconButton extends StatelessWidget {
-  const _IslandIconButton({super.key, required this.icon, required this.tooltip, required this.color, required this.onTap});
+  const _IslandIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.onTap,
+  });
 
   final IconData icon;
   final String tooltip;
@@ -534,13 +805,16 @@ class _IslandIconButton extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          width: 28,
-          height: 28,
+          width: 30,
+          height: 30,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: Colors.white.withValues(alpha: 0.08),
-            border: Border.all(color: color.withValues(alpha: 0.30), width: 0.8),
+            border: Border.all(
+              color: color.withValues(alpha: 0.34),
+              width: 0.8,
+            ),
           ),
           child: Icon(icon, size: 16, color: const Color(0xD9FFFFFF)),
         ),
@@ -549,9 +823,19 @@ class _IslandIconButton extends StatelessWidget {
   }
 }
 
+/// Full-width vertical tab row (icon + title/caption + selection mark).
 class _IslandTabButton extends StatelessWidget {
-  const _IslandTabButton({super.key, required this.label, required this.caption, required this.selected, required this.color, required this.onTap});
+  const _IslandTabButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.caption,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
 
+  final IconData icon;
   final String label;
   final String caption;
   final bool selected;
@@ -570,37 +854,100 @@ class _IslandTabButton extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            color: selected ? color.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.05),
-            border: Border.all(color: selected ? color.withValues(alpha: 0.85) : Colors.white.withValues(alpha: 0.10), width: selected ? 1.1 : 0.8),
-            boxShadow: selected ? <BoxShadow>[BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 10, spreadRadius: -2)] : null,
+            borderRadius: BorderRadius.circular(18),
+            color: selected ? null : Colors.white.withValues(alpha: 0.04),
+            gradient: selected
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      color.withValues(alpha: 0.28),
+                      color.withValues(alpha: 0.08),
+                    ],
+                  )
+                : null,
+            border: Border.all(
+              color: selected
+                  ? color.withValues(alpha: 0.85)
+                  : Colors.white.withValues(alpha: 0.10),
+              width: selected ? 1.1 : 0.8,
+            ),
+            boxShadow: selected
+                ? <BoxShadow>[
+                    BoxShadow(
+                      color: color.withValues(alpha: 0.34),
+                      blurRadius: 14,
+                      spreadRadius: -2,
+                    ),
+                  ]
+                : null,
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: selected ? Colors.white : const Color(0xA6FFFFFF), height: 1.1),
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: selected
+                      ? color.withValues(alpha: 0.26)
+                      : Colors.white.withValues(alpha: 0.06),
+                  border: Border.all(
+                    color: selected
+                        ? color.withValues(alpha: 0.62)
+                        : Colors.white.withValues(alpha: 0.08),
+                    width: 0.8,
                   ),
+                ),
+                child: Icon(
+                  icon,
+                  size: 16,
+                  color: selected ? Colors.white : const Color(0x99FFFFFF),
                 ),
               ),
-              const SizedBox(width: 4),
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    caption,
-                    maxLines: 1,
-                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: selected ? color : const Color(0x73FFFFFF), height: 1.1),
-                  ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: selected
+                            ? Colors.white
+                            : const Color(0xB3FFFFFF),
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      caption,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        color: selected
+                            ? color.withValues(alpha: 0.92)
+                            : const Color(0x66FFFFFF),
+                        height: 1.15,
+                      ),
+                    ),
+                  ],
                 ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                size: 18,
+                color: selected ? color : const Color(0x40FFFFFF),
               ),
             ],
           ),
@@ -610,37 +957,75 @@ class _IslandTabButton extends StatelessWidget {
   }
 }
 
-class _IslandStat extends StatelessWidget {
-  const _IslandStat({required this.value, required this.label, required this.color});
+/// One vertical metric row: label on the left, value right-aligned.
+class _IslandStatRow extends StatelessWidget {
+  const _IslandStatRow({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
 
-  final String value;
   final String label;
+  final String value;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(value, maxLines: 1, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Colors.white, height: 1.15, letterSpacing: -0.2)),
-        ),
-        const SizedBox(height: 2),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(label, maxLines: 1, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w500, color: color.withValues(alpha: 0.85), height: 1.1)),
-        ),
-      ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color.withValues(alpha: 0.85),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: Color(0x99FFFFFF),
+                height: 1.2,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                  height: 1.2,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _IslandDivider extends StatelessWidget {
-  const _IslandDivider();
+class _IslandHairline extends StatelessWidget {
+  const _IslandHairline();
 
   @override
   Widget build(BuildContext context) {
-    return Container(width: 0.8, height: 24, margin: const EdgeInsets.symmetric(horizontal: 6), color: Colors.white.withValues(alpha: 0.10));
+    return Container(height: 0.8, color: Colors.white.withValues(alpha: 0.10));
   }
 }

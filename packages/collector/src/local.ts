@@ -31,6 +31,8 @@ export const LOCAL_DIR_NAME = 'local';
 export const LOCAL_DEFAULT_PORT = 8787;
 /** Local mode only ever binds the IPv4 loopback interface. */
 export const LOCAL_HOST = '127.0.0.1';
+/** Local mode CORS: allow the Flutter dev server / local web UI on loopback origins. */
+export const LOCAL_CORS_ORIGIN = 'http://localhost:*,http://127.0.0.1:*';
 
 const LOCAL_STATE_VERSION = 1;
 const HEX64_RE = /^[a-f0-9]{64}$/i;
@@ -315,7 +317,7 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
       host: LOCAL_HOST,
       databasePath: path.join(localPaths.dataDir, 'server.sqlite'),
       adminKey,
-      corsOrigin: null,
+      corsOrigin: env.CORS_ORIGIN?.trim() || LOCAL_CORS_ORIGIN,
       ingestRenormalize: true,
       nodeEnv: env.NODE_ENV ?? 'production',
       webRoot,

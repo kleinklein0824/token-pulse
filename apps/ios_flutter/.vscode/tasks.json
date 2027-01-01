@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "TokenPulse: 启动本机启动助手",
+      "type": "shell",
+      "command": "node",
+      "args": ["${workspaceFolder}/../../scripts/local-launcher.mjs", "--ensure"],
+      "options": { "cwd": "${workspaceFolder}/../.." },
+      "runOptions": { "runOn": "folderOpen" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "silent", "panel": "dedicated", "clear": false }
+    }
+  ]
+}

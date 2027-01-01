@@ -6,12 +6,14 @@ enum LocalBackendState { unavailable, idle, checking, starting, attached, runnin
 /// Snapshot of the desktop shell's local backend supervision.
 @immutable
 class LocalBackendStatus {
-  const LocalBackendStatus({required this.state, this.owned = false, this.port, this.message});
+  const LocalBackendStatus({required this.state, this.owned = false, this.launched = false, this.port, this.message});
 
   final LocalBackendState state;
 
   /// True when this desktop app spawned the backend and will stop it on exit.
   final bool owned;
+  /// True when this action actually started the backend (e.g. via the web launcher helper).
+  final bool launched;
   final int? port;
   final String? message;
 
@@ -21,7 +23,7 @@ class LocalBackendStatus {
   bool get isBusy => state == LocalBackendState.checking || state == LocalBackendState.starting;
 
   @override
-  String toString() => 'LocalBackendStatus(state: $state, owned: $owned, port: $port, message: $message)';
+  String toString() => 'LocalBackendStatus(state: $state, owned: $owned, launched: $launched, port: $port, message: $message)';
 }
 
 /// Starts, watches and stops the local backend on desktop shells.

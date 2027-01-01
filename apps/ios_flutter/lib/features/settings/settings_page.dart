@@ -14,6 +14,7 @@ import '../../providers/data_providers.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/ui_state_providers.dart';
 import '../../services/local_backend.dart';
+import '../../services/local_discovery.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/range_selector.dart';
 import '../../widgets/section_header.dart';
@@ -64,14 +65,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message), behavior: SnackBarBehavior.floating));
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
   }
 
   Future<void> _saveConnection() async {
     final rawUrl = _baseUrl.text.trim();
     final token = _token.text.trim();
     final uri = Uri.tryParse(rawUrl);
-    if (rawUrl.isEmpty || uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) {
+    if (rawUrl.isEmpty ||
+        uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
       _showMessage('请输入有效的云端服务地址（以 http:// 或 https:// 开头）');
       return;
     }
@@ -79,7 +85,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _showMessage('请输入 Read Token');
       return;
     }
-    final candidate = AppConfig(baseUrl: normalizeBaseUrl(rawUrl), readToken: token);
+    final candidate = AppConfig(
+      baseUrl: normalizeBaseUrl(rawUrl),
+      readToken: token,
+    );
     setState(() => _saving = true);
     ref.read(connectionStatusProvider.notifier).markChecking();
     try {
@@ -93,7 +102,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _showMessage('连接校验成功，配置已保存');
     } on ApiException catch (error) {
       if (!mounted) return;
-      ref.read(connectionStatusProvider.notifier).markFailure(error.userMessage);
+      ref
+          .read(connectionStatusProvider.notifier)
+          .markFailure(error.userMessage);
       _showMessage('校验失败：${error.userMessage}');
     } catch (error) {
       if (!mounted) return;
@@ -111,8 +122,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         title: const Text('清除云端配置'),
         content: const Text('将删除本机安全存储中的云端地址与 Read Token（不会删除本地缓存快照）。'),
         actions: <Widget>[
-          TextButton(key: const ValueKey<String>('dialog-cancel'), onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
-          FilledButton(key: const ValueKey<String>('dialog-confirm'), onPressed: () => Navigator.of(context).pop(true), child: const Text('清除')),
+          TextButton(
+            key: const ValueKey<String>('dialog-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('dialog-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('清除'),
+          ),
         ],
       ),
     );
@@ -150,17 +169,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     setState(() => _pairingLocal = true);
     ref.read(connectionStatusProvider.notifier).markChecking();
     try {
-      final pairing = await ref.read(localDiscoveryProvider).discover();
-      final candidate = AppConfig(baseUrl: normalizeBaseUrl(pairing.serverUrl), readToken: pairing.readToken, mode: AppMode.local);
+      final found = await _discoverOrStartLocal();
+      final pairing = found.pairing;
+      final candidate = AppConfig(
+        baseUrl: normalizeBaseUrl(pairing.serverUrl),
+        readToken: pairing.readToken,
+        mode: AppMode.local,
+      );
       await ref.read(repositoryProvider).validateConfig(candidate);
       if (!mounted) return;
       await ref.read(configProvider.notifier).save(candidate);
       if (!mounted) return;
       ref.read(connectionStatusProvider.notifier).markSuccess();
-      _showMessage('已连接本机服务，配置已保存');
+      _showMessage(found.started ? '已拉起本机服务并完成配对' : '已连接本机服务，配置已保存');
     } on ApiException catch (error) {
       if (!mounted) return;
-      ref.read(connectionStatusProvider.notifier).markFailure(error.userMessage);
+      ref
+          .read(connectionStatusProvider.notifier)
+          .markFailure(error.userMessage);
       _showMessage('连接本机服务失败：${error.userMessage}');
     } catch (error) {
       if (!mounted) return;
@@ -171,6 +197,33 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  /// Discover the local engine; if nothing is listening yet and this platform
+  /// has a backend supervisor, start it (installing/building dependencies when
+  /// needed) and retry discovery once.
+  Future<({LocalPairing pairing, bool started})> _discoverOrStartLocal() async {
+    try {
+      return (
+        pairing: await ref.read(localDiscoveryProvider).discover(),
+        started: false,
+      );
+    } on ApiException catch (error) {
+      final backend = ref.read(localBackendProvider);
+      if (error.code != 'local_unavailable' || !backend.status.available) {
+        rethrow;
+      }
+      final status = await backend.ensureRunning();
+      if (!status.isRunning) {
+        throw ApiException(
+          code: 'local_backend_failed',
+          message: status.message ?? '本机后端未能启动',
+          kind: ApiErrorKind.configuration,
+        );
+      }
+      final pairing = await ref.read(localDiscoveryProvider).discover();
+      return (pairing: pairing, started: status.owned || status.launched);
+    }
+  }
+
   Future<void> _restartLocalBackend() async {
     if (_restartingBackend) return;
     setState(() => _restartingBackend = true);
@@ -178,7 +231,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final status = await ref.read(localBackendProvider).ensureRunning();
       if (!mounted) return;
       if (status.isRunning) {
-        _showMessage(status.owned ? '本机后端已由桌面应用启动' : '已连接到正在运行的本机后端');
+        _showMessage(
+          status.owned
+              ? '本机后端已由桌面应用启动'
+              : status.launched
+              ? '已拉起本机服务'
+              : '已连接到正在运行的本机后端',
+        );
       } else {
         _showMessage('本机后端启动失败：${status.message ?? '未知错误'}');
       }
@@ -203,16 +262,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         return;
       }
       final pairing = await ref.read(localDiscoveryProvider).discover();
-      final candidate = AppConfig(baseUrl: normalizeBaseUrl(pairing.serverUrl), readToken: pairing.readToken, mode: AppMode.local);
+      final candidate = AppConfig(
+        baseUrl: normalizeBaseUrl(pairing.serverUrl),
+        readToken: pairing.readToken,
+        mode: AppMode.local,
+      );
       await ref.read(repositoryProvider).validateConfig(candidate);
       if (!mounted) return;
       await ref.read(configProvider.notifier).save(candidate);
       if (!mounted) return;
       ref.read(connectionStatusProvider.notifier).markSuccess();
-      _showMessage(status.owned ? '已拉起本机服务并完成配对' : '已连接本机服务，配置已保存');
+      _showMessage(
+        status.owned || status.launched ? '已拉起本机服务并完成配对' : '已连接本机服务，配置已保存',
+      );
     } on ApiException catch (error) {
       if (!mounted) return;
-      ref.read(connectionStatusProvider.notifier).markFailure(error.userMessage);
+      ref
+          .read(connectionStatusProvider.notifier)
+          .markFailure(error.userMessage);
       _showMessage('一键拉起失败：${error.userMessage}');
     } catch (error) {
       if (!mounted) return;
@@ -230,8 +297,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         title: const Text('断开本机连接'),
         content: const Text('将删除本机安全存储中的本机地址与 Read Token（不会删除电脑上的本机数据与云端配置）。'),
         actions: <Widget>[
-          TextButton(key: const ValueKey<String>('dialog-cancel'), onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
-          FilledButton(key: const ValueKey<String>('dialog-confirm'), onPressed: () => Navigator.of(context).pop(true), child: const Text('断开')),
+          TextButton(
+            key: const ValueKey<String>('dialog-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('dialog-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('断开'),
+          ),
         ],
       ),
     );
@@ -269,8 +344,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         title: const Text('清除本地缓存'),
         content: const Text('将删除本机保存的所有接口快照（含离线数据与最后同步时间），下次打开需要联网获取。'),
         actions: <Widget>[
-          TextButton(key: const ValueKey<String>('dialog-cancel'), onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
-          FilledButton(key: const ValueKey<String>('dialog-confirm'), onPressed: () => Navigator.of(context).pop(true), child: const Text('清除')),
+          TextButton(
+            key: const ValueKey<String>('dialog-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('dialog-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('清除'),
+          ),
         ],
       ),
     );
@@ -300,7 +383,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     });
     final configAsync = ref.watch(configProvider);
     final config = configAsync.value;
-    final profiles = ref.watch(configProfilesProvider).value ?? ConfigProfiles.empty;
+    final profiles =
+        ref.watch(configProfilesProvider).value ?? ConfigProfiles.empty;
     final activeMode = config?.mode ?? AppMode.cloud;
     final connection = ref.watch(connectionStatusProvider);
     final localBackend = ref.watch(localBackendProvider);
@@ -321,9 +405,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text('设置与设备', style: context.texts.headlineSmall?.copyWith(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.7)),
+                    Text(
+                      '设置与设备',
+                      style: context.texts.headlineSmall?.copyWith(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.7,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text('云端连接、时间范围、开发机与 Catalog 定价', style: context.texts.labelSmall?.copyWith(color: palette.onMuted)),
+                    Text(
+                      '云端连接、时间范围、开发机与 Catalog 定价',
+                      style: context.texts.labelSmall?.copyWith(
+                        color: palette.onMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -343,99 +439,169 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           if (activeMode == AppMode.local)
             ValueListenableBuilder<LocalBackendStatus>(
               valueListenable: localBackend,
-              builder: (context, backendStatus, _) => _SettingsLocalConnectionCard(
-                config: config,
-                connection: connection,
-                busy: _pairingLocal,
-                backend: backendStatus,
-                restartingBackend: _restartingBackend,
-                onPair: _pairLocal,
-                onLaunchLocal: _launchLocal,
-                onRestartBackend: _restartLocalBackend,
-                onClear: _clearLocal,
-              ),
+              builder: (context, backendStatus, _) =>
+                  _SettingsLocalConnectionCard(
+                    config: config,
+                    connection: connection,
+                    busy: _pairingLocal,
+                    backend: backendStatus,
+                    restartingBackend: _restartingBackend,
+                    onPair: _pairLocal,
+                    onLaunchLocal: _launchLocal,
+                    onRestartBackend: _restartLocalBackend,
+                    onClear: _clearLocal,
+                  ),
             )
           else
-          GlassCard(
-            key: const ValueKey<String>('settings-connection'),
-            tier: GlassTier.hero,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const SectionHeader(title: '云端连接', subtitle: 'Base URL 与 Read Token 保存在系统安全存储（Keychain）', padding: EdgeInsets.zero),
-                const SizedBox(height: 12),
-                if (config != null && config.isConfigured && connection.ok == true)
-                  SettingsConnectionStatusLine(icon: Icons.verified_rounded, color: palette.success, text: '连接正常 · 已校验云端服务与 Read Token')
-                else if (connection.checking)
-                  SettingsConnectionStatusLine(icon: Icons.sync_rounded, color: palette.accent, text: '正在校验云端连接…', pulse: true)
-                else if (connection.ok == false)
-                  SettingsConnectionStatusLine(icon: Icons.error_outline_rounded, color: palette.danger, text: '连接失败：${connection.message ?? '未知错误'}')
-                else if (config != null && !config.isConfigured)
-                  SettingsConnectionStatusLine(icon: Icons.cloud_off_rounded, color: palette.warning, text: '尚未配置云端服务，请填写下方地址与 Read Token'),
-                if (config != null && config.isConfigured) ...<Widget>[
-                  const SizedBox(height: 10),
-                  SettingsCurrentEndpoint(baseUrl: config.baseUrl, readToken: config.readToken),
-                ],
-                const SizedBox(height: 14),
-                TextField(
-                  key: const ValueKey<String>('settings-base-url'),
-                  controller: _baseUrl,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(labelText: '云端服务地址', hintText: 'https://your-server.example', prefixIcon: Icon(Icons.link_rounded, size: 18)),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const ValueKey<String>('settings-token'),
-                  controller: _token,
-                  obscureText: _obscureToken,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: 'Read Token',
-                    hintText: '只读访问令牌',
-                    prefixIcon: const Icon(Icons.key_rounded, size: 18),
-                    suffixIcon: IconButton(
-                      onPressed: () => setState(() => _obscureToken = !_obscureToken),
-                      icon: Icon(_obscureToken ? Icons.visibility_rounded : Icons.visibility_off_rounded, size: 18),
-                      tooltip: _obscureToken ? '显示 Token' : '隐藏 Token',
+            GlassCard(
+              key: const ValueKey<String>('settings-connection'),
+              tier: GlassTier.hero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const SectionHeader(
+                    title: '云端连接',
+                    subtitle: 'Base URL 与 Read Token 保存在系统安全存储（Keychain）',
+                    padding: EdgeInsets.zero,
+                  ),
+                  const SizedBox(height: 12),
+                  if (config != null &&
+                      config.isConfigured &&
+                      connection.ok == true)
+                    SettingsConnectionStatusLine(
+                      icon: Icons.verified_rounded,
+                      color: palette.success,
+                      text: '连接正常 · 已校验云端服务与 Read Token',
+                    )
+                  else if (connection.checking)
+                    SettingsConnectionStatusLine(
+                      icon: Icons.sync_rounded,
+                      color: palette.accent,
+                      text: '正在校验云端连接…',
+                      pulse: true,
+                    )
+                  else if (connection.ok == false)
+                    SettingsConnectionStatusLine(
+                      icon: Icons.error_outline_rounded,
+                      color: palette.danger,
+                      text: '连接失败：${connection.message ?? '未知错误'}',
+                    )
+                  else if (config != null && !config.isConfigured)
+                    SettingsConnectionStatusLine(
+                      icon: Icons.cloud_off_rounded,
+                      color: palette.warning,
+                      text: '尚未配置云端服务，请填写下方地址与 Read Token',
+                    ),
+                  if (config != null && config.isConfigured) ...<Widget>[
+                    const SizedBox(height: 10),
+                    SettingsCurrentEndpoint(
+                      baseUrl: config.baseUrl,
+                      readToken: config.readToken,
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  TextField(
+                    key: const ValueKey<String>('settings-base-url'),
+                    controller: _baseUrl,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(
+                      labelText: '云端服务地址',
+                      hintText: 'https://your-server.example',
+                      prefixIcon: Icon(Icons.link_rounded, size: 18),
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: <Widget>[
-                    Icon(Icons.lock_outline_rounded, size: 12, color: palette.onMuted),
-                    const SizedBox(width: 4),
-                    Expanded(child: Text('Token 仅保存在系统 Keychain，不会写入本地快照缓存', style: context.texts.labelSmall?.copyWith(color: palette.onMuted))),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: FilledButton(
-                        key: const ValueKey<String>('settings-save-connection'),
-                        onPressed: _saving ? null : _saveConnection,
-                        style: FilledButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(vertical: 13)),
-                        child: _saving
-                            ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.onPrimary))
-                            : const Text('保存并校验'),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const ValueKey<String>('settings-token'),
+                    controller: _token,
+                    obscureText: _obscureToken,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      labelText: 'Read Token',
+                      hintText: '只读访问令牌',
+                      prefixIcon: const Icon(Icons.key_rounded, size: 18),
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setState(() => _obscureToken = !_obscureToken),
+                        icon: Icon(
+                          _obscureToken
+                              ? Icons.visibility_rounded
+                              : Icons.visibility_off_rounded,
+                          size: 18,
+                        ),
+                        tooltip: _obscureToken ? '显示 Token' : '隐藏 Token',
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      key: const ValueKey<String>('settings-clear-connection'),
-                      onPressed: _saving ? null : _clearConnection,
-                      style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13)),
-                      child: const Text('清除配置'),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 12,
+                        color: palette.onMuted,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Token 仅保存在系统 Keychain，不会写入本地快照缓存',
+                          style: context.texts.labelSmall?.copyWith(
+                            color: palette.onMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: FilledButton(
+                          key: const ValueKey<String>(
+                            'settings-save-connection',
+                          ),
+                          onPressed: _saving ? null : _saveConnection,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(44, 48),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                          ),
+                          child: _saving
+                              ? SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onPrimary,
+                                  ),
+                                )
+                              : const Text('保存并校验'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        key: const ValueKey<String>(
+                          'settings-clear-connection',
+                        ),
+                        onPressed: _saving ? null : _clearConnection,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(44, 48),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 13,
+                          ),
+                        ),
+                        child: const Text('清除配置'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
           const SizedBox(height: 12),
           GlassCard(
             key: const ValueKey<String>('settings-range'),
@@ -447,9 +613,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text('时间范围', style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                      Text(
+                        '时间范围',
+                        style: context.texts.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                       const SizedBox(height: 2),
-                      Text('影响 Harnesses / Models 排行与详情 · 当前：${rangeLabel(range)}', style: context.texts.labelSmall?.copyWith(color: palette.onMuted)),
+                      Text(
+                        '影响 Harnesses / Models 排行与详情 · 当前：${rangeLabel(range)}',
+                        style: context.texts.labelSmall?.copyWith(
+                          color: palette.onMuted,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -474,13 +650,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         children: <Widget>[
                           Row(
                             children: <Widget>[
-                              Icon(Icons.palette_outlined, size: 15, color: palette.accent),
+                              Icon(
+                                Icons.palette_outlined,
+                                size: 15,
+                                color: palette.accent,
+                              ),
                               const SizedBox(width: 6),
-                              Text('外观与主题', style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                              Text(
+                                '外观与主题',
+                                style: context.texts.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 2),
-                          Text('当前：${themeStateLabel(themeState, Theme.of(context).brightness)} · 预设与自定义调色盘', style: context.texts.labelSmall?.copyWith(color: palette.onMuted)),
+                          Text(
+                            '当前：${themeStateLabel(themeState, Theme.of(context).brightness)} · 预设与自定义调色盘',
+                            style: context.texts.labelSmall?.copyWith(
+                              color: palette.onMuted,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -490,9 +680,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       onPressed: () => showThemeWorkbench(context),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(44, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 9,
+                        ),
                         foregroundColor: palette.accent,
-                        side: BorderSide(color: palette.accent.withValues(alpha: 0.40)),
+                        side: BorderSide(
+                          color: palette.accent.withValues(alpha: 0.40),
+                        ),
                       ),
                       icon: const Icon(Icons.palette_rounded, size: 16),
                       label: const Text('主题'),
@@ -503,12 +698,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ExcludeSemantics(
                   child: Row(
                     children: <Widget>[
-                      for (final color in <Color>[palette.backgroundGradient.first, palette.surface, palette.accent, palette.accentSecondary, palette.chartSeries[2]])
+                      for (final color in <Color>[
+                        palette.backgroundGradient.first,
+                        palette.surface,
+                        palette.accent,
+                        palette.accentSecondary,
+                        palette.chartSeries[2],
+                      ])
                         Expanded(
                           child: Container(
                             height: 7,
                             margin: const EdgeInsets.only(right: 5),
-                            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4), border: Border.all(color: palette.hairline, width: 0.5)),
+                            decoration: BoxDecoration(
+                              color: color,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: palette.hairline,
+                                width: 0.5,
+                              ),
+                            ),
                           ),
                         ),
                     ],
@@ -535,7 +743,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  if (result.stale) ...<Widget>[OfflineBanner(lastSyncedAt: result.fetchedAt), const SizedBox(height: 10)],
+                  if (result.stale) ...<Widget>[
+                    OfflineBanner(lastSyncedAt: result.fetchedAt),
+                    const SizedBox(height: 10),
+                  ],
                   if (devices.isEmpty)
                     const GlassCard(
                       tier: GlassTier.inset,
@@ -556,7 +767,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             },
           ),
           const SizedBox(height: 12),
-          const SectionHeader(title: 'Catalog 配置', subtitle: '厂商别名与自定义模型单价（/config/catalog）'),
+          const SectionHeader(
+            title: 'Catalog 配置',
+            subtitle: '厂商别名与自定义模型单价（/config/catalog）',
+          ),
           GlassCard(
             key: const ValueKey<String>('settings-catalog-card'),
             tier: GlassTier.inset,
@@ -581,13 +795,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       children: <Widget>[
                         Text(
                           '版本 v${catalog.version} · ${catalog.normalization.exact.length} 条 exact 别名 · ${catalog.normalization.rules.length} 条规则 · ${catalog.pricing.length} 个模型定价',
-                          style: context.texts.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                          style: context.texts.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         if (catalog.updatedAt != null) ...<Widget>[
                           const SizedBox(height: 4),
                           Text(
                             '更新于 ${formatDateTimeFull(parseIso(catalog.updatedAt))}',
-                            style: context.mono.copyWith(fontSize: 10.5, color: palette.onMuted, height: 1.3),
+                            style: context.mono.copyWith(
+                              fontSize: 10.5,
+                              color: palette.onMuted,
+                              height: 1.3,
+                            ),
                           ),
                         ],
                         if (result.stale) ...<Widget>[
@@ -604,7 +824,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: OutlinedButton.icon(
                     key: const ValueKey<String>('settings-open-catalog'),
                     onPressed: () => context.push('/settings/catalog'),
-                    style: OutlinedButton.styleFrom(minimumSize: const Size(44, 46), foregroundColor: palette.accent, side: BorderSide(color: palette.accent.withValues(alpha: 0.40))),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(44, 46),
+                      foregroundColor: palette.accent,
+                      side: BorderSide(
+                        color: palette.accent.withValues(alpha: 0.40),
+                      ),
+                    ),
                     icon: const Icon(Icons.tune_rounded, size: 18),
                     label: const Text('编辑厂商别名与定价'),
                   ),
@@ -624,9 +850,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: FilledButton.tonalIcon(
                     key: const ValueKey<String>('settings-sync'),
                     onPressed: _syncing ? null : _syncNow,
-                    style: FilledButton.styleFrom(minimumSize: const Size(44, 46), padding: const EdgeInsets.symmetric(vertical: 12)),
-                    icon: _syncing ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync_rounded, size: 18),
-                    label: Text(activeMode == AppMode.local ? '刷新本机数据' : '手动同步云端数据'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(44, 46),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: _syncing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 18),
+                    label: Text(
+                      activeMode == AppMode.local ? '刷新本机数据' : '手动同步云端数据',
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -635,7 +872,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: OutlinedButton.icon(
                     key: const ValueKey<String>('settings-clear-cache'),
                     onPressed: _clearCache,
-                    style: OutlinedButton.styleFrom(minimumSize: const Size(44, 46), padding: const EdgeInsets.symmetric(vertical: 12)),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(44, 46),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
                     icon: const Icon(Icons.delete_sweep_rounded, size: 18),
                     label: const Text('清除本地缓存'),
                   ),
@@ -645,7 +885,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           const SizedBox(height: 16),
           Center(
-            child: Text('TokenPulse · 只读访问 · App Group ${AppConstants.appGroupId}', style: context.texts.labelSmall?.copyWith(color: palette.onMuted, fontSize: 10.5)),
+            child: Text(
+              'TokenPulse · 只读访问 · App Group ${AppConstants.appGroupId}',
+              style: context.texts.labelSmall?.copyWith(
+                color: palette.onMuted,
+                fontSize: 10.5,
+              ),
+            ),
           ),
         ],
       ),
@@ -656,7 +902,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 /// Segmented switch between the cloud profile and the zero-deployment local
 /// profile. Both profiles stay saved, switching only changes the active mode.
 class _SettingsModeCard extends StatelessWidget {
-  const _SettingsModeCard({required this.mode, required this.hasLocal, required this.hasCloud, required this.busy, required this.onSelect});
+  const _SettingsModeCard({
+    required this.mode,
+    required this.hasLocal,
+    required this.hasCloud,
+    required this.busy,
+    required this.onSelect,
+  });
 
   final AppMode mode;
   final bool hasLocal;
@@ -674,7 +926,11 @@ class _SettingsModeCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const SectionHeader(title: '数据来源', subtitle: '本机零部署或云端同步，两套配置同时保存，可随时切换', padding: EdgeInsets.zero),
+          const SectionHeader(
+            title: '数据来源',
+            subtitle: '本机零部署或云端同步，两套配置同时保存，可随时切换',
+            padding: EdgeInsets.zero,
+          ),
           const SizedBox(height: 10),
           Row(
             children: <Widget>[
@@ -711,7 +967,13 @@ class _SettingsModeCard extends StatelessWidget {
 }
 
 class _ModeOption extends StatelessWidget {
-  const _ModeOption({super.key, required this.icon, required this.label, required this.selected, required this.onTap});
+  const _ModeOption({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   final IconData icon;
   final String label;
@@ -723,7 +985,9 @@ class _ModeOption extends StatelessWidget {
     final palette = context.palette;
     final foreground = selected ? palette.accent : palette.onMuted;
     return Material(
-      color: selected ? palette.accent.withValues(alpha: 0.14) : palette.insetFill,
+      color: selected
+          ? palette.accent.withValues(alpha: 0.14)
+          : palette.insetFill,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
@@ -733,14 +997,25 @@ class _ModeOption extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: selected ? palette.accent.withValues(alpha: 0.55) : palette.hairline),
+            border: Border.all(
+              color: selected
+                  ? palette.accent.withValues(alpha: 0.55)
+                  : palette.hairline,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Icon(icon, size: 16, color: foreground),
               const SizedBox(width: 6),
-              Text(label, style: context.texts.labelSmall?.copyWith(color: foreground, fontWeight: FontWeight.w700, fontSize: 12.5)),
+              Text(
+                label,
+                style: context.texts.labelSmall?.copyWith(
+                  color: foreground,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
             ],
           ),
         ),
@@ -778,43 +1053,108 @@ class _SettingsLocalConnectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final current = config;
-    final local = current != null && current.isLocal && current.isConfigured ? current : null;
+    final local = current != null && current.isLocal && current.isConfigured
+        ? current
+        : null;
+    // Auto-discovery may attach to a backend started outside this web/desktop
+    // shell (for example the VS Code launcher helper). In that case the
+    // supervisor still reports idle, but the service is demonstrably running;
+    // show it as attached instead of contradicting the success banner.
+    final attachedExternally =
+        local != null &&
+        connection.ok == true &&
+        !backend.isRunning &&
+        !backend.isBusy &&
+        backend.state != LocalBackendState.failed;
     return GlassCard(
       key: const ValueKey<String>('settings-local-connection'),
       tier: GlassTier.hero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const SectionHeader(title: '本机连接', subtitle: '零部署：电脑上运行 token-pulse local 后，在下方自动发现本机服务', padding: EdgeInsets.zero),
+          const SectionHeader(
+            title: '本机连接',
+            subtitle: '零部署：点击下方按钮即可自动启动本机服务与依赖，无需手动运行脚本',
+            padding: EdgeInsets.zero,
+          ),
           const SizedBox(height: 12),
           if (local != null && connection.ok == true)
-            SettingsConnectionStatusLine(icon: Icons.verified_rounded, color: palette.success, text: '本机服务连接正常 · 已校验本机 Read Token')
+            SettingsConnectionStatusLine(
+              icon: Icons.verified_rounded,
+              color: palette.success,
+              text: '本机服务连接正常 · 已校验本机 Read Token',
+            )
           else if (connection.checking)
-            SettingsConnectionStatusLine(icon: Icons.sync_rounded, color: palette.accent, text: '正在发现本机服务…', pulse: true)
+            SettingsConnectionStatusLine(
+              icon: Icons.sync_rounded,
+              color: palette.accent,
+              text: backend.isBusy ? '正在启动本机服务…' : '正在发现本机服务…',
+              pulse: true,
+            )
           else if (connection.ok == false)
-            SettingsConnectionStatusLine(icon: Icons.error_outline_rounded, color: palette.danger, text: '连接失败：${connection.message ?? '未知错误'}')
+            SettingsConnectionStatusLine(
+              icon: Icons.error_outline_rounded,
+              color: palette.danger,
+              text: '连接失败：${connection.message ?? '未知错误'}',
+            )
           else if (local != null)
-            SettingsConnectionStatusLine(icon: Icons.computer_rounded, color: palette.success, text: '本机模式已配对 · 点击“自动发现本机服务”可重新校验')
+            SettingsConnectionStatusLine(
+              icon: Icons.computer_rounded,
+              color: palette.success,
+              text: '本机模式已配对 · 点击“自动发现本机服务”可重新校验',
+            )
           else
-            SettingsConnectionStatusLine(icon: Icons.computer_rounded, color: palette.warning, text: '尚未连接本机服务，请在电脑上启动 token-pulse local 后点击“自动发现本机服务”'),
+            SettingsConnectionStatusLine(
+              icon: Icons.computer_rounded,
+              color: palette.warning,
+              text: backend.available
+                  ? '尚未连接本机服务，点击“一键拉起本机服务”或“自动发现本机服务”即可自动启动'
+                  : '尚未连接本机服务，请在电脑上启动 token-pulse local 后点击“自动发现本机服务”',
+            ),
           if (backend.available) ...<Widget>[
             const SizedBox(height: 8),
             if (backend.isRunning)
               SettingsConnectionStatusLine(
                 icon: Icons.desktop_windows_rounded,
                 color: palette.success,
-                text: backend.owned ? '桌面应用已启动并守护本机后端（127.0.0.1:${backend.port ?? 8787}）' : '已连接到正在运行的本机后端（127.0.0.1:${backend.port ?? 8787}）',
+                text: backend.owned
+                    ? '桌面应用已启动并守护本机后端（127.0.0.1:${backend.port ?? 8787}）'
+                    : backend.launched
+                    ? '已拉起本机后端并连接（127.0.0.1:${backend.port ?? 8787}）'
+                    : '已连接到正在运行的本机后端（127.0.0.1:${backend.port ?? 8787}）',
               )
             else if (backend.isBusy)
-              const SettingsConnectionStatusLine(icon: Icons.sync_rounded, color: Colors.blueAccent, text: '正在启动本机后端…', pulse: true)
+              const SettingsConnectionStatusLine(
+                icon: Icons.sync_rounded,
+                color: Colors.blueAccent,
+                text: '正在启动本机后端…',
+                pulse: true,
+              )
             else if (backend.state == LocalBackendState.failed)
-              SettingsConnectionStatusLine(icon: Icons.error_outline_rounded, color: palette.danger, text: '本机后端启动失败：${backend.message ?? '未知错误'}')
+              SettingsConnectionStatusLine(
+                icon: Icons.error_outline_rounded,
+                color: palette.danger,
+                text: '本机后端启动失败：${backend.message ?? '未知错误'}',
+              )
+            else if (attachedExternally)
+              SettingsConnectionStatusLine(
+                icon: Icons.desktop_windows_rounded,
+                color: palette.success,
+                text: '已连接到正在运行的本机后端（127.0.0.1:${backend.port ?? 8787}）',
+              )
             else
-              SettingsConnectionStatusLine(icon: Icons.desktop_access_disabled_rounded, color: palette.warning, text: '本机后端已停止'),
+              SettingsConnectionStatusLine(
+                icon: Icons.desktop_access_disabled_rounded,
+                color: palette.warning,
+                text: '本机后端已停止',
+              ),
           ],
           if (local != null) ...<Widget>[
             const SizedBox(height: 10),
-            SettingsCurrentEndpoint(baseUrl: local.baseUrl, readToken: local.readToken),
+            SettingsCurrentEndpoint(
+              baseUrl: local.baseUrl,
+              readToken: local.readToken,
+            ),
           ],
           const SizedBox(height: 14),
           if (backend.available) ...<Widget>[
@@ -823,9 +1163,19 @@ class _SettingsLocalConnectionCard extends StatelessWidget {
               child: FilledButton.icon(
                 key: const ValueKey<String>('settings-launch-local'),
                 onPressed: busy || restartingBackend ? null : onLaunchLocal,
-                style: FilledButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(vertical: 13)),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(44, 48),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                ),
                 icon: busy
-                    ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.onPrimary))
+                    ? SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Theme.of(context).colorScheme.onPrimary,
+                        ),
+                      )
                     : const Icon(Icons.rocket_launch_rounded, size: 18),
                 label: Text(busy ? '正在拉起本机服务…' : '一键拉起本机服务'),
               ),
@@ -838,25 +1188,50 @@ class _SettingsLocalConnectionCard extends StatelessWidget {
                 child: FilledButton.icon(
                   key: const ValueKey<String>('settings-pair-local'),
                   onPressed: busy ? null : onPair,
-                  style: FilledButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(vertical: 13)),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(44, 48),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
                   icon: busy
-                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.onPrimary))
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
+                        )
                       : const Icon(Icons.wifi_find_rounded, size: 18),
-                  label: Text(busy ? '正在发现…' : '自动发现本机服务'),
+                  label: Text(
+                    busy
+                        ? (backend.isBusy ? '正在启动本机服务…' : '正在发现…')
+                        : '自动发现本机服务',
+                  ),
                 ),
               ),
               if (local != null) ...<Widget>[
                 const SizedBox(width: 8),
                 OutlinedButton(
-                  key: const ValueKey<String>('settings-clear-local-connection'),
+                  key: const ValueKey<String>(
+                    'settings-clear-local-connection',
+                  ),
                   onPressed: busy ? null : onClear,
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48), padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13)),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(44, 48),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 13,
+                    ),
+                  ),
                   child: const Text('断开本机'),
                 ),
               ],
             ],
           ),
-          if (backend.available && (backend.state == LocalBackendState.failed || backend.state == LocalBackendState.idle)) ...<Widget>[
+          if (backend.available &&
+              !attachedExternally &&
+              (backend.state == LocalBackendState.failed ||
+                  backend.state == LocalBackendState.idle)) ...<Widget>[
             const SizedBox(height: 4),
             Align(
               alignment: Alignment.centerLeft,
@@ -876,7 +1251,9 @@ class _SettingsLocalConnectionCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '本机数据仅保存在当前电脑（~/.token-pulse/local），不调用厂商接口；手机远程查看请使用云端模式',
-                  style: context.texts.labelSmall?.copyWith(color: palette.onMuted),
+                  style: context.texts.labelSmall?.copyWith(
+                    color: palette.onMuted,
+                  ),
                 ),
               ),
             ],

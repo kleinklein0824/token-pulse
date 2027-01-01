@@ -1,7 +1,5 @@
 import 'dart:ui';
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +12,7 @@ import '../../data/repository.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/rim_wave.dart';
 import '../usage_island/usage_island.dart';
 
 /// Root scaffold of the four tabs: keeps each branch state alive and renders a
@@ -29,50 +28,36 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
-  static const Duration _autoCollapseDelay = Duration(seconds: 6);
-
-  static const List<({IconData icon, IconData activeIcon, String label})> _tabs = <({IconData icon, IconData activeIcon, String label})>[
-    (icon: Icons.space_dashboard_outlined, activeIcon: Icons.space_dashboard_rounded, label: '概览'),
-    (icon: Icons.memory_outlined, activeIcon: Icons.memory_rounded, label: 'Harnesses'),
+  static const List<({IconData icon, IconData activeIcon, String label})>
+  _tabs = <({IconData icon, IconData activeIcon, String label})>[
+    (
+      icon: Icons.space_dashboard_outlined,
+      activeIcon: Icons.space_dashboard_rounded,
+      label: '概览',
+    ),
+    (
+      icon: Icons.memory_outlined,
+      activeIcon: Icons.memory_rounded,
+      label: 'Harnesses',
+    ),
     (icon: Icons.hub_outlined, activeIcon: Icons.hub_rounded, label: 'Models'),
-    (icon: Icons.settings_outlined, activeIcon: Icons.settings_rounded, label: '设置'),
+    (
+      icon: Icons.settings_outlined,
+      activeIcon: Icons.settings_rounded,
+      label: '设置',
+    ),
   ];
 
   bool _expanded = false;
-  bool _autoScheduled = false;
   UsageIslandTab _tab = UsageIslandTab.day;
-  Timer? _autoCollapseTimer;
 
   StatefulNavigationShell get navigationShell => widget.navigationShell;
 
-  @override
-  void dispose() {
-    _autoCollapseTimer?.cancel();
-    super.dispose();
-  }
-
-  void _cancelAutoCollapse() {
-    _autoCollapseTimer?.cancel();
-    _autoCollapseTimer = null;
-  }
-
-  void _armAutoCollapse() {
-    _cancelAutoCollapse();
-    _autoCollapseTimer = Timer(_autoCollapseDelay, () {
-      _autoCollapseTimer = null;
-      if (!mounted) return;
-      setState(() => _expanded = false);
-    });
-  }
-
-  /// Called when the user taps any control inside the island: the automatic
-  /// collapse is cancelled so the card stays open while the user reads it.
-  void _onIslandInteraction() {
-    _cancelAutoCollapse();
-  }
+  /// The overlay stays open until the user closes it or taps the blurred
+  /// backdrop, so reading the month card is never interrupted by a timer.
+  void _onIslandInteraction() {}
 
   void _onExpandedChanged(bool expanded) {
-    _cancelAutoCollapse();
     if (_expanded != expanded) setState(() => _expanded = expanded);
   }
 
@@ -103,104 +88,122 @@ class _AppShellState extends ConsumerState<AppShell> {
     final configured = config?.isConfigured ?? false;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final showIsland = configured && !keyboardOpen;
-    if (!showIsland) _autoScheduled = false;
-    if (showIsland && !_autoScheduled) {
-      _autoScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (!_expanded) setState(() => _expanded = true);
-        _armAutoCollapse();
-      });
-    }
-    const AsyncValue<RepositoryResult<SummaryResponse>> noData = AsyncValue<RepositoryResult<SummaryResponse>>.loading();
+    const AsyncValue<RepositoryResult<SummaryResponse>> noData =
+        AsyncValue<RepositoryResult<SummaryResponse>>.loading();
     final daySummary = showIsland ? ref.watch(todaySummaryProvider) : noData;
     final monthSummary = showIsland ? ref.watch(monthSummaryProvider) : noData;
     final now = ref.watch(nowProvider)();
     final monthStart = DateTime(now.year, now.month, 1);
     final monthRangeLabel = '${formatDate(monthStart)} 至 ${formatDate(now)}';
     final todayLabel = formatDate(now);
-    return AppBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        extendBody: true,
-        body: Column(
-          children: <Widget>[
-            if (showIsland)
-              SafeArea(
-                bottom: false,
-                child: UsageIsland(
-                  key: const ValueKey<String>('usage-island'),
-                  daySummary: daySummary,
-                  monthSummary: monthSummary,
-                  expanded: _expanded,
-                  tab: _tab,
-                  monthRangeLabel: monthRangeLabel,
-                  todayLabel: todayLabel,
-                  onTabChanged: _onTabChanged,
-                  onExpandedChanged: _onExpandedChanged,
-                  onRefresh: _refreshUsage,
-                  onInteraction: _onIslandInteraction,
+    final overlayOpen = showIsland && _expanded;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        AppBackground(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            extendBody: true,
+            body: Column(
+              children: <Widget>[
+                if (showIsland)
+                  SafeArea(
+                    bottom: false,
+                    child: _expanded
+                        // Keep the compact pill's footprint while the modal is open so
+                        // the page behind the blurred mask never jumps.
+                        ? const SizedBox(height: 48)
+                        : UsageIsland(
+                            key: const ValueKey<String>('usage-island'),
+                            daySummary: daySummary,
+                            monthSummary: monthSummary,
+                            tab: _tab,
+                            onOpen: () => _onExpandedChanged(true),
+                            onInteraction: _onIslandInteraction,
+                          ),
+                  ),
+                Expanded(
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: showIsland,
+                    child: navigationShell,
+                  ),
                 ),
-              ),
-            Expanded(
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: showIsland,
-                child: navigationShell,
-              ),
+              ],
             ),
-          ],
-        ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: <BoxShadow>[
-                  BoxShadow(color: palette.glassShadow, blurRadius: 28, offset: const Offset(0, 12)),
-                  BoxShadow(color: palette.accent.withValues(alpha: isDark ? 0.10 : 0.06), blurRadius: 24, offset: const Offset(0, 4)),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: radius,
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: palette.heroFill,
-                      borderRadius: radius,
-                      border: Border.all(color: palette.glassBorder, width: 1),
-                    ),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: radius,
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[
-                            Colors.white.withValues(alpha: isDark ? 0.08 : 0.26),
-                            Colors.white.withValues(alpha: 0.0),
-                          ],
-                        ),
+            bottomNavigationBar: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: palette.glassShadow,
+                        blurRadius: 28,
+                        offset: const Offset(0, 12),
                       ),
-                      child: SizedBox(
-                        height: 58,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                          child: Row(
-                            children: <Widget>[
-                              for (var i = 0; i < _tabs.length; i++)
-                                _TabButton(
-                                  key: ValueKey<String>('tab-$i'),
-                                  icon: _tabs[i].icon,
-                                  activeIcon: _tabs[i].activeIcon,
-                                  label: _tabs[i].label,
-                                  selected: navigationShell.currentIndex == i,
-                                  onTap: () => _onTap(i),
+                      BoxShadow(
+                        color: palette.accent.withValues(
+                          alpha: isDark ? 0.10 : 0.06,
+                        ),
+                        blurRadius: 24,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                      child: RimBorder(
+                        borderRadius: radius,
+                        strokeWidth: 1.1,
+                        accent: palette.accentBright,
+                        glow: true,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: palette.heroFill,
+                            borderRadius: radius,
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: radius,
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: <Color>[
+                                  Colors.white.withValues(
+                                    alpha: isDark ? 0.08 : 0.26,
+                                  ),
+                                  Colors.white.withValues(alpha: 0.0),
+                                ],
+                              ),
+                            ),
+                            child: SizedBox(
+                              height: 58,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 7,
                                 ),
-                            ],
+                                child: Row(
+                                  children: <Widget>[
+                                    for (var i = 0; i < _tabs.length; i++)
+                                      _TabButton(
+                                        key: ValueKey<String>('tab-$i'),
+                                        icon: _tabs[i].icon,
+                                        activeIcon: _tabs[i].activeIcon,
+                                        label: _tabs[i].label,
+                                        selected:
+                                            navigationShell.currentIndex == i,
+                                        onTap: () => _onTap(i),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -211,13 +214,35 @@ class _AppShellState extends ConsumerState<AppShell> {
             ),
           ),
         ),
-      ),
+        if (overlayOpen)
+          Positioned.fill(
+            child: UsageIslandOverlay(
+              key: const ValueKey<String>('usage-island-overlay-host'),
+              daySummary: daySummary,
+              monthSummary: monthSummary,
+              tab: _tab,
+              monthRangeLabel: monthRangeLabel,
+              todayLabel: todayLabel,
+              onTabChanged: _onTabChanged,
+              onClose: () => _onExpandedChanged(false),
+              onRefresh: _refreshUsage,
+              onInteraction: _onIslandInteraction,
+            ),
+          ),
+      ],
     );
   }
 }
 
 class _TabButton extends StatelessWidget {
-  const _TabButton({super.key, required this.icon, required this.activeIcon, required this.label, required this.selected, required this.onTap});
+  const _TabButton({
+    super.key,
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   final IconData icon;
   final IconData activeIcon;
@@ -230,7 +255,9 @@ class _TabButton extends StatelessWidget {
     final palette = context.palette;
     final isDark = context.isDark;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 240);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
     final foreground = selected ? palette.accent : palette.onMuted;
     return Expanded(
       child: Semantics(
@@ -245,9 +272,16 @@ class _TabButton extends StatelessWidget {
             curve: Curves.easeOutCubic,
             height: 44,
             decoration: BoxDecoration(
-              color: selected ? palette.accent.withValues(alpha: isDark ? 0.20 : 0.13) : Colors.transparent,
+              color: selected
+                  ? palette.accent.withValues(alpha: isDark ? 0.20 : 0.13)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: selected ? palette.accent.withValues(alpha: 0.34) : Colors.transparent, width: 0.8),
+              border: Border.all(
+                color: selected
+                    ? palette.accent.withValues(alpha: 0.34)
+                    : Colors.transparent,
+                width: 0.8,
+              ),
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -255,7 +289,11 @@ class _TabButton extends StatelessWidget {
                 AnimatedScale(
                   duration: duration,
                   scale: selected ? 1.06 : 1.0,
-                  child: Icon(selected ? activeIcon : icon, size: 19, color: foreground),
+                  child: Icon(
+                    selected ? activeIcon : icon,
+                    size: 19,
+                    color: foreground,
+                  ),
                 ),
                 const SizedBox(height: 1),
                 AnimatedDefaultTextStyle(
@@ -267,7 +305,11 @@ class _TabButton extends StatelessWidget {
                     height: 1.2,
                     letterSpacing: 0.1,
                   ),
-                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
             ),
