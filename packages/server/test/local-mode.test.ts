@@ -7,7 +7,7 @@ import type { ServerContext } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import type { ServerConfig } from '../src/config.js';
 import { isAllowedLocalOrigin, isLoopbackAddress, isLoopbackHostname } from '../src/local-pair.js';
-import type { LocalPairInfo } from '../src/routes.js';
+import type { LocalLanController, LocalPairInfo } from '../src/routes.js';
 
 const ADMIN_KEY = 'test-admin-key-local-mode';
 const dirs: string[] = [];
@@ -19,7 +19,7 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function context(localPair?: () => LocalPairInfo | null, webRoot?: string | null): ServerContext {
+function context(localPair?: () => LocalPairInfo | null, webRoot?: string | null, localLan?: LocalLanController): ServerContext {
   const dir = tempDir('token-pulse-local-');
   const config: ServerConfig = {
     port: 0,
@@ -35,6 +35,7 @@ function context(localPair?: () => LocalPairInfo | null, webRoot?: string | null
   const ctx = createServerContext(config, {
     startHeartbeat: false,
     ...(localPair ? { localPair } : {}),
+    ...(localLan ? { localLan } : {}),
   });
   contexts.push(ctx);
   return ctx;
@@ -81,7 +82,7 @@ describe('GET /api/v1/local/pair', () => {
     const res = await ctx.app.request('http://localhost/api/v1/local/pair', {}, conn('127.0.0.1'));
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.json()).toEqual({ ok: true, mode: 'local', ...info });
+    expect(await res.json()).toEqual({ ok: true, mode: 'local', ...info, lan_enabled: false, lan_urls: [] });
   });
 
   it('rejects non-loopback clients', async () => {
@@ -113,6 +114,81 @@ describe('GET /api/v1/local/pair', () => {
     const notReady = await context(() => null).app.request('http://localhost/api/v1/local/pair', {}, conn('127.0.0.1'));
     expect(notReady.status).toBe(404);
     const off = await context(undefined).app.request('http://localhost/api/v1/local/pair', {}, conn('127.0.0.1'));
+    expect(off.status).toBe(404);
+  });
+});
+
+describe('POST /api/v1/local/lan', () => {
+  const info: LocalPairInfo = {
+    server_url: 'http://127.0.0.1:8787',
+    read_token: 'tp_rd_local_test',
+    device_name: 'Test Device',
+  };
+
+  it('toggles LAN access from loopback and returns the new state', async () => {
+    const calls: boolean[] = [];
+    let enabled = false;
+    const lan: LocalLanController = {
+      async setEnabled(next) {
+        calls.push(next);
+        enabled = next;
+        return { enabled, urls: enabled ? ['http://192.168.1.20:8787'] : [] };
+      },
+    };
+    const ctx = context(() => ({ ...info, lan_enabled: enabled, lan_urls: enabled ? ['http://192.168.1.20:8787'] : [] }), undefined, lan);
+    const res = await ctx.app.request(
+      'http://localhost/api/v1/local/lan',
+      { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8787' }, body: JSON.stringify({ enabled: true }) },
+      conn('127.0.0.1'),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(calls).toEqual([true]);
+    expect(await res.json()).toEqual({
+      ok: true,
+      mode: 'local',
+      lan_enabled: true,
+      lan_urls: ['http://192.168.1.20:8787'],
+      server_url: info.server_url,
+      read_token: info.read_token,
+      device_name: info.device_name,
+    });
+    const off = await ctx.app.request(
+      'http://localhost/api/v1/local/lan',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) },
+      conn('127.0.0.1'),
+    );
+    expect(off.status).toBe(200);
+    expect(calls).toEqual([true, false]);
+    expect((await off.json()) as { lan_enabled: boolean; lan_urls: string[] }).toMatchObject({ lan_enabled: false, lan_urls: [] });
+  });
+
+  it('rejects non-loopback clients, remote origins and invalid bodies', async () => {
+    const lan: LocalLanController = { async setEnabled(next) { return { enabled: next, urls: [] }; } };
+    const ctx = context(() => info, undefined, lan);
+    const remote = await ctx.app.request(
+      'http://localhost/api/v1/local/lan',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) },
+      conn('192.168.1.30'),
+    );
+    expect(remote.status).toBe(403);
+    const origin = await ctx.app.request(
+      'http://localhost/api/v1/local/lan',
+      { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://192.168.1.30:8787' }, body: JSON.stringify({ enabled: true }) },
+      conn('127.0.0.1'),
+    );
+    expect(origin.status).toBe(403);
+    const bad = await ctx.app.request(
+      'http://localhost/api/v1/local/lan',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: 'yes' }) },
+      conn('127.0.0.1'),
+    );
+    expect(bad.status).toBe(400);
+    const off = await context(() => info).app.request(
+      'http://localhost/api/v1/local/lan',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) },
+      conn('127.0.0.1'),
+    );
     expect(off.status).toBe(404);
   });
 });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BaseAdapter, toIsoTimestamp } from './base.js';
 import { resolveScanTargets, statStamp, str, walkFiles } from './fsutil.js';
-import { decodeGenMetadata, findGenerationIdx } from './protobuf.js';
+import { decodeGenMetadata, decodeProto, parseStepMetadata } from './protobuf.js';
 import type {
   AdapterBinding,
   DetectContext,
@@ -70,7 +70,7 @@ function tableColumns(db: DatabaseSync, table: string): Set<string> {
 
 export class AntigravityAdapter extends BaseAdapter {
   override readonly baseAdapter = 'antigravity';
-  override readonly parserVersion = 2;
+  override readonly parserVersion = 3;
 
   constructor(binding: AdapterBinding) {
     super(binding);
@@ -124,14 +124,21 @@ export class AntigravityAdapter extends BaseAdapter {
       // or re-created DB does not inherit a stale high-water mark.
       const kvKey = `${LAST_IDX_PREFIX}:${ctx.fileKey}:${ctx.file.inode}:${this.parserVersion}`;
       const savedRaw = ctx.kv.get(kvKey);
-      const lastIdx = savedRaw !== null && Number.isFinite(Number(savedRaw)) ? Number(savedRaw) : 0;
+      // Generation indices start at 0; -1 means nothing has been scanned yet.
+      const lastIdx = savedRaw !== null && Number.isFinite(Number(savedRaw)) ? Number(savedRaw) : -1;
       const genCols = tableColumns(db, 'gen_metadata');
       const tsColumn = ['timestamp', 'created_at', 'ts', 'create_time', 'time'].find((c) => genCols.has(c));
-      const genStmt = tsColumn
-        ? db.prepare(`SELECT data, ${tsColumn} AS ts FROM gen_metadata WHERE idx = ?`)
-        : db.prepare('SELECT data FROM gen_metadata WHERE idx = ?');
+      // One row per real model generation. `idx` is the generation index; newer
+      // rows are appended in order, so it doubles as the incremental cursor.
+      const genRows = (tsColumn
+        ? db.prepare(`SELECT idx, data, ${tsColumn} AS ts FROM gen_metadata WHERE idx > ? ORDER BY idx ASC`).all(lastIdx)
+        : db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx ASC').all(lastIdx)) as Array<Record<string, unknown>>;
+      // Every step_type=15 row is a model generation step (status 3/5/6/7 all
+      // consumed tokens). Field 20.3 links it to gen_metadata.idx; a few
+      // cancelled steps omit that link and are matched via trajectory_id +
+      // last_step_index from the generation metadata.
       const stepRows = db
-        .prepare('SELECT idx, metadata FROM steps WHERE step_type = 15 AND status = 3 ORDER BY idx ASC')
+        .prepare('SELECT idx, metadata FROM steps WHERE step_type = 15 ORDER BY idx ASC')
         .all() as Array<Record<string, unknown>>;
 
       const uuid = path.basename(ctx.file.path).replace(/\.db$/i, '');
@@ -139,22 +146,46 @@ export class AntigravityAdapter extends BaseAdapter {
       let maxIdx = lastIdx;
       let degraded = false;
       let parseErrors = 0;
+      interface StepInfo {
+        idx: number;
+        timestampMs: number | null;
+        trajectoryId: string | null;
+        stepIndex: number | null;
+        generationIdx: number | null;
+      }
+      const steps: StepInfo[] = [];
       for (const row of stepRows) {
-        const stepIdx = Number(row.idx);
         const metadata = readBlob(row.metadata);
         if (!metadata) {
           degraded = true;
           continue;
         }
-        const genIdx = findGenerationIdx(metadata);
-        if (genIdx === null) {
+        const parsed = parseStepMetadata(metadata);
+        if (!parsed) {
           degraded = true;
           continue;
         }
-        if (genIdx <= lastIdx) continue;
-        if (genIdx > maxIdx) maxIdx = genIdx;
-        const genRow = genStmt.get(genIdx) as Record<string, unknown> | undefined;
-        if (!genRow) {
+        steps.push({ idx: Number(row.idx), ...parsed });
+      }
+      const stepByGen = new Map<number, StepInfo>();
+      const stepByTrajectoryIndex = new Map<string, StepInfo>();
+      const stepsByTrajectory = new Map<string, StepInfo[]>();
+      for (const step of steps) {
+        if (step.generationIdx !== null && !stepByGen.has(step.generationIdx)) stepByGen.set(step.generationIdx, step);
+        if (step.trajectoryId && step.stepIndex !== null) {
+          stepByTrajectoryIndex.set(`${step.trajectoryId}:${step.stepIndex}`, step);
+        }
+        if (step.trajectoryId) {
+          const list = stepsByTrajectory.get(step.trajectoryId);
+          if (list) list.push(step);
+          else stepsByTrajectory.set(step.trajectoryId, [step]);
+        }
+      }
+      for (const list of stepsByTrajectory.values()) list.sort((a, b) => (a.stepIndex ?? a.idx) - (b.stepIndex ?? b.idx));
+
+      for (const genRow of genRows) {
+        const genIdx = Number(genRow.idx);
+        if (!Number.isFinite(genIdx)) {
           degraded = true;
           continue;
         }
@@ -163,22 +194,43 @@ export class AntigravityAdapter extends BaseAdapter {
           degraded = true;
           continue;
         }
-        const decoded = decodeGenMetadata(data);
-        if (!decoded.usage) {
+        if (!decodeProto(data)) {
           degraded = true;
           continue;
         }
+        const decoded = decodeGenMetadata(data);
+        // Rows without usage are normal (cancelled/empty generations); leave the
+        // cursor before them so a still-streaming generation can be retried.
+        if (!decoded.usage) continue;
         const u = decoded.usage;
         const output =
           u.visibleOutput !== undefined ? u.visibleOutput + u.reasoning : (u.billedOutput ?? 0);
         if (u.input + output + u.cacheRead + u.cacheWrite <= 0) continue;
-        const timestamp = toIsoTimestamp(genRow.ts) ?? toIsoTimestamp(ctx.file.mtimeMs);
+        let step = stepByGen.get(genIdx);
+        if (!step && decoded.trajectoryId && decoded.lastStepIndex !== null) {
+          const candidate = stepByTrajectoryIndex.get(`${decoded.trajectoryId}:${decoded.lastStepIndex + 1}`);
+          if (candidate && (candidate.generationIdx === null || candidate.generationIdx === genIdx)) step = candidate;
+        }
+        let timestampMs = step?.timestampMs ?? null;
+        if (timestampMs === null && decoded.trajectoryId && decoded.lastStepIndex !== null) {
+          const list = stepsByTrajectory.get(decoded.trajectoryId) ?? [];
+          let best: StepInfo | null = null;
+          for (const candidate of list) {
+            if (candidate.timestampMs === null) continue;
+            const at = candidate.stepIndex ?? candidate.idx;
+            if (at <= decoded.lastStepIndex + 1) best = candidate;
+            else break;
+          }
+          if (best) timestampMs = best.timestampMs;
+        }
+        if (timestampMs === null && tsColumn) timestampMs = typeof genRow.ts === 'number' ? genRow.ts : null;
+        const timestamp = toIsoTimestamp(timestampMs ?? ctx.file.mtimeMs);
         if (!timestamp) {
           parseErrors += 1;
           continue;
         }
         const record: RawUsageRecord = {
-          source_key: `${uuid}:${Number.isFinite(stepIdx) ? stepIdx : 0}:${genIdx}`,
+          source_key: `${uuid}:${genIdx}`,
           timestamp_utc: timestamp,
           model_raw: decoded.model || 'antigravity-unknown',
           harness_version: 'unknown',
@@ -193,6 +245,7 @@ export class AntigravityAdapter extends BaseAdapter {
           model_prefix: decoded.model || undefined,
         };
         records.push(record);
+        if (genIdx > maxIdx) maxIdx = genIdx;
       }
       const result: ScanResult = {
         records,

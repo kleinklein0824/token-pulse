@@ -51,6 +51,7 @@ const tokenInt = z.number().int().min(0).max(MAX_TOKEN_COUNT);
 const UsageEventObjectSchema = z
   .object({
     event_id: z.string().regex(HEX64_RE, 'event_id must be lowercase sha256 hex'),
+    source_key_hash: z.string().regex(HEX64_RE, 'source_key_hash must be lowercase sha256 hex').optional(),
     device_id: z.string().regex(HEX64_RE, 'device_id must be lowercase sha256 hex'),
     device_name: z.string().trim().min(1).max(128),
     timestamp_utc: z

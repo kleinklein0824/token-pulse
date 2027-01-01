@@ -967,7 +967,7 @@ describe('antigravity adapter (experimental)', () => {
     expect(e.timestamp_utc).toBe('2026-01-15T11:59:00.000Z');
     expect(e.session_hash).toBe(saltedSha256(ctx.config.salt, 'session:' + info.uuid));
     expect(e.project_hash).toBe(saltedSha256(ctx.config.salt, 'project:unknown'));
-    expect(e.event_id).toBe(computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:1:5`));
+    expect(e.event_id).toBe(computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:5`));
     expect(e.harness_version).toBe('unknown');
   });
 
@@ -1003,8 +1003,31 @@ describe('antigravity adapter (experimental)', () => {
     expect(e.cache_read_tokens).toBe(449452);
     expect(e.cache_write_tokens).toBe(0);
     expect(e.total_tokens).toBe(454788);
-    expect(e.event_id).toBe(computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:1:5`));
+    expect(e.event_id).toBe(computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:0`));
+    expect(e.timestamp_utc).toBe('2026-01-15T11:59:00.000Z');
     expect(events.some((x) => /trajectory_source|cascade_id|model_enum|last_step_index/.test(String(x.raw_model)))).toBe(false);
+  });
+
+  it('counts cancelled generation steps and links them via trajectory + last_step_index', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const info = fx.buildAntigravityCancelledDb(ctx.home, FIXED_NOW);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'antigravity' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(2);
+    const events = outboxPayloads(ctx.paths.statePath).sort((a, b) => String(a.timestamp_utc).localeCompare(String(b.timestamp_utc)));
+    expect(events).toHaveLength(2);
+    expect(events.map((e) => e.event_id)).toEqual([
+      computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:5`),
+      computeEventId(ctx.config.device_id, 'antigravity', `${info.uuid}:6`),
+    ]);
+    expect(events[0]!.timestamp_utc).toBe('2026-01-15T11:58:00.000Z');
+    expect(events[1]!.timestamp_utc).toBe('2026-01-15T11:59:30.000Z');
+    for (const e of events) {
+      expect(e.total_tokens).toBe(160);
+      expect(e.output_tokens).toBe(20);
+      expect(e.reasoning_tokens).toBe(4);
+    }
   });
 });
 

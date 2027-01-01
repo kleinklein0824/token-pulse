@@ -41,6 +41,17 @@ class ApiClient {
     return _send(method: 'PUT', baseUrl: baseUrl, token: token, path: path, query: query, headers: headers, body: body);
   }
 
+  Future<Map<String, dynamic>> postJson({
+    required String baseUrl,
+    required String token,
+    required String path,
+    required Map<String, dynamic> body,
+    Map<String, dynamic>? query,
+    Map<String, String>? headers,
+  }) {
+    return _send(method: 'POST', baseUrl: baseUrl, token: token, path: path, query: query, headers: headers, body: body);
+  }
+
   Future<Map<String, dynamic>> _send({
     required String method,
     required String baseUrl,
@@ -61,6 +72,8 @@ class ApiClient {
       data: body,
       headers: <String, dynamic>{
         'Accept': 'application/json',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Pragma': 'no-cache',
         if (token.isNotEmpty) 'Authorization': 'Bearer $token',
         ...?headers,
         if (body != null) 'Content-Type': 'application/json',

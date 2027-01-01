@@ -13,6 +13,15 @@
 - 宝塔面板逐步部署指南：[`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)
 - GitHub 仓库：[`kleinklein0824/token-pulse`](https://github.com/kleinklein0824/token-pulse)（`main` 分支）
 
+## v0.3.2 更新亮点
+
+- **局域网模式**：没有云服务器时，电脑本机模式可开启局域网访问，同一 Wi‑Fi 下的手机 IPA 直接读取电脑数据；设置页提供开关、地址展示、一键复制配对信息与手机端手动连接。
+- **统计更精准**：修复 Antigravity `gen_metadata` / `StepUsage` 解析与去重（`parserVersion=3`）；新增 `source_key_hash` 逻辑去重、云端历史重复数据修复脚本与 `local resync-cloud` 重传工具。
+- **同步与展示**：API 响应 `Cache-Control: no-store` 防止看板缓存旧数字，手机端请求加 no-cache，混合同步透传逻辑事件 hash。
+- **发布自动化**：推送 `v*` 标签后由 GitHub Actions 自动构建并上传 Windows 安装包 / 免安装包、无签名 IPA 与宝塔部署包。
+
+> 完整升级说明、历史重复计数清理步骤与已知边界见 [v0.3.2 Release Notes](.github/release-notes/v0.3.2.md)。
+
 ## 界面预览
 
 > 以下截图统一使用内置主题 **霓虹黑曜（Obsidian Neon）** + 琉璃光效 **流光溢彩**：黑曜石底 + 荧光粉强调色与无框柔光。主题与光效可在 App 设置页随时切换。
@@ -42,16 +51,22 @@
     <td align="center"><sub>手机宽度视口：灵动岛、指标卡与底栏自适应</sub></td>
     <td align="center"><sub>手机宽度视口：用量蒙版与柔光扩散</sub></td>
   </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/lan-mode.png" alt="本机模式设置页：局域网访问开关、示例局域网地址与手机手动连接" width="100%" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>局域网模式（示意图，地址与 Token 均为示例）：电脑端开启访问并展示局域网地址，手机端手动填写同一 Wi‑Fi 下的地址与 Read Token</sub></td>
+  </tr>
 </table>
 
 ## 下载安装（Windows 桌面版）
 
-[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.1) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
+[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.2) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
 
 | 下载文件 | 适用场景 | 使用方式 |
 | --- | --- | --- |
-| `TokenPulse-v0.3.1-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
-| `TokenPulse-v0.3.1-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
+| `TokenPulse-v0.3.2-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
+| `TokenPulse-v0.3.2-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
 
 **安装后直接使用本机模式**：
 
@@ -234,18 +249,29 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 #   --web-dir <dir>      指定 Flutter Web 构建产物目录
 #   --no-open            不自动打开浏览器
 #   --no-web             只提供 API，不托管 Web 看板
+#   --lan                允许同一 Wi‑Fi 下的手机 IPA 直连（监听 0.0.0.0；默认仅 127.0.0.1）
+#   --no-lan             本次启动强制仅本机可访问（覆盖 local.json 中已开启的局域网访问）
 #   --once --json        只扫描并同步一轮后退出（脚本/排障用）
 #   --cloud-url <url> --cloud-token <tp_dev_...>
 #                        启用混合同步：本机仍是主库，事件/心跳/目录变更异步镜像到云端
 #   --no-cloud-sync      本次启动强制纯本机，不向任何远端发送数据
 ```
 
-- 只监听 `127.0.0.1`；数据、Token、SQLite 位于 `~/.token-pulse/local/`（可用 `TOKEN_PULSE_HOME` 或 `--config <目录>` 隔离，与云端模式 `~/.token-pulse/` 互不影响）。
+- 默认只监听 `127.0.0.1`；数据、Token、SQLite 位于 `~/.token-pulse/local/`（可用 `TOKEN_PULSE_HOME` 或 `--config <目录>` 隔离，与云端模式 `~/.token-pulse/` 互不影响）。
 - 首次启动自动生成并保存设备标识与本机只读/设备 Token 到 `local.json`（权限 0600），重启复用。
 - 自动托管 Flutter Web 构建产物（默认探测 `apps/ios_flutter/build/web`，先执行 `flutter build web --release`），打开 `http://127.0.0.1:8787` 即为看板；找不到产物时只提供 API，可用 `--web-dir` 指定。
 - 本机配对接口 `GET /api/v1/local/pair` 仅对环回来源且 `Origin` 缺失或为本机页面时返回地址与只读 Token，其它来源一律 403。
 - 扫描、去重、脱敏、厂商推断与定价口径与云端模式一致，仍不调用任何厂商接口。
 - **Windows 安装版 / 免安装版**：已内置 `local-backend`（Node 运行时 + 编译产物 + 依赖），启动 App 即自动拉起本机后端，无需安装 Node / pnpm 或执行 `pnpm local`；在设置页本机模式点「自动发现本机服务」即可使用，详见上文「下载安装（Windows 桌面版）」。
+
+### 局域网模式（无云服务器，手机 IPA 直连电脑）
+
+没有云服务器、只用电脑本机模式时，可以让手机 IPA 与电脑连接同一 Wi‑Fi，直接读取电脑上的本机服务：
+
+- **电脑端开启**：在设置页「本机模式 → 局域网访问」打开开关（或在命令行启动时加 `--lan`）。开启后本机服务监听 `0.0.0.0`，设置页会列出电脑的局域网地址（优先显示以太网 / Wi‑Fi 等物理网卡，自动把 WSL、Hyper-V、VMware 等虚拟网卡排在后面），并可一键复制「服务器地址 + Read Token」。开关状态写入 `local.json`，下次启动保持；`--no-lan` 可临时关闭。
+- **手机端连接**：打开 IPA → 设置 → 数据来源选「本机模式」→ 在「手动填写（手机连接电脑）」填入电脑设置页显示的服务器地址（例如 `http://192.168.1.20:8787`）与 Read Token，点击「保存并连接」。手机与电脑必须在同一 Wi‑Fi，且电脑防火墙允许 Node 接受入站连接（首次开启时 Windows/macOS 可能弹窗询问，请选择允许）。
+- **安全边界**：默认关闭且只监听 `127.0.0.1`；局域网开启后只暴露 Read Token 只读接口，`/api/v1/local/pair` 与 `/api/v1/local/lan` 仍只接受电脑本机回环来源与本机页面 Origin，局域网内其他设备无法读取配对信息或切换开关。外出或跨网络查看请使用混合同步 / 云端模式。
+- **排障**：若列表同时出现多个地址（虚拟网卡），优先尝试物理网卡地址（以太网 / WLAN / Wi‑Fi）；若手机打不开，检查两台设备是否在同一网段、路由器是否开启 AP 隔离、Windows 防火墙是否允许 Node。
 
 ### 混合同步（本机为主库，云端可选）
 
@@ -263,7 +289,7 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 
 - **本机模式**：`token-pulse local` 运行时点击「自动发现本机服务」自动配对校验；Windows 安装版 / 免安装版启动时会自动拉起内置本机后端，只需在设置页点「自动发现本机服务」。桌面端与 Web 开发模式（`http://localhost:5273`，配合 `pnpm run local:helper` / `pnpm run dev:web`）还提供「一键拉起本机服务」按钮，自动拉起并守护本机后端，已配置云端设备 Token 时还会自动启动采集 daemon。
 - **云端模式**：填写云端地址与 Read Token。
-- 纯本机模式下数据仅在当前电脑可看，iPhone 无法直接读取电脑日志；需要手机远程查看请使用混合同步到已部署的云端，或按下一节部署云端联动。
+- 纯本机模式下，同一 Wi‑Fi 内的手机 IPA 可通过上文「局域网模式」直连电脑；外出或跨网络查看请使用混合同步到已部署的云端，或按下一节部署云端联动。
 
 ## 云端联动部署：Server ↔ Collector ↔ 看板 全链路
 
@@ -293,16 +319,16 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 1. **云服务器**：安装宝塔面板，并在软件商店安装 **Docker 管理器** 与 **Compose 插件**，确认 `docker compose version` 可用（首次构建拉取 `node:22-bookworm-slim` 并编译 `better-sqlite3`，约 3–10 分钟）。
 2. **域名与 HTTPS**：域名（示例 `pulse.example.com`）添加 A 记录指向服务器公网 IP；iOS ATS 与浏览器 SSE 都要求 HTTPS。
 3. **安全组 / 防火墙**：只放行 `80`、`443`；**不要**放行 `8787`。
-4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.1.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.1.zip`。解压后是 `token-pulse-server/` 目录。
+4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.2.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.2.zip`。解压后是 `token-pulse-server/` 目录。
 5. **各台电脑**：安装 Node.js 22 与 pnpm，并已在仓库根目录执行 `pnpm install` 与 `pnpm build`。看板端安装 iOS 无签名 IPA（自行重签）或 Windows 桌面版；Web 端可本地调试或 `flutter build web --release` 托管。
 
 ### 3. 第一步：部署云端 Server（宝塔）
 
-把 `tokenpulse-server-baota-v0.3.1.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
+把 `tokenpulse-server-baota-v0.3.2.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
 
 ```bash
 cd /www/wwwroot
-unzip tokenpulse-server-baota-v0.3.1.zip      # 得到 /www/wwwroot/token-pulse-server/
+unzip tokenpulse-server-baota-v0.3.2.zip      # 得到 /www/wwwroot/token-pulse-server/
 cd token-pulse-server
 bash deploy.sh                                # 首次生成 .env、构建镜像并启动容器
 ```
@@ -328,7 +354,7 @@ bash deploy.sh                                # 首次生成 .env、构建镜像
 cd /www/wwwroot/token-pulse-server
 docker compose ps
 curl -s http://127.0.0.1:8787/health
-# 期望：{"ok":true,"name":"token-pulse","version":"0.3.1","time":"..."}
+# 期望：{"ok":true,"name":"token-pulse","version":"0.3.2","time":"..."}
 docker compose logs --tail=80 token-pulse-server
 ```
 
@@ -439,7 +465,7 @@ curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1
 
 | # | 检查 | 命令 / 位置 | 通过标准 |
 | --- | --- | --- | --- |
-| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.1",...}` |
+| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.2",...}` |
 | 2 | HTTPS 与反代 | 任意机器 `curl -s https://pulse.example.com/health` | 返回同上 JSON（不是 502/504） |
 | 3 | Read Token 有效 | `curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices` | `200`（401 = Token 错/被吊销；403 = 误用了 device Token） |
 | 4 | SSE 不断流 | `curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"` | 立即输出 `retry: 5000` 与 `event: hello` 并保持连接 |
@@ -587,8 +613,9 @@ journalctl -u token-pulse-collector -f
 ## GitHub Actions 与版本发布
 
 - **无签名 IPA**：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)，推送到 `main` 且改动 `apps/ios_flutter/**` 时自动运行，或在 Actions 页手动触发；产物为 Actions Artifacts 中的 `TokenPulse-unsigned-ipa`（保留 30 天）。这是未签名 IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号 7 天有效），或用自有证书重签。
-- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.1 && git push origin v0.3.1`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa` 与 `tokenpulse-server-baota-<tag>.zip`。**Windows 免安装 ZIP 与 Setup exe 目前由 `scripts/build_windows_bundle.py` 在 Windows 上构建后手动上传到对应 Release**（`release.yml` 尚未包含 Windows runner 任务）；Release 说明来自 `.github/release-notes/<tag>.md`。
-- **当前版本**：`v0.3.1`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.1`，Flutter 应用 `pubspec.yaml` 为 `1.3.0+4`），说明见 `.github/release-notes/v0.3.1.md`。
+- **IPA 不内置云端预设**：App 默认 `baseUrl` / `readToken` 为空，工作流不注入任何 `--dart-define` 或 Secrets，打包后还会扫描 `Runner.app` 确认不含 `tp_rd_` / `tp_dev_` Token 或云端环境变量。你在手机上已经填好的地址与 Token 保存在 iOS 本地安全存储中（升级或重装时可能被系统保留），不属于安装包；新用户首次打开需自行填写自己的服务器地址与 Read Token。
+- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.2 && git push origin v0.3.2`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
+- **当前版本**：`v0.3.2`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.2`，Flutter 应用 `pubspec.yaml` 为 `1.3.1+5`），说明见 `.github/release-notes/v0.3.2.md`。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费。
 
 ## 安全与隐私边界

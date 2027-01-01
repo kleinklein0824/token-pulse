@@ -10,6 +10,7 @@ import 'package:token_pulse/data/models/catalog.dart';
 import 'package:token_pulse/data/models/devices.dart';
 import 'package:token_pulse/data/models/harness_overview.dart';
 import 'package:token_pulse/data/models/heatmap.dart';
+import 'package:token_pulse/data/models/local_lan.dart';
 import 'package:token_pulse/data/models/model_overview.dart';
 import 'package:token_pulse/data/models/model_vendors.dart';
 import 'package:token_pulse/data/models/summary.dart';
@@ -215,6 +216,16 @@ class FakeRepository implements Repository {
   Object? heatmapYearsError;
   Object? devicesError;
   Object? catalogError;
+  LocalLanInfo localLanInfo = const LocalLanInfo(
+    serverUrl: 'http://127.0.0.1:8787',
+    readToken: 'read-local',
+    deviceName: 'Klein',
+    lanEnabled: false,
+    lanUrls: <String>[],
+  );
+  Object? localLanError;
+  Object? localLanToggleError;
+  final List<bool> lanToggleRequests = <bool>[];
 
   @override
   SnapshotCache get cache => throw UnimplementedError('FakeRepository has no cache');
@@ -352,6 +363,30 @@ class FakeRepository implements Repository {
     lastValidated = config;
     final error = validateError;
     if (error != null) throw error;
+  }
+
+  @override
+  Future<LocalLanInfo> fetchLocalLanInfo() async {
+    calls.add('localLanInfo');
+    final error = localLanError;
+    if (error != null) throw error;
+    return localLanInfo;
+  }
+
+  @override
+  Future<LocalLanInfo> setLocalLanAccess({required bool enabled}) async {
+    calls.add('setLocalLanAccess');
+    lanToggleRequests.add(enabled);
+    final error = localLanToggleError;
+    if (error != null) throw error;
+    localLanInfo = LocalLanInfo(
+      serverUrl: localLanInfo.serverUrl,
+      readToken: localLanInfo.readToken,
+      deviceName: localLanInfo.deviceName,
+      lanEnabled: enabled,
+      lanUrls: enabled ? const <String>['http://192.168.1.20:8787'] : const <String>[],
+    );
+    return localLanInfo;
   }
 
   @override

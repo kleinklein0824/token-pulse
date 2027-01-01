@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli-main.js';
 import type { CliIO } from '../src/cli-main.js';
 import { resolvePaths } from '../src/config.js';
-import { LocalModeError, detectWebRoot, startLocalSession } from '../src/local.js';
+import { LocalModeError, detectWebRoot, isVirtualLanInterface, listLanUrls, startLocalSession } from '../src/local.js';
 import type { LocalSession } from '../src/local.js';
+import { startDaemon } from '../src/daemon.js';
 import { buildClaudeFixture } from './fixtures.js';
 import { cleanupTempDirs, createTempDir } from './helpers.js';
 
@@ -64,6 +65,8 @@ describe('local mode session', () => {
       server_url: session.serverUrl,
       read_token: session.readToken,
       device_name: session.deviceName,
+      lan_enabled: false,
+      lan_urls: [],
     });
 
     // Non-local browser origins are refused even from loopback.
@@ -144,8 +147,101 @@ describe('local mode session', () => {
       startLocalSession({ paths, port: first.port, webDir: null, env, cwd: home, homeDir: home }),
     ).rejects.toMatchObject({ name: 'LocalModeError', code: 'port_in_use' });
   }, 30000);
+
+it('toggles LAN access at runtime, persists it and keeps pairing loopback-only', async () => {
+    const home = createTempDir('tp-local-lan-');
+    const { env, paths } = basePaths(home);
+    const session = await startLocalSession({ paths, port: 0, webDir: null, env, cwd: home, homeDir: home });
+    sessions.push(session);
+    expect(session.lanEnabled).toBe(false);
+    expect(session.lanUrls).toEqual([]);
+
+    const on = await fetch(session.serverUrl + '/api/v1/local/lan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(on.status).toBe(200);
+    expect(on.headers.get('cache-control')).toBe('no-store');
+    const onBody = (await on.json()) as { ok: boolean; lan_enabled: boolean; lan_urls: string[]; read_token: string };
+    expect(onBody.ok).toBe(true);
+    expect(onBody.lan_enabled).toBe(true);
+    expect(onBody.lan_urls).toEqual(listLanUrls(session.port));
+    expect(onBody.read_token).toBe(session.readToken);
+    expect(session.lanEnabled).toBe(true);
+    expect(session.lanUrls).toEqual(listLanUrls(session.port));
+
+    const stored = JSON.parse(readFileSync(session.localPaths.configPath, 'utf8')) as Record<string, unknown>;
+    expect(stored.lan_enabled).toBe(true);
+
+    // Loopback still works while LAN is on, and the read-token API answers from the LAN address.
+    const pair = (await (await fetch(session.serverUrl + '/api/v1/local/pair')).json()) as Record<string, unknown>;
+    expect(pair.lan_enabled).toBe(true);
+    expect(pair.lan_urls).toEqual(listLanUrls(session.port));
+    if (session.lanUrls.length > 0) {
+      const lanBase = session.lanUrls[0] as string;
+      const summary = await fetch(lanBase + '/api/v1/devices', { headers: { Authorization: 'Bearer ' + session.readToken } });
+      expect(summary.status).toBe(200);
+      // A phone/LAN client can read data but can never read pairing secrets or switch LAN mode.
+      const lanPair = await fetch(lanBase + '/api/v1/local/pair');
+      expect(lanPair.status).toBe(403);
+      const lanToggle = await fetch(lanBase + '/api/v1/local/lan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(lanToggle.status).toBe(403);
+    }
+
+    const off = await fetch(session.serverUrl + '/api/v1/local/lan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(off.status).toBe(200);
+    expect((await off.json()) as Record<string, unknown>).toMatchObject({ lan_enabled: false, lan_urls: [] });
+    expect(session.lanEnabled).toBe(false);
+    if (session.lanUrls.length === 0) {
+      const probe = await fetch(session.serverUrl + '/api/v1/devices', { headers: { Authorization: 'Bearer ' + session.readToken } });
+      expect(probe.status).toBe(200);
+    }
+  }, 30000);
+
+  it('honours --lan/--no-lan and persists the choice across restarts', async () => {
+    const home = createTempDir('tp-local-lan-flag-');
+    const { env, paths } = basePaths(home);
+    const first = await startLocalSession({ paths, port: 0, webDir: null, env, cwd: home, homeDir: home, lanEnabled: true });
+    sessions.push(first);
+    expect(first.lanEnabled).toBe(true);
+    await first.close();
+    sessions.pop();
+
+    // A restart without --lan/--no-lan keeps the persisted LAN choice.
+    const second = await startLocalSession({ paths, port: 0, webDir: null, env, cwd: home, homeDir: home });
+    sessions.push(second);
+    expect(second.lanEnabled).toBe(true);
+    await second.close();
+    sessions.pop();
+
+    const third = await startLocalSession({ paths, port: 0, webDir: null, env, cwd: home, homeDir: home, lanEnabled: false });
+    sessions.push(third);
+    expect(third.lanEnabled).toBe(false);
+    const stored = JSON.parse(readFileSync(third.localPaths.configPath, 'utf8')) as Record<string, unknown>;
+    expect(stored.lan_enabled).toBe(false);
+  }, 30000);
 });
 
+it('ranks physical LAN adapters before virtual ones', () => {
+  expect(isVirtualLanInterface('vEthernet (WSL)')).toBe(true);
+  expect(isVirtualLanInterface('VMware Network Adapter VMnet8')).toBe(true);
+  expect(isVirtualLanInterface('Mihomo')).toBe(true);
+  expect(isVirtualLanInterface('以太网')).toBe(false);
+  expect(isVirtualLanInterface('WLAN')).toBe(false);
+  expect(isVirtualLanInterface('Wi-Fi')).toBe(false);
+  for (const url of listLanUrls(8787)) {
+    expect(url).toMatch(/^http:\/\/\d{1,3}(\.\d{1,3}){3}:8787$/);
+  }
+});
 describe('local command', () => {
   it('runs --once, keeps tokens out of output and persists events; later sessions host the dashboard', async () => {
     const home = createTempDir('tp-local-cli-');
@@ -239,6 +335,68 @@ describe('local command', () => {
     expect(code).toBe(2);
     expect(stderr).toContain('--port');
   });
+
+  it('stops a cloud daemon using the same target when local hybrid sync takes over', async () => {
+    const home = createTempDir('tp-local-hybrid-stop-');
+    const { env, paths } = basePaths(home);
+    mkdirSync(path.dirname(paths.configPath), { recursive: true });
+    writeFileSync(
+      paths.configPath,
+      JSON.stringify({
+        server_url: 'https://cloud.example',
+        device_token: 'tp_dev_shared',
+        device_id: 'a'.repeat(64),
+        salt: 'b'.repeat(64),
+        device_name: 'workstation',
+      }),
+    );
+    const stopCalls: Array<{ dataDir: string; pidPath: string }> = [];
+    const session = await startLocalSession({
+      paths,
+      port: 0,
+      webDir: null,
+      env,
+      cwd: home,
+      homeDir: home,
+      stopDaemonImpl: async (targetPaths) => {
+        stopCalls.push({ dataDir: targetPaths.dataDir, pidPath: targetPaths.pidPath });
+        return { stopped: true, pid: 12345 };
+      },
+    });
+    sessions.push(session);
+
+    expect(session.cloudSyncSource).toBe('cloud-config');
+    expect(session.cloudSync?.server_url).toBe('https://cloud.example');
+    expect(stopCalls).toEqual([{ dataDir: paths.dataDir, pidPath: paths.pidPath }]);
+    const lockPath = path.join(paths.dataDir, 'local', 'hybrid.lock');
+    expect(existsSync(lockPath)).toBe(true);
+    const blocked = await startDaemon({ paths, cliPath: path.join(home, 'missing-cli.js'), env });
+    expect(blocked).toEqual({ started: false, error: 'local_hybrid_sync' });
+    await session.close();
+    expect(existsSync(lockPath)).toBe(false);
+
+    const otherHome = createTempDir('tp-local-hybrid-other-');
+    const other = basePaths(otherHome);
+    mkdirSync(path.dirname(other.paths.configPath), { recursive: true });
+    writeFileSync(other.paths.configPath, JSON.stringify({ server_url: 'https://cloud.example', device_token: 'tp_dev_shared' }));
+    let otherStopCalls = 0;
+    const explicit = await startLocalSession({
+      paths: other.paths,
+      port: 0,
+      webDir: null,
+      env: other.env,
+      cwd: otherHome,
+      homeDir: otherHome,
+      cloudSync: { server_url: 'https://other.example', device_token: 'tp_dev_other' },
+      stopDaemonImpl: async () => {
+        otherStopCalls += 1;
+        return { stopped: false, reason: 'not_running' };
+      },
+    });
+    sessions.push(explicit);
+    expect(explicit.cloudSyncSource).toBe('explicit');
+    expect(otherStopCalls).toBe(0);
+  }, 30000);
 });
 
 describe('detectWebRoot', () => {

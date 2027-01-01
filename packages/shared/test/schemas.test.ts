@@ -46,6 +46,8 @@ function validEvent(): UsageEvent {
 describe('UsageEventSchema', () => {
   it('accepts the reference event and custom harness ids', () => {
     expect(UsageEventSchema.safeParse(validEvent()).success).toBe(true);
+    expect(UsageEventSchema.safeParse({ ...validEvent(), source_key_hash: 'e'.repeat(64) }).success).toBe(true);
+    expect(UsageEventSchema.safeParse({ ...validEvent(), source_key_hash: 'E'.repeat(64) }).success).toBe(false);
     const custom = { ...validEvent(), harness_id: 'my-company-agent' };
     expect(UsageEventSchema.safeParse(custom).success).toBe(true);
   });

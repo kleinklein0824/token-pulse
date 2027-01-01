@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { sha256Hex } from '@token-pulse/shared';
 import { loadConfig } from './config.js';
 import type { CollectorConfig, ResolvedPaths } from './config.js';
 import { Engine } from './engine.js';
@@ -39,6 +41,20 @@ export function daemonStatus(paths: ResolvedPaths): DaemonStatusInfo {
   const alive = isProcessAlive(pid);
   if (!alive) return { pid, running: false, stale_pid: true };
   return { pid, running: true };
+}
+
+/** True when a live local hybrid session is mirroring the same cloud target. */
+function localHybridBlocks(paths: ResolvedPaths, config: CollectorConfig): boolean {
+  try {
+    const lockPath = path.join(paths.dataDir, 'local', 'hybrid.lock');
+    if (!existsSync(lockPath)) return false;
+    const lock = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid?: unknown; server_url?: unknown; token_hash?: unknown };
+    const pid = typeof lock.pid === 'number' ? lock.pid : 0;
+    if (!isProcessAlive(pid)) return false;
+    return lock.server_url === config.server_url && lock.token_hash === sha256Hex(config.device_token);
+  } catch {
+    return false;
+  }
 }
 
 function sleep(ms: number): Promise<void> {
@@ -99,6 +115,13 @@ export interface StartDaemonOptions {
  */
 export async function startDaemon(opts: StartDaemonOptions): Promise<{ started: boolean; pid?: number; already_running?: boolean; running_pid?: number; error?: string }> {
   const { paths } = opts;
+  try {
+    if (localHybridBlocks(paths, loadConfig(paths, opts.env ?? process.env))) {
+      return { started: false, error: 'local_hybrid_sync' };
+    }
+  } catch {
+    /* fall through: the daemon will report configuration errors itself */
+  }
   const current = daemonStatus(paths);
   if (current.running && current.pid !== null) {
     return { started: false, already_running: true, running_pid: current.pid };
@@ -181,6 +204,14 @@ export async function runDaemonLoop(opts: RunDaemonOptions): Promise<void> {
   const { paths, config } = opts;
   const env = opts.env ?? process.env;
   mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
+  if (localHybridBlocks(paths, config)) {
+    try {
+      appendFileSync(paths.logPath, `${new Date().toISOString()} daemon refused: local_hybrid_sync\n`, { encoding: 'utf8', mode: 0o600 });
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
   writePid(paths, process.pid);
   const log = (line: string): void => {
     try {

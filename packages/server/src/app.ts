@@ -5,7 +5,7 @@ import type { ServerConfig } from './config.js';
 import type { AppDb } from './db/client.js';
 import { createDb } from './db/client.js';
 import { registerRoutes } from './routes.js';
-import type { LocalPairProvider, RouteDeps } from './routes.js';
+import type { LocalLanController, LocalPairProvider, RouteDeps } from './routes.js';
 import { SseHub } from './sse.js';
 
 export interface ServerContextOptions {
@@ -15,6 +15,8 @@ export interface ServerContextOptions {
   migrationsDir?: string;
   /** Supplies the read token for the loopback-only local pairing endpoint. */
   localPair?: LocalPairProvider;
+  /** Switches the local server's LAN binding from the loopback-only settings API. */
+  localLan?: LocalLanController;
 }
 
 export interface ServerContext {
@@ -42,6 +44,7 @@ export function createServerContext(config: ServerConfig, options: ServerContext
     hub,
     now: options.now ?? (() => new Date()),
     ...(options.localPair ? { localPair: options.localPair } : {}),
+    ...(options.localLan ? { localLan: options.localLan } : {}),
   };
   const app = createApp(deps);
   let closed = false;

@@ -4,6 +4,7 @@ import {
   UsageEventSchema,
   buildUsageEvent,
   computeEventId,
+  computeSourceKeyHash,
 } from '../src/index';
 import type { BuildUsageEventInput, VendorMapEntry } from '../src/index';
 
@@ -33,6 +34,8 @@ describe('buildUsageEvent', () => {
   it('assembles a valid canonical event from adapter output', () => {
     const event = buildUsageEvent(baseInput());
     expect(event.event_id).toBe(computeEventId(HASH_A, 'claude-code', 'msg_01ABC'));
+    expect(event.source_key_hash).toBe(computeSourceKeyHash('msg_01ABC'));
+    expect(event.source_key_hash).toMatch(/^[a-f0-9]{64}$/);
     expect(event.timestamp_utc).toBe('2026-12-31T08:00:00.000Z');
     expect(event.canonical_model).toBe('claude-sonnet-4');
     expect(event.model_family).toBe('claude-4');

@@ -131,7 +131,7 @@ describe('outbox sync', () => {
       expect(batch.events.length).toBeLessThanOrEqual(2);
       for (const event of batch.events) {
         const parsed = UsageEventSchema.parse(event);
-        expect(Object.keys(parsed)).toHaveLength(23);
+        expect(Object.keys(parsed)).toHaveLength(24);
         expect(parsed.device_id).toBe(ctx.config.device_id);
         expect(parsed.device_name).toBe(ctx.config.device_name);
         seen.push(parsed.event_id);

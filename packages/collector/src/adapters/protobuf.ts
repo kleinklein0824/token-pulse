@@ -74,17 +74,63 @@ function nestedMessages(fields: ProtoField[], maxDepth: number, depth = 0): Prot
   return out;
 }
 
-/** Locate the generation index from `steps.metadata` (nested message field 3). */
-export function findGenerationIdx(metadata: Buffer): number | null {
+export interface ProtoStepMetadata {
+  timestampMs: number | null;
+  trajectoryId: string | null;
+  stepIndex: number | null;
+  generationIdx: number | null;
+}
+
+function epochMessageMs(fields: ProtoField[] | null): number | null {
+  if (!fields) return null;
+  const seconds = fields.find((f) => f.field === 1 && f.wire === 0);
+  if (!seconds || seconds.varint === undefined) return null;
+  const nanos = fields.find((f) => f.field === 2 && f.wire === 0);
+  const sec = toSafeNumber(seconds.varint);
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  const ns = nanos && nanos.varint !== undefined ? toSafeNumber(nanos.varint) : 0;
+  return sec * 1000 + Math.floor(ns / 1_000_000);
+}
+
+/**
+ * Decode the fields of `steps.metadata` that tie a step to its generation.
+ *
+ * Real Antigravity builds keep the step timing in top-level field 1 and the
+ * trajectory/step/generation identity in top-level field 20:
+ *   20.1 trajectory_id (string), 20.2 step index, 20.3 generation index.
+ * Older readers recursively picked any nested field 3 varint, which is usually
+ * a token counter, not a generation index.
+ */
+export function parseStepMetadata(metadata: Buffer): ProtoStepMetadata | null {
   const top = decodeProto(metadata);
   if (!top) return null;
-  for (const nested of nestedMessages(top, 2)) {
-    const hit = nested.find((f) => f.field === 3 && f.wire === 0);
-    if (hit && hit.varint !== undefined) return toSafeNumber(hit.varint);
+  const timeField = top.find((f) => f.field === 1 && f.wire === 2 && f.bytes && f.bytes.length > 0)
+    ?? top.find((f) => f.field === 6 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  const timestampMs = timeField?.bytes ? epochMessageMs(decodeProto(timeField.bytes)) : null;
+  const identity = top.find((f) => f.field === 20 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  let trajectoryId: string | null = null;
+  let stepIndex: number | null = null;
+  let generationIdx: number | null = null;
+  if (identity?.bytes) {
+    const sub = decodeProto(identity.bytes);
+    if (sub) {
+      const traj = sub.find((f) => f.field === 1 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+      if (traj?.bytes) {
+        const text = traj.bytes.toString('utf8');
+        if (/^[\x20-\x7e]+$/.test(text)) trajectoryId = text;
+      }
+      const step = sub.find((f) => f.field === 2 && f.wire === 0);
+      if (step && step.varint !== undefined) stepIndex = toSafeNumber(step.varint);
+      const gen = sub.find((f) => f.field === 3 && f.wire === 0);
+      if (gen && gen.varint !== undefined) generationIdx = toSafeNumber(gen.varint);
+    }
   }
-  const direct = top.find((f) => f.field === 3 && f.wire === 0);
-  if (direct && direct.varint !== undefined) return toSafeNumber(direct.varint);
-  return null;
+  return { timestampMs, trajectoryId, stepIndex, generationIdx };
+}
+
+/** Locate the generation index from `steps.metadata` (top-level field 20.3). */
+export function findGenerationIdx(metadata: Buffer): number | null {
+  return parseStepMetadata(metadata)?.generationIdx ?? null;
 }
 
 export interface ProtoUsage {
@@ -99,6 +145,9 @@ export interface ProtoUsage {
 export interface ProtoGenMetadata {
   usage: ProtoUsage | null;
   model: string;
+  trajectoryId: string | null;
+  lastStepIndex: number | null;
+  requestId: string | null;
 }
 
 const USAGE_TAGS = [2, 3, 4, 5, 9, 10] as const;
@@ -226,10 +275,43 @@ function extractModel(top: ProtoField[]): string {
   return '';
 }
 
-/** Best-effort extraction of StepUsage and model from `gen_metadata.data`. */
+function extractGenIdentity(top: ProtoField[]): { trajectoryId: string | null; lastStepIndex: number | null; requestId: string | null } {
+  let trajectoryId: string | null = null;
+  let lastStepIndex: number | null = null;
+  let requestId: string | null = null;
+  const generation = top.find((f) => f.field === 1 && f.wire === 2 && f.bytes && f.bytes.length > 0);
+  const outer = generation?.bytes ? decodeProto(generation.bytes) : null;
+  if (!outer) return { trajectoryId, lastStepIndex, requestId };
+  for (const entryField of outer) {
+    if (entryField.field !== 20 || entryField.wire !== 2 || !entryField.bytes) continue;
+    const entry = decodeProto(entryField.bytes);
+    if (!entry) continue;
+    const keyField = entry.find((f) => f.field === 1 && f.wire === 2 && f.bytes);
+    const valField = entry.find((f) => f.field === 2 && f.wire === 2 && f.bytes);
+    if (!keyField?.bytes || !valField?.bytes) continue;
+    const key = keyField.bytes.toString('utf8');
+    const raw = valField.bytes;
+    const text = raw.toString('utf8');
+    if (key === 'trajectory_id' && /^[\x20-\x7e]+$/.test(text)) trajectoryId = text;
+    else if (key === 'request_id' && /^[\x20-\x7e]+$/.test(text)) requestId = text;
+    else if (key === 'last_step_index') {
+      if (/^\d+$/.test(text)) lastStepIndex = Number(text);
+      else if (raw.length > 0 && raw.length <= 6) {
+        // Older builds may store the number as raw little-endian/varint bytes.
+        let value = 0n;
+        for (let i = 0; i < raw.length; i += 1) value |= BigInt(raw[i] as number) << BigInt(7 * i);
+        const n = toSafeNumber(value);
+        if (Number.isFinite(n)) lastStepIndex = n;
+      }
+    }
+  }
+  return { trajectoryId, lastStepIndex, requestId };
+}
+
+/** Best-effort extraction of StepUsage, model and identity from `gen_metadata.data`. */
 export function decodeGenMetadata(data: Buffer): ProtoGenMetadata {
   const top = decodeProto(data);
-  if (!top) return { usage: null, model: '' };
+  if (!top) return { usage: null, model: '', trajectoryId: null, lastStepIndex: null, requestId: null };
   const best = extractUsageMessage(top);
   let usage: ProtoUsage | null = null;
   if (best) {
@@ -243,5 +325,5 @@ export function decodeGenMetadata(data: Buffer): ProtoGenMetadata {
       (parsed.visibleOutput ?? 0) > 0;
     if (hasAny) usage = parsed;
   }
-  return { usage, model: extractModel(top) };
+  return { usage, model: extractModel(top), ...extractGenIdentity(top) };
 }

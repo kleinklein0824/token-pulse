@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { Worker } from 'node:worker_threads';
 import { serve } from '@hono/node-server';
 import { createServerContext } from '@token-pulse/server/app';
 import type { ServerContext } from '@token-pulse/server/app';
-import { deriveDeviceId, generateSalt } from '@token-pulse/shared';
+import { deriveDeviceId, generateSalt, sha256Hex } from '@token-pulse/shared';
 import {
   DEFAULT_BATCH_SIZE,
   DEFAULT_INTERVAL_SECONDS,
@@ -22,6 +22,7 @@ import {
 import type { CollectorConfig, ResolvedPaths } from './config.js';
 import { Engine } from './engine.js';
 import type { RoundResult } from './engine.js';
+import { stopDaemon } from './daemon.js';
 import { LocalCloudSync, cloudSyncFailure, normalizeCloudSyncConfig, resolveCloudSyncConfig } from './local-sync.js';
 import type { CloudSyncConfig, CloudSyncSource } from './local-sync.js';
 
@@ -31,6 +32,8 @@ export const LOCAL_DIR_NAME = 'local';
 export const LOCAL_DEFAULT_PORT = 8787;
 /** Local mode only ever binds the IPv4 loopback interface. */
 export const LOCAL_HOST = '127.0.0.1';
+/** Wildcard IPv4 address used only when LAN access is explicitly enabled. */
+export const LOCAL_LAN_HOST = '0.0.0.0';
 /** Local mode CORS: allow the Flutter dev server / local web UI on loopback origins. */
 export const LOCAL_CORS_ORIGIN = 'http://localhost:*,http://127.0.0.1:*';
 
@@ -50,6 +53,13 @@ interface LocalPairPayload {
   server_url: string;
   read_token: string;
   device_name: string | null;
+  lan_enabled?: boolean;
+  lan_urls?: string[];
+}
+
+export interface LocalLanState {
+  enabled: boolean;
+  urls: string[];
 }
 
 interface LocalStateFile {
@@ -67,6 +77,53 @@ interface LocalStateFile {
   updated_at: string;
   /** Explicit cloud target persisted for hybrid mode (set with --cloud-url/--cloud-token). */
   cloud_sync?: CloudSyncConfig;
+  /** Whether the local server was last left listening on the LAN interface. */
+  lan_enabled?: boolean;
+}
+
+function lanAddressRank(address: string): number {
+  if (/^192\.168\./.test(address)) return 0;
+  if (/^10\./.test(address)) return 1;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(address)) return 2;
+  return 3;
+}
+
+const VIRTUAL_INTERFACE_PATTERN = /(vethernet|hyper-v|vmware|vmnet|virtualbox|vbox|docker|wsl|loopback|tailscale|zerotier|mihomo|clash|sing-box|wintun|wireguard|^wg\d|openvpn|^tun\d|^utun|^tap\d|^br-|virbr|podman|hamachi|bluetooth|npcap|flclash)/i;
+
+/** True for virtual/tunnel adapters (WSL, Hyper-V, VMware, VPN...) a phone cannot reach directly. */
+export function isVirtualLanInterface(name: string): boolean {
+  return VIRTUAL_INTERFACE_PATTERN.test(name.trim());
+}
+
+/**
+ * LAN URLs a phone on the same network can open while LAN access is on. Only
+ * non-internal IPv4 addresses are listed, private ranges first; loopback and
+ * link-local addresses are excluded.
+ */
+export function listLanUrls(port: number): string[] {
+  const candidates = new Map<string, { virtual: boolean }>();
+  const interfaces = os.networkInterfaces();
+  for (const [name, entries] of Object.entries(interfaces)) {
+    for (const entry of entries ?? []) {
+      if (entry.internal) continue;
+      const family = String(entry.family);
+      if (family !== 'IPv4' && family !== '4') continue;
+      if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(entry.address)) continue;
+      if (entry.address.startsWith('127.') || entry.address.startsWith('169.254.')) continue;
+      const virtual = isVirtualLanInterface(name);
+      const existing = candidates.get(entry.address);
+      if (!existing || (existing.virtual && !virtual)) {
+        candidates.set(entry.address, { virtual });
+      }
+    }
+  }
+  return Array.from(candidates.entries())
+    .sort(([addressA, metaA], [addressB, metaB]) => {
+      const virtualDelta = Number(metaA.virtual) - Number(metaB.virtual);
+      if (virtualDelta !== 0) return virtualDelta;
+      return lanAddressRank(addressA) - lanAddressRank(addressB) || addressA.localeCompare(addressB);
+    })
+    .map(([address]) => `http://${address}:${port}`);
 }
 
 /**
@@ -250,6 +307,10 @@ export interface LocalSessionOptions {
   moduleDir?: string;
   /** Hybrid cloud target: undefined auto-detects, null stays purely local, object mirrors explicitly. */
   cloudSync?: Partial<CloudSyncConfig> | null;
+  /** Test hook for stopping a conflicting cloud daemon when local hybrid sync takes over. */
+  stopDaemonImpl?: typeof stopDaemon;
+  /** Listen on the LAN interface; undefined keeps the persisted choice (default loopback only). */
+  lanEnabled?: boolean;
 }
 
 export interface LocalSession {
@@ -270,6 +331,12 @@ export interface LocalSession {
   cloudSyncSource: CloudSyncSource;
   /** Internal per-process admin key for the local server (never printed or persisted). */
   adminKey: string;
+  /** True while the local server is bound to 0.0.0.0 for phones on the same network. */
+  lanEnabled: boolean;
+  /** Current LAN base URLs (empty while LAN access is off). */
+  lanUrls: string[];
+  /** Switches LAN access on or off at runtime, rebinding the same port. */
+  setLanEnabled(enabled: boolean): Promise<LocalLanState>;
   runOnce(): Promise<RoundResult>;
   close(): Promise<void>;
 }
@@ -308,13 +375,179 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
   ensureDataDir(localPaths);
   mkdirSync(localPaths.cacheDir, { recursive: true, mode: 0o700 });
 
+  const existing = readLocalState(localPaths.configPath);
+  let lanEnabled = opts.lanEnabled ?? existing?.lan_enabled === true;
+  let listenHost = lanEnabled ? LOCAL_LAN_HOST : LOCAL_HOST;
   const webRoot = detectWebRoot({ webDir: opts.webDir, env, cwd, moduleDir: opts.moduleDir });
   const adminKey = randomBytes(32).toString('hex');
   let pairInfo: LocalPairPayload | null = null;
+  let server: ReturnType<typeof serve> | null = null;
+  let closed = false;
+  let ready = false;
+  let port = 0;
+  let serverUrl = '';
+  let readToken = '';
+  let deviceName = '';
+  let state: LocalStateFile | null = null;
+  let lanToggle: Promise<unknown> = Promise.resolve();
+
+  const bindServer = async (host: string, bindPort: number): Promise<ReturnType<typeof serve>> => {
+    const srv = serve({ fetch: serverCtx.app.fetch, port: bindPort, hostname: host });
+    // Keep-alive must outlive a long first-time scan; otherwise a pooled
+    // socket can be closed by the server before the sync POST reuses it.
+    const httpServer = srv as unknown as import('node:http').Server;
+    httpServer.keepAliveTimeout = 120_000;
+    httpServer.headersTimeout = 125_000;
+    await once(srv, 'listening');
+    return srv;
+  };
+
+  const closeHttpServer = async (srv: ReturnType<typeof serve> | null): Promise<void> => {
+    if (!srv) return;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(force);
+        resolve();
+      };
+      const force = setTimeout(finish, 1500);
+      force.unref?.();
+      try {
+        srv.close(() => finish());
+      } catch {
+        finish();
+        return;
+      }
+      const handle = srv as unknown as { closeIdleConnections?: () => void; closeAllConnections?: () => void };
+      handle.closeIdleConnections?.();
+      setTimeout(() => {
+        try {
+          handle.closeAllConnections?.();
+        } catch {
+          /* ignore */
+        }
+      }, 200).unref?.();
+    });
+  };
+
+  const refreshPairInfo = (): void => {
+    pairInfo = {
+      server_url: serverUrl,
+      read_token: readToken,
+      device_name: deviceName,
+      lan_enabled: lanEnabled,
+      lan_urls: lanEnabled ? listLanUrls(port) : [],
+    };
+  };
+
+  const bindWithRetry = async (host: string, bindPort: number, attempts = 20): Promise<ReturnType<typeof serve>> => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        return await bindServer(host, bindPort);
+      } catch (error) {
+        lastError = error;
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (code !== 'EADDRINUSE' && code !== 'EACCES') break;
+        await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  };
+
+  /**
+   * Stops accepting new connections on the old binding without killing the
+   * in-flight request that is switching LAN mode (its response still has to be
+   * written on that connection). Idle keep-alive sockets and SSE streams are
+   * closed so clients reconnect to the new binding.
+   */
+  const stopListening = async (srv: ReturnType<typeof serve>): Promise<void> => {
+    try {
+      srv.close();
+    } catch {
+      return;
+    }
+    const handle = srv as unknown as { closeIdleConnections?: () => void; closeAllConnections?: () => void };
+    try {
+      handle.closeIdleConnections?.();
+    } catch {
+      /* ignore */
+    }
+    try {
+      serverCtx.hub.closeAll();
+    } catch {
+      /* ignore */
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const timer = setTimeout(() => {
+      try {
+        handle.closeAllConnections?.();
+      } catch {
+        /* ignore */
+      }
+    }, 5000);
+    timer.unref?.();
+  };
+
+  async function toggleLan(enabled: boolean): Promise<LocalLanState> {
+    if (closed || !ready) {
+      throw new LocalModeError('session_unavailable', 'local server is not ready');
+    }
+    if (enabled === lanEnabled) {
+      return { enabled: lanEnabled, urls: lanEnabled ? listLanUrls(port) : [] };
+    }
+    const targetHost = enabled ? LOCAL_LAN_HOST : LOCAL_HOST;
+    const previousHost = listenHost;
+    const current = server;
+    if (!current) throw new LocalModeError('server_not_running', 'local server is not running');
+    await stopListening(current);
+    server = null;
+    let next: ReturnType<typeof serve>;
+    try {
+      next = await bindWithRetry(targetHost, port);
+    } catch (error) {
+      let restored: ReturnType<typeof serve> | null = null;
+      try {
+        restored = await bindWithRetry(previousHost, port);
+      } catch {
+        /* the old binding could not be restored; close() still cleans up */
+      }
+      server = restored;
+      throw new LocalModeError(
+        'lan_bind_failed',
+        `could not ${enabled ? 'enable' : 'disable'} LAN access on ${targetHost}:${port}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    server = next;
+    listenHost = targetHost;
+    lanEnabled = enabled;
+    if (state) {
+      state.lan_enabled = lanEnabled;
+      state.updated_at = new Date(now()).toISOString();
+      try {
+        writePrivateFile(localPaths.configPath, `${JSON.stringify(state, null, 2)}\n`);
+      } catch (error) {
+        log(`local lan: failed to persist lan_enabled: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    refreshPairInfo();
+    log(`local lan: ${lanEnabled ? `enabled on ${LOCAL_LAN_HOST}:${port}` : 'disabled (loopback only)'}`);
+    return { enabled: lanEnabled, urls: lanEnabled ? listLanUrls(port) : [] };
+  }
+
+  function setLanEnabled(enabled: boolean): Promise<LocalLanState> {
+    const run = (): Promise<LocalLanState> => toggleLan(enabled);
+    const next = lanToggle.then(run, run);
+    lanToggle = next.catch(() => undefined);
+    return next;
+  }
+
   const serverCtx: ServerContext = createServerContext(
     {
       port: requestedPort,
-      host: LOCAL_HOST,
+      host: listenHost,
       databasePath: path.join(localPaths.dataDir, 'server.sqlite'),
       adminKey,
       corsOrigin: env.CORS_ORIGIN?.trim() || LOCAL_CORS_ORIGIN,
@@ -323,37 +556,29 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
       webRoot,
       localMode: true,
     },
-    { localPair: () => pairInfo },
+    { localPair: () => pairInfo, localLan: { setEnabled: (enabled: boolean) => setLanEnabled(enabled) } },
   );
 
-  let server: ReturnType<typeof serve> | null = null;
   try {
     try {
-      server = serve({ fetch: serverCtx.app.fetch, port: requestedPort, hostname: LOCAL_HOST });
-      // Keep-alive must outlive a long first-time scan; otherwise a pooled
-      // socket can be closed by the server before the sync POST reuses it.
-      const httpServer = server as unknown as import('node:http').Server;
-      httpServer.keepAliveTimeout = 120_000;
-      httpServer.headersTimeout = 125_000;
-      await once(server, 'listening');
+      server = await bindServer(listenHost, requestedPort);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (code === 'EADDRINUSE') {
         throw new LocalModeError(
           'port_in_use',
-          `port ${requestedPort} on ${LOCAL_HOST} is already in use (another 'token-pulse local' may be running; pass --port <n>)`,
+          `port ${requestedPort} on ${listenHost} is already in use (another 'token-pulse local' may be running; pass --port <n>)`,
         );
       }
-      throw new LocalModeError('server_start_failed', `could not start local server on ${LOCAL_HOST}:${requestedPort}: ${error instanceof Error ? error.message : String(error)}`);
+      throw new LocalModeError('server_start_failed', `could not start local server on ${listenHost}:${requestedPort}: ${error instanceof Error ? error.message : String(error)}`);
     }
     const address = server.address() as AddressInfo | string | null;
     if (!address || typeof address === 'string') {
       throw new LocalModeError('server_start_failed', 'local server did not expose a TCP address');
     }
-    const port = address.port;
-    const serverUrl = `http://${LOCAL_HOST}:${port}`;
+    port = address.port;
+    serverUrl = `http://${LOCAL_HOST}:${port}`;
 
-    const existing = readLocalState(localPaths.configPath);
     let salt: string;
     let deviceId: string;
     if (existing && HEX64_RE.test(existing.salt) && HEX64_RE.test(existing.device_id)) {
@@ -363,20 +588,54 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
       salt = generateSalt();
       deviceId = deriveDeviceId(salt);
     }
-    const deviceName =
+    deviceName =
       (opts.deviceName ?? existing?.device_name ?? (os.hostname() || 'token-pulse-local')).trim().slice(0, 80) || 'token-pulse-local';
+    const baseRaw = readRawConfigObject(opts.paths);
     const cloudResolution = resolveCloudSyncConfig({
       explicit: explicitCloudSync,
       hasExplicit: opts.cloudSync !== undefined,
       stored: existing?.cloud_sync,
       env,
-      baseRaw: readRawConfigObject(opts.paths),
+      baseRaw,
     });
     const cloudSyncConfig = cloudResolution.config;
+    // A cloud daemon scanning the same logs as this local hybrid session would upload the
+    // same generations a second time with a different device_id-derived event_id. The
+    // launcher already refuses to start a new daemon in this situation; also stop one that
+    // was started before local mode took over so the two collectors cannot run side by side.
+    const baseCloud = normalizeCloudSyncConfig(baseRaw);
+    let hybridLockPath: string | null = null;
+    if (
+      cloudSyncConfig &&
+      baseCloud &&
+      cloudSyncConfig.server_url === baseCloud.server_url &&
+      cloudSyncConfig.device_token === baseCloud.device_token
+    ) {
+      try {
+        const stopped = await (opts.stopDaemonImpl ?? stopDaemon)(opts.paths);
+        if (stopped.stopped) {
+          log(`local hybrid sync: stopped duplicate cloud daemon pid=${stopped.pid ?? 'unknown'}`);
+        } else if (stopped.reason && stopped.reason !== 'not_running') {
+          log(`local hybrid sync: cloud daemon not stopped (${stopped.reason})`);
+        }
+      } catch (error) {
+        log(`local hybrid sync: failed to stop cloud daemon: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      hybridLockPath = path.join(localPaths.dataDir, 'hybrid.lock');
+      try {
+        writeFileSync(
+          hybridLockPath,
+          `${JSON.stringify({ pid: process.pid, server_url: cloudSyncConfig.server_url, token_hash: sha256Hex(cloudSyncConfig.device_token) })}\n`,
+          { encoding: 'utf8', mode: 0o600 },
+        );
+      } catch (error) {
+        hybridLockPath = null;
+        log(`local hybrid sync: failed to write lock: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const reusable =
       existing && existing.salt.toLowerCase() === salt && existing.device_id.toLowerCase() === deviceId ? existing : null;
 
-    let readToken = '';
     let readTokenId: string | undefined;
     let deviceToken = '';
     let deviceTokenId: string | undefined;
@@ -422,7 +681,7 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
     const storedCloudSync = normalizeCloudSyncConfig(existing?.cloud_sync);
     const persistedCloudSync =
       cloudResolution.source === 'explicit' && cloudSyncConfig ? cloudSyncConfig : storedCloudSync ?? undefined;
-    const state: LocalStateFile = {
+    state = {
       version: LOCAL_STATE_VERSION,
       port,
       server_url: serverUrl,
@@ -436,9 +695,11 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
       created_at: reusable?.created_at ?? new Date(now()).toISOString(),
       updated_at: new Date(now()).toISOString(),
       ...(persistedCloudSync ? { cloud_sync: persistedCloudSync } : {}),
+      lan_enabled: lanEnabled,
     };
     writePrivateFile(localPaths.configPath, `${JSON.stringify(state, null, 2)}\n`);
-    pairInfo = { server_url: serverUrl, read_token: readToken, device_name: deviceName };
+    refreshPairInfo();
+    ready = true;
 
     const config: CollectorConfig = normalizeConfig({
       server_url: serverUrl,
@@ -474,11 +735,11 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
         })
       : null;
 
-    let closed = false;
     const close = async (): Promise<void> => {
       if (closed) return;
       closed = true;
       pairInfo = null;
+      await lanToggle.catch(() => undefined);
       try {
         engine.close();
       } catch {
@@ -495,38 +756,19 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
         /* best effort */
       }
       const srv = server;
-      if (srv) {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finish = (): void => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(force);
-            resolve();
-          };
-          const force = setTimeout(finish, 1500);
-          force.unref?.();
-          try {
-            srv.close(() => finish());
-          } catch {
-            finish();
-            return;
-          }
-          const handle = srv as unknown as { closeIdleConnections?: () => void; closeAllConnections?: () => void };
-          handle.closeIdleConnections?.();
-          setTimeout(() => {
-            try {
-              handle.closeAllConnections?.();
-            } catch {
-              /* ignore */
-            }
-          }, 200).unref?.();
-        });
-      }
+      server = null;
+      await closeHttpServer(srv);
       try {
         serverCtx.close();
       } catch {
         /* best effort */
+      }
+      if (hybridLockPath) {
+        try {
+          unlinkSync(hybridLockPath);
+        } catch {
+          /* best effort */
+        }
       }
     };
 
@@ -545,6 +787,13 @@ export async function startLocalSession(opts: LocalSessionOptions): Promise<Loca
       cloudSync: cloudSyncConfig,
       cloudSyncSource: cloudResolution.source,
       adminKey,
+      get lanEnabled(): boolean {
+        return lanEnabled;
+      },
+      get lanUrls(): string[] {
+        return lanEnabled ? listLanUrls(port) : [];
+      },
+      setLanEnabled,
       runOnce: async (): Promise<RoundResult> => {
         const round = await engine.runRound({ catalogTimeoutMs: 5000 });
         if (cloudSync) {

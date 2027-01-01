@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:token_pulse/core/errors/api_exception.dart';
 import 'package:token_pulse/core/storage/config_store.dart';
@@ -355,6 +356,95 @@ void main() {
         find.byKey(const ValueKey<String>('settings-restart-local-backend')),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets(
+    'toggles LAN access from the desktop settings card and copies pairing info',
+    (tester) async {
+      final clipboardCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (MethodCall call) async {
+        clipboardCalls.add(call);
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final backend = FakeLocalBackendSupervisor();
+      final env = await pumpSettings(tester, localBackend: backend);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-mode-local')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-pair-local')),
+      );
+      await tester.pumpAndSettle();
+      expect(env.repo.calls.where((String call) => call == 'localLanInfo'), isNotEmpty);
+
+      final lanSwitch = find.byKey(const ValueKey<String>('settings-lan-switch'));
+      await scrollTo(tester, lanSwitch);
+      expect(tester.widget<Switch>(lanSwitch).value, isFalse);
+      expect(find.text('局域网访问已关闭 · 当前仅本机可访问（默认安全）'), findsOneWidget);
+
+      await tester.tap(lanSwitch);
+      await tester.pumpAndSettle();
+      expect(env.repo.lanToggleRequests, <bool>[true]);
+      expect(find.text('局域网访问已开启 · 同一 Wi‑Fi 下的手机可直连本机服务'), findsOneWidget);
+      expect(find.text('http://192.168.1.20:8787/api/v1'), findsOneWidget);
+
+      final copyButton = find.byKey(
+        const ValueKey<String>('settings-copy-lan-pairing'),
+      );
+      await scrollTo(tester, copyButton);
+      await tester.tap(copyButton);
+      await tester.pumpAndSettle();
+      final clipboard = clipboardCalls.where(
+        (MethodCall call) => call.method == 'Clipboard.setData',
+      );
+      expect(clipboard, isNotEmpty);
+      final arguments = clipboard.last.arguments as Map<Object?, Object?>;
+      final copied = arguments['text'] as String;
+      expect(copied, contains('http://192.168.1.20:8787/api/v1'));
+      expect(copied, contains('tp_rd_local'));
+    },
+  );
+
+  testWidgets(
+    'manually saves a computer LAN address and Read Token on a phone',
+    (tester) async {
+      final env = await pumpSettings(tester);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-mode-local')),
+      );
+      await tester.pumpAndSettle();
+      final urlField = find.byKey(
+        const ValueKey<String>('settings-local-manual-url'),
+      );
+      final tokenField = find.byKey(
+        const ValueKey<String>('settings-local-manual-token'),
+      );
+      await scrollTo(tester, urlField);
+      await tester.enterText(urlField, 'http://192.168.1.50:8787');
+      await scrollTo(tester, tokenField);
+      await tester.enterText(tokenField, 'tp_rd_lan');
+      final saveButton = find.byKey(
+        const ValueKey<String>('settings-local-manual-save'),
+      );
+      await scrollTo(tester, saveButton);
+      await tester.tap(saveButton);
+      await tester.pumpAndSettle();
+      const expected = AppConfig(
+        baseUrl: 'http://192.168.1.50:8787/api/v1',
+        readToken: 'tp_rd_lan',
+        mode: AppMode.local,
+      );
+      expect(env.repo.validateCalls, 1);
+      expect(env.repo.lastValidated, expected);
+      expect(env.store.value, expected);
+      expect(find.text('已连接电脑局域网服务，数据将通过同一 Wi‑Fi 直接读取'), findsOneWidget);
     },
   );
 }

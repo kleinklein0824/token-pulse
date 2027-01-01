@@ -373,11 +373,29 @@ export function protoBytesField(field: number, data: Buffer): Buffer {
   return Buffer.concat([varint((field << 3) | 2), varint(data.length), data]);
 }
 
+function protoTimestampField(ms: number): Buffer {
+  const seconds = Math.floor(ms / 1000);
+  const nanos = Math.round((ms - seconds * 1000) * 1_000_000);
+  return protoBytesField(1, Buffer.concat([protoVarintField(1, seconds), protoVarintField(2, nanos)]));
+}
+
+function protoStepIdentityField(trajectoryId: string, stepIndex: number, generationIdx: number | null): Buffer {
+  const parts = [
+    protoBytesField(1, Buffer.from(trajectoryId, 'utf8')),
+    protoVarintField(2, stepIndex),
+  ];
+  if (generationIdx !== null) parts.push(protoVarintField(3, generationIdx));
+  return protoBytesField(20, Buffer.concat(parts));
+}
+
 export function buildAntigravityDb(home: string, nowMs: number): { file: string; uuid: string } {
   const uuid = 'agy_session_1';
   const file = path.join(home, '.gemini', 'antigravity', 'conversations', `${uuid}.db`);
   mkdirSync(path.dirname(file), { recursive: true });
-  const metadata = protoBytesField(1, protoVarintField(3, 5));
+  const metadata = Buffer.concat([
+    protoTimestampField(nowMs - 60000),
+    protoStepIdentityField('trajectory-1', 1, 5),
+  ]);
   const usage = Buffer.concat([
     protoVarintField(2, 120),
     protoVarintField(3, 40),
@@ -390,10 +408,10 @@ export function buildAntigravityDb(home: string, nowMs: number): { file: string;
   const db = new DatabaseSync(file);
   try {
     db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)');
-    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, timestamp INTEGER)');
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER)');
     db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)').run(1, 15, 3, metadata);
     db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)').run(2, 15, 1, metadata);
-    db.prepare('INSERT INTO gen_metadata (idx, data, timestamp) VALUES (?, ?, ?)').run(5, genData, nowMs - 60000);
+    db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(5, genData, genData.length);
   } finally {
     db.close();
   }
@@ -423,7 +441,10 @@ export function buildAntigravityRealisticDb(home: string, nowMs: number): { file
   const uuid = 'agy_real_layout';
   const file = path.join(home, '.gemini', 'antigravity', 'conversations', `${uuid}.db`);
   mkdirSync(path.dirname(file), { recursive: true });
-  const metadata = protoBytesField(1, protoVarintField(3, 5));
+  const metadata = Buffer.concat([
+    protoTimestampField(nowMs - 60000),
+    protoStepIdentityField('trajectory-real', 1, 0),
+  ]);
   const usage = Buffer.concat([
     protoVarintField(1, 1525),
     protoVarintField(2, 2312),
@@ -461,9 +482,67 @@ export function buildAntigravityRealisticDb(home: string, nowMs: number): { file
   const db = new DatabaseSync(file);
   try {
     db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)');
-    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, timestamp INTEGER)');
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER)');
     db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)').run(1, 15, 3, metadata);
-    db.prepare('INSERT INTO gen_metadata (idx, data, timestamp) VALUES (?, ?, ?)').run(5, genData, nowMs - 60000);
+    db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(0, genData, genData.length);
+  } finally {
+    db.close();
+  }
+  return { file, uuid };
+}
+
+function protoGenIdentityField(entries: Array<[string, string]>): Buffer {
+  return Buffer.concat(
+    entries.map(([key, value]) =>
+      protoBytesField(20, Buffer.concat([
+        protoBytesField(1, Buffer.from(key, 'utf8')),
+        protoBytesField(2, Buffer.from(value, 'utf8')),
+      ])),
+    ),
+  );
+}
+
+/**
+ * Two real generations in one database: gen 5 has an explicit step link and
+ * gen 6 is a cancelled (status 5) step that omits field 20.3 and must be
+ * matched through trajectory_id + last_step_index instead of being dropped.
+ */
+export function buildAntigravityCancelledDb(home: string, nowMs: number): { file: string; uuid: string } {
+  const uuid = 'agy_cancelled';
+  const file = path.join(home, '.gemini', 'antigravity', 'conversations', `${uuid}.db`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const usage = Buffer.concat([
+    protoVarintField(2, 100),
+    protoVarintField(3, 20),
+    protoVarintField(5, 40),
+    protoVarintField(9, 4),
+    protoVarintField(10, 16),
+  ]);
+  const makeGen = (entries: Array<[string, string]>): Buffer => Buffer.concat([
+    protoBytesField(1, Buffer.concat([
+      protoBytesField(4, usage),
+      protoBytesField(19, Buffer.from('gemini-4-neon', 'utf8')),
+      protoGenIdentityField(entries),
+    ])),
+  ]);
+  const gen5 = makeGen([['trajectory_id', 'traj-cancelled'], ['last_step_index', '0']]);
+  const gen6 = makeGen([['trajectory_id', 'traj-cancelled'], ['last_step_index', '2'], ['request_id', 'traj-cancelled-6']]);
+  const step5 = Buffer.concat([
+    protoTimestampField(nowMs - 120000),
+    protoStepIdentityField('traj-cancelled', 1, 5),
+  ]);
+  const step6 = Buffer.concat([
+    protoTimestampField(nowMs - 30000),
+    protoStepIdentityField('traj-cancelled', 3, null),
+  ]);
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)');
+    db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER)');
+    db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)').run(1, 15, 3, step5);
+    db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)').run(3, 15, 5, step6);
+    db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(5, gen5, gen5.length);
+    db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(6, gen6, gen6.length);
   } finally {
     db.close();
   }

@@ -1,6 +1,7 @@
 import '../core/errors/api_exception.dart';
 import '../core/network/api_client.dart';
 import '../core/storage/config_store.dart';
+import 'models/local_lan.dart';
 import 'cache/snapshot_cache.dart';
 import 'models/catalog.dart';
 import 'models/devices.dart';
@@ -283,6 +284,26 @@ class Repository {
     }
     final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: '/devices');
     _parse(json, DevicesResponse.fromJson);
+  }
+
+  /// Reads the local-mode pairing + LAN state. The endpoint only answers
+  /// loopback clients of the computer running `token-pulse local`.
+  Future<LocalLanInfo> fetchLocalLanInfo() async {
+    final config = await _requireConfig();
+    final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: '/local/pair');
+    return LocalLanInfo.fromJson(json);
+  }
+
+  /// Switches LAN access of the local backend on or off (loopback-only).
+  Future<LocalLanInfo> setLocalLanAccess({required bool enabled}) async {
+    final config = await _requireConfig();
+    final json = await _client.postJson(
+      baseUrl: config.baseUrl,
+      token: config.readToken,
+      path: '/local/lan',
+      body: <String, dynamic>{'enabled': enabled},
+    );
+    return LocalLanInfo.fromJson(json);
   }
 
   /// Deletes every cached snapshot (does not touch the secure configuration).

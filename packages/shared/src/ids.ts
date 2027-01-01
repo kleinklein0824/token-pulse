@@ -34,3 +34,13 @@ export function deriveDeviceId(salt: string, rawDeviceUuid?: string): string {
 export function computeEventId(deviceId: string, harnessId: string, sourceKey: string): string {
   return sha256Hex(`${deviceId}:${harnessId}:${sourceKey}`);
 }
+
+/**
+ * Device-independent logical identity of a metered record: sha256(source_key).
+ * Two collectors that scan the same local log with different device ids derive
+ * different event_id values but the same source_key_hash, letting the server
+ * deduplicate the physical event regardless of uploader identity.
+ */
+export function computeSourceKeyHash(sourceKey: string): string {
+  return sha256Hex(sourceKey);
+}

@@ -1,5 +1,7 @@
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
@@ -158,6 +160,60 @@ describe('hybrid cloud sync', () => {
     sessions.push(restarted);
     expect(restarted.cloudSyncSource).toBe('stored');
     expect(restarted.cloudSync).toEqual(session.cloudSync);
+  }, 30000);
+
+  it('falls back to a legacy payload when an older cloud rejects source_key_hash', async () => {
+    const home = createTempDir('tp-hybrid-legacy-cloud-');
+    buildClaudeFixture(home);
+    const cloud = await startCloud();
+    const { env, paths } = basePaths(home);
+    let legacyRejections = 0;
+    const legacyFetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith(cloud.url) && url.endsWith('/api/v1/ingest/batch') && init?.method === 'POST' && init.body) {
+        const raw = Buffer.from(init.body as Uint8Array);
+        const payload = JSON.parse(gunzipSync(raw).toString('utf8')) as { events: Array<{ source_key_hash?: string }> };
+        if (payload.events.some((event) => event.source_key_hash !== undefined)) {
+          legacyRejections += 1;
+          return new Response(
+            JSON.stringify({ inserted: 0, deduplicated: 0, rejected: payload.events.map((_, index) => ({ index, code: 'validation_error', message: 'Unrecognized key: source_key_hash' })) }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+      }
+      return fetch(input, init);
+    }) as typeof fetch;
+
+    const session = await startLocalSession({
+      paths,
+      port: 0,
+      webDir: null,
+      env,
+      cwd: home,
+      homeDir: home,
+      fetchImpl: legacyFetch,
+      cloudSync: { server_url: cloud.url, device_token: cloud.deviceToken, device_id: 'b'.repeat(64), device_name: 'Legacy Cloud' },
+    });
+    sessions.push(session);
+    const round = await session.runOnce();
+    expect(legacyRejections).toBe(1);
+    expect(round.cloud_sync?.rejected).toBe(0);
+    expect(round.cloud_sync?.inserted).toBeGreaterThan(0);
+    expect(round.cloud_sync?.pending).toBe(0);
+    expect(round.cloud_sync?.error).toBeUndefined();
+    const cloudSummary = await getJson(cloud.url + '/api/v1/summary?range=custom&from=2026-01-01&to=2026-01-31', {
+      Authorization: 'Bearer ' + cloud.readToken,
+    });
+    expect(JSON.stringify(cloudSummary.body)).toContain('"total_tokens":2030');
+    const db = new DatabaseSync(path.join(paths.dataDir, 'local', 'server.sqlite'));
+    try {
+      const rejected = (db.prepare("SELECT COUNT(*) AS n FROM local_cloud_sync WHERE status = 'rejected'").get() as { n: number }).n;
+      const hashed = (db.prepare('SELECT COUNT(*) AS n FROM usage_events WHERE source_key_hash IS NOT NULL').get() as { n: number }).n;
+      expect(rejected).toBe(0);
+      expect(hashed).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
   }, 30000);
 
   it('keeps the local dashboard working while the cloud is unreachable, then retries and recovers', async () => {
@@ -415,5 +471,160 @@ describe('local command hybrid flags', () => {
     );
     expect(missing).toBe(2);
     expect(missingErr).toContain('--cloud-url and --cloud-token');
+  }, 30000);
+
+  it('resync-cloud backs up the local database, clears sync markers and re-uploads idempotently', async () => {
+    const home = createTempDir('tp-hybrid-resync-');
+    buildClaudeFixture(home);
+    const cloud = await startCloud();
+    const { env, paths } = basePaths(home);
+    const session = await startLocalSession({
+      paths,
+      port: 0,
+      webDir: null,
+      env,
+      cwd: home,
+      homeDir: home,
+      cloudSync: { server_url: cloud.url, device_token: cloud.deviceToken, device_id: 'b'.repeat(64), device_name: 'Cloud Box' },
+    });
+    sessions.push(session);
+    const first = await session.runOnce();
+    expect(first.cloud_sync?.inserted).toBeGreaterThan(0);
+    expect(first.cloud_sync?.pending).toBe(0);
+
+    const localDb = path.join(paths.dataDir, 'local', 'server.sqlite');
+    const readCounts = (): { events: number; markers: number; hashPresent: number } => {
+      const db = new DatabaseSync(localDb);
+      try {
+        const events = (db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n;
+        const markers = (db.prepare('SELECT COUNT(*) AS n FROM local_cloud_sync').get() as { n: number }).n;
+        const hashPresent = (db.prepare('SELECT COUNT(*) AS n FROM usage_events WHERE source_key_hash IS NOT NULL').get() as { n: number }).n;
+        return { events, markers, hashPresent };
+      } finally {
+        db.close();
+      }
+    };
+    const before = readCounts();
+    expect(before.events).toBeGreaterThan(0);
+    expect(before.markers).toBe(before.events);
+    expect(before.hashPresent).toBe(before.events);
+
+    let stdout = '';
+    let stderr = '';
+    const io: CliIO = {
+      stdout: (text: string): void => {
+        stdout += text;
+      },
+      stderr: (text: string): void => {
+        stderr += text;
+      },
+      env,
+      cwd: home,
+      homeDir: home,
+      platform: process.platform,
+    };
+    const dryCode = await runCli(['local', 'resync-cloud', '--dry-run', '--json'], io);
+    expect(dryCode).toBe(0);
+    expect(stderr).toBe('');
+    const dry = JSON.parse(stdout) as { dry_run: boolean; events: number; tracked: number; backup_path?: string };
+    expect(dry.dry_run).toBe(true);
+    expect(dry.events).toBe(before.events);
+    expect(dry.tracked).toBe(before.markers);
+    expect(dry.backup_path).toBeUndefined();
+    expect(readCounts()).toEqual(before);
+
+    stdout = '';
+    const yesCode = await runCli(['local', 'resync-cloud', '--yes', '--json'], io);
+    expect(yesCode).toBe(0);
+    const done = JSON.parse(stdout) as { dry_run: boolean; cleared: number; backup_path: string; events: number };
+    expect(done.dry_run).toBe(false);
+    expect(done.cleared).toBe(before.markers);
+    expect(done.events).toBe(before.events);
+    expect(existsSync(done.backup_path)).toBe(true);
+    const after = readCounts();
+    expect(after.events).toBe(before.events);
+    expect(after.markers).toBe(0);
+    expect(after.hashPresent).toBe(before.events);
+
+    const second = await session.runOnce();
+    expect(second.cloud_sync?.attempted).toBe(before.events);
+    expect(second.cloud_sync?.inserted).toBe(0);
+    expect(second.cloud_sync?.deduplicated).toBe(before.events);
+    expect(second.cloud_sync?.pending).toBe(0);
+    const cloudSummary = await getJson(cloud.url + '/api/v1/summary?range=custom&from=2026-01-01&to=2026-01-31', {
+      Authorization: 'Bearer ' + cloud.readToken,
+    });
+    expect(cloudSummary.status).toBe(200);
+    expect(JSON.stringify(cloudSummary.body)).toContain('"total_tokens":2030');
+  }, 30000);
+
+  it('resync-cloud --rescan clears collector state only when the local backend is stopped', async () => {
+    const home = createTempDir('tp-hybrid-rescan-');
+    buildClaudeFixture(home);
+    const cloud = await startCloud();
+    const { env, paths } = basePaths(home);
+    const cloudSync = { server_url: cloud.url, device_token: cloud.deviceToken, device_id: 'b'.repeat(64), device_name: 'Cloud Box' };
+    const session = await startLocalSession({ paths, port: 0, webDir: null, env, cwd: home, homeDir: home, cloudSync });
+    sessions.push(session);
+    const first = await session.runOnce();
+    expect(first.cloud_sync?.pending).toBe(0);
+    const statePath = path.join(paths.dataDir, 'local', 'collector-state.sqlite');
+    const localDb = path.join(paths.dataDir, 'local', 'server.sqlite');
+    expect(existsSync(statePath)).toBe(true);
+
+    let stdout = '';
+    let stderr = '';
+    const io: CliIO = {
+      stdout: (text: string): void => { stdout += text; },
+      stderr: (text: string): void => { stderr += text; },
+      env, cwd: home, homeDir: home, platform: process.platform,
+    };
+
+    // Refuses to wipe state while the local backend is still serving.
+    const runningCode = await runCli(['local', 'resync-cloud', '--yes', '--rescan', '--json'], io);
+    expect(runningCode).not.toBe(0);
+    expect(stderr).toContain('still running');
+    expect(existsSync(statePath)).toBe(true);
+
+    await session.close();
+    stdout = '';
+    stderr = '';
+    const dryCode = await runCli(['local', 'resync-cloud', '--dry-run', '--rescan', '--json'], io);
+    expect(dryCode).toBe(0);
+    const dry = JSON.parse(stdout) as { rescan: boolean; collector_state_files: string[]; local_backend_running: boolean };
+    expect(dry.rescan).toBe(true);
+    expect(dry.local_backend_running).toBe(false);
+    expect(dry.collector_state_files).toContain('collector-state.sqlite');
+    expect(existsSync(statePath)).toBe(true);
+
+    stdout = '';
+    const yesCode = await runCli(['local', 'resync-cloud', '--yes', '--rescan', '--json'], io);
+    expect(yesCode).toBe(0);
+    const done = JSON.parse(stdout) as { cleared_state_files: string[]; backup_path: string; cleared: number };
+    expect(done.cleared_state_files).toContain('collector-state.sqlite');
+    expect(existsSync(statePath)).toBe(false);
+    expect(existsSync(done.backup_path)).toBe(true);
+
+    const db = new DatabaseSync(localDb, { readOnly: true });
+    try {
+      const events = (db.prepare('SELECT COUNT(*) AS n FROM usage_events').get() as { n: number }).n;
+      const markers = (db.prepare('SELECT COUNT(*) AS n FROM local_cloud_sync').get() as { n: number }).n;
+      expect(events).toBeGreaterThan(0);
+      expect(markers).toBe(0);
+    } finally {
+      db.close();
+    }
+
+    // Next backend start re-reads every log from scratch and uploads again; cloud stays idempotent.
+    const restarted = await startLocalSession({ paths, port: 0, webDir: null, env, cwd: home, homeDir: home, cloudSync });
+    sessions.push(restarted);
+    const second = await restarted.runOnce();
+    expect(second.cloud_sync?.pending).toBe(0);
+    expect(second.cloud_sync?.inserted).toBe(0);
+    const summary = await getJson(cloud.url + '/api/v1/summary?range=custom&from=2026-01-01&to=2026-01-31', {
+      Authorization: 'Bearer ' + cloud.readToken,
+    });
+    expect(summary.status).toBe(200);
+    expect(JSON.stringify(summary.body)).toContain('"total_tokens":2030');
   }, 30000);
 });

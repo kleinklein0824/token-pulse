@@ -15,6 +15,8 @@ import type { HarnessId, ProviderType } from './constants.js';
 export interface UsageEvent {
   /** sha256(device_id + ':' + harness_id + ':' + source_key), lowercase hex. */
   event_id: string;
+  /** sha256(source_key), lowercase hex. Device-independent logical identity used for server dedupe. */
+  source_key_hash?: string;
   /** Per-install salted hash of the device UUID. */
   device_id: string;
   /** Human-friendly device alias chosen by the user (e.g. "Workstation-Win"). */

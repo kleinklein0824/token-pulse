@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,6 +15,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/liuli_style.dart';
 import '../../data/models/catalog.dart';
 import '../../data/models/devices.dart';
+import '../../data/models/local_lan.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/feedback_provider.dart';
@@ -446,20 +449,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           const SizedBox(height: 12),
           if (activeMode == AppMode.local)
-            ValueListenableBuilder<LocalBackendStatus>(
-              valueListenable: localBackend,
-              builder: (context, backendStatus, _) =>
-                  _SettingsLocalConnectionCard(
-                    config: config,
-                    connection: connection,
-                    busy: _pairingLocal,
-                    backend: backendStatus,
-                    restartingBackend: _restartingBackend,
-                    onPair: _pairLocal,
-                    onLaunchLocal: _launchLocal,
-                    onRestartBackend: _restartLocalBackend,
-                    onClear: _clearLocal,
-                  ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ValueListenableBuilder<LocalBackendStatus>(
+                  valueListenable: localBackend,
+                  builder: (context, backendStatus, _) =>
+                      _SettingsLocalConnectionCard(
+                        config: config,
+                        connection: connection,
+                        busy: _pairingLocal,
+                        backend: backendStatus,
+                        restartingBackend: _restartingBackend,
+                        onPair: _pairLocal,
+                        onLaunchLocal: _launchLocal,
+                        onRestartBackend: _restartLocalBackend,
+                        onClear: _clearLocal,
+                      ),
+                ),
+                const SizedBox(height: 12),
+                _SettingsLocalLanCard(
+                  config: config,
+                  connection: connection,
+                  backend: localBackend,
+                ),
+              ],
             )
           else
             GlassCard(
@@ -1305,6 +1319,458 @@ class _ModeOption extends StatelessWidget {
   }
 }
 
+/// LAN access for local mode: lets the computer's local backend serve the
+/// phone IPA over the same Wi-Fi, and lets a phone save the computer's LAN
+/// address + Read Token manually.
+class _SettingsLocalLanCard extends ConsumerStatefulWidget {
+  const _SettingsLocalLanCard({
+    required this.config,
+    required this.connection,
+    required this.backend,
+  });
+
+  final AppConfig? config;
+  final ConnectionStatus connection;
+  final LocalBackendSupervisor backend;
+
+  @override
+  ConsumerState<_SettingsLocalLanCard> createState() =>
+      _SettingsLocalLanCardState();
+}
+
+class _SettingsLocalLanCardState
+    extends ConsumerState<_SettingsLocalLanCard> {
+  final TextEditingController _manualUrl = TextEditingController();
+  final TextEditingController _manualToken = TextEditingController();
+  bool _obscureManualToken = true;
+  bool _savingManual = false;
+  bool _lanBusy = false;
+  bool _lanLoaded = false;
+  bool _lanEnabled = false;
+  bool _lanUnavailable = false;
+  List<String> _lanUrls = const <String>[];
+  String? _lanMessage;
+  String _prefillKey = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _prefillManual();
+    widget.backend.addListener(_onBackendChanged);
+    _scheduleRefreshLan();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SettingsLocalLanCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _prefillManual();
+    if (oldWidget.backend != widget.backend) {
+      oldWidget.backend.removeListener(_onBackendChanged);
+      widget.backend.addListener(_onBackendChanged);
+    }
+    if (oldWidget.config?.baseUrl != widget.config?.baseUrl ||
+        oldWidget.config?.readToken != widget.config?.readToken ||
+        oldWidget.config?.mode != widget.config?.mode) {
+      _scheduleRefreshLan();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.backend.removeListener(_onBackendChanged);
+    _manualUrl.dispose();
+    _manualToken.dispose();
+    super.dispose();
+  }
+
+  void _onBackendChanged() {
+    _scheduleRefreshLan();
+  }
+
+  void _scheduleRefreshLan() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshLan());
+    });
+  }
+
+  void _prefillManual() {
+    final config = widget.config;
+    final key = config != null && config.isLocal && config.isConfigured
+        ? '${config.baseUrl}|${config.readToken}'
+        : '';
+    if (key.isEmpty || key == _prefillKey) return;
+    _prefillKey = key;
+    _manualUrl.text = config!.baseUrl;
+    _manualToken.text = config.readToken;
+  }
+
+  bool get _isWebLoopback {
+    if (!kIsWeb) return false;
+    final host = Uri.base.host.toLowerCase();
+    return host == 'localhost' || host == '127.0.0.1' || host == '::1';
+  }
+
+  bool get _canManageLan =>
+      widget.backend.status.available || _isWebLoopback;
+
+  Future<void> _refreshLan() async {
+    final config = widget.config;
+    final canRead =
+        _canManageLan && config != null && config.isLocal && config.isConfigured;
+    if (!canRead) {
+      if (!mounted) return;
+      if (_lanLoaded || _lanEnabled || _lanUrls.isNotEmpty) {
+        setState(() {
+          _lanLoaded = true;
+          _lanUnavailable = false;
+          _lanEnabled = false;
+          _lanUrls = const <String>[];
+          _lanMessage = null;
+        });
+      }
+      return;
+    }
+    try {
+      final info = await ref.read(repositoryProvider).fetchLocalLanInfo();
+      if (!mounted) return;
+      setState(() {
+        _lanLoaded = true;
+        _lanUnavailable = false;
+        _lanEnabled = info.lanEnabled;
+        _lanUrls = info.lanUrls;
+        _lanMessage = null;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lanLoaded = true;
+        _lanUnavailable = true;
+        _lanEnabled = false;
+        _lanUrls = const <String>[];
+        _lanMessage = error.userMessage;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lanLoaded = true;
+        _lanUnavailable = true;
+        _lanEnabled = false;
+        _lanUrls = const <String>[];
+        _lanMessage = error.toString();
+      });
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+  }
+
+  Future<void> _toggleLan(bool value) async {
+    if (_lanBusy) return;
+    setState(() {
+      _lanBusy = true;
+      _lanMessage = null;
+    });
+    try {
+      final info = await ref
+          .read(repositoryProvider)
+          .setLocalLanAccess(enabled: value);
+      if (!mounted) return;
+      setState(() {
+        _lanBusy = false;
+        _lanLoaded = true;
+        _lanUnavailable = false;
+        _lanEnabled = info.lanEnabled;
+        _lanUrls = info.lanUrls;
+        _lanMessage = null;
+      });
+      if (info.lanEnabled && info.lanUrls.isEmpty) {
+        _showMessage('局域网访问已开启，但未检测到局域网 IPv4 地址，请检查电脑的 Wi‑Fi 或有线网络');
+      } else if (info.lanEnabled) {
+        _showMessage('局域网访问已开启，手机可连接 ${info.lanUrls.first}');
+      } else {
+        _showMessage('局域网访问已关闭（仅本机可访问）');
+      }
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lanBusy = false;
+        _lanMessage = error.userMessage;
+      });
+      _showMessage('切换局域网访问失败：${error.userMessage}');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _lanBusy = false;
+        _lanMessage = error.toString();
+      });
+      _showMessage('切换局域网访问失败：$error');
+    }
+  }
+
+  Future<void> _copyPairingInfo() async {
+    final config = widget.config;
+    if (config == null || !config.isLocal || !config.isConfigured) return;
+    final base = _lanUrls.isNotEmpty
+        ? normalizeLanBaseUrl(_lanUrls.first)
+        : config.baseUrl;
+    final text = 'TokenPulse 本机局域网服务\n服务器地址：$base\nRead Token：${config.readToken}';
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      _showMessage('复制失败，请手动长按选择服务器地址与 Read Token');
+      return;
+    }
+    if (!mounted) return;
+    _showMessage('已复制服务器地址与 Read Token，请在手机端“手动填写”中粘贴');
+  }
+
+  Future<void> _saveManual() async {
+    final rawUrl = _manualUrl.text.trim();
+    final token = _manualToken.text.trim();
+    final uri = Uri.tryParse(rawUrl);
+    if (rawUrl.isEmpty ||
+        uri == null ||
+        !(uri.scheme == 'http' || uri.scheme == 'https') ||
+        uri.host.isEmpty) {
+      _showMessage('请输入电脑的局域网地址（例如 http://192.168.1.20:8787）');
+      return;
+    }
+    if (token.isEmpty) {
+      _showMessage('请输入电脑端显示的 Read Token');
+      return;
+    }
+    final candidate = AppConfig(
+      baseUrl: normalizeBaseUrl(rawUrl),
+      readToken: token,
+      mode: AppMode.local,
+    );
+    setState(() => _savingManual = true);
+    ref.read(connectionStatusProvider.notifier).markChecking();
+    try {
+      await ref.read(repositoryProvider).validateConfig(candidate);
+      if (!mounted) return;
+      final saved = await ref.read(configProvider.notifier).save(candidate);
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markSuccess();
+      _manualUrl.text = saved.baseUrl;
+      _manualToken.text = saved.readToken;
+      _showMessage('已连接电脑局域网服务，数据将通过同一 Wi‑Fi 直接读取');
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markFailure(error.userMessage);
+      _showMessage('连接失败：${error.userMessage}');
+    } catch (error) {
+      if (!mounted) return;
+      ref.read(connectionStatusProvider.notifier).markFailure(error.toString());
+      _showMessage('连接失败：$error');
+    } finally {
+      if (mounted) setState(() => _savingManual = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final config = widget.config;
+    final local = config != null && config.isLocal && config.isConfigured
+        ? config
+        : null;
+    final canManageLan = _canManageLan && local != null;
+    return GlassCard(
+      key: const ValueKey<String>('settings-local-lan'),
+      tier: GlassTier.hero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const SectionHeader(
+            title: '局域网访问',
+            subtitle: '无需云服务器：手机 IPA 与电脑连接同一 Wi‑Fi，即可直接读取电脑本机模式的数据',
+            padding: EdgeInsets.zero,
+          ),
+          const SizedBox(height: 12),
+          if (canManageLan) ...<Widget>[
+            if (_lanUnavailable)
+              SettingsConnectionStatusLine(
+                icon: Icons.warning_amber_rounded,
+                color: palette.warning,
+                text: '无法读取局域网状态：${_lanMessage ?? '本机服务未响应'}',
+              )
+            else if (_lanEnabled)
+              SettingsConnectionStatusLine(
+                icon: Icons.lan_rounded,
+                color: palette.success,
+                text: '局域网访问已开启 · 同一 Wi‑Fi 下的手机可直连本机服务',
+              )
+            else
+              SettingsConnectionStatusLine(
+                icon: Icons.lan_outlined,
+                color: palette.onMuted,
+                text: '局域网访问已关闭 · 当前仅本机可访问（默认安全）',
+              ),
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    '允许同一局域网内的设备访问',
+                    style: context.texts.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Switch.adaptive(
+                  key: const ValueKey<String>('settings-lan-switch'),
+                  value: _lanEnabled,
+                  onChanged: _lanBusy ? null : (bool value) => _toggleLan(value),
+                ),
+              ],
+            ),
+            if (_lanBusy) ...<Widget>[
+              const SizedBox(height: 4),
+              const LinearProgressIndicator(minHeight: 2),
+            ],
+            if (_lanEnabled && _lanUrls.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                decoration: BoxDecoration(
+                  color: palette.insetFill,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: palette.hairline, width: 1),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '手机端填写以下地址（同一 Wi‑Fi）',
+                      style: context.texts.labelSmall?.copyWith(
+                        color: palette.onMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final url in _lanUrls)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: SelectableText(
+                          normalizeLanBaseUrl(url),
+                          style: context.mono.copyWith(
+                            fontSize: 12,
+                            color: palette.inkSecondary,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey<String>('settings-copy-lan-pairing'),
+                      onPressed: _copyPairingInfo,
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('复制服务器地址与 Read Token'),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (_lanEnabled && _lanLoaded) ...<Widget>[
+              const SizedBox(height: 8),
+              SettingsConnectionStatusLine(
+                icon: Icons.wifi_off_rounded,
+                color: palette.warning,
+                text: '未检测到局域网 IPv4 地址，请检查电脑的 Wi‑Fi 或有线网络后重试',
+              ),
+            ],
+            const SizedBox(height: 6),
+            Text(
+              '安全说明：局域网仅暴露 Read Token 只读接口；开启/关闭与自动配对仅允许在电脑本机操作。首次开启时 Windows/macOS 可能询问是否允许 Node 接受入站连接，请选择允许。',
+              style: context.texts.labelSmall?.copyWith(color: palette.onMuted),
+            ),
+          ] else if (local != null) ...<Widget>[
+            SettingsConnectionStatusLine(
+              icon: Icons.info_outline_rounded,
+              color: palette.accent,
+              text: '当前正在通过局域网访问电脑本机服务；如需开启或关闭局域网访问，请在电脑端操作',
+            ),
+          ],
+          const SizedBox(height: 14),
+          Divider(height: 1, color: palette.hairline),
+          const SizedBox(height: 12),
+          Text(
+            '手动填写（手机连接电脑 / 指定局域网地址）',
+            style: context.texts.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '在电脑端开启“局域网访问”后，把电脑显示的服务器地址与 Read Token 填入下方；电脑与手机需连接同一 Wi‑Fi。',
+            style: context.texts.labelSmall?.copyWith(color: palette.onMuted),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey<String>('settings-local-manual-url'),
+            controller: _manualUrl,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: '服务器地址',
+              hintText: 'http://192.168.1.20:8787',
+              prefixIcon: Icon(Icons.dns_outlined),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey<String>('settings-local-manual-token'),
+            controller: _manualToken,
+            obscureText: _obscureManualToken,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: InputDecoration(
+              labelText: 'Read Token',
+              hintText: '电脑端显示的 Read Token',
+              prefixIcon: const Icon(Icons.key_rounded),
+              suffixIcon: IconButton(
+                tooltip: _obscureManualToken ? '显示' : '隐藏',
+                onPressed: () => setState(
+                  () => _obscureManualToken = !_obscureManualToken,
+                ),
+                icon: Icon(
+                  _obscureManualToken
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              key: const ValueKey<String>('settings-local-manual-save'),
+              onPressed: _savingManual ? null : _saveManual,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(44, 48),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+              icon: _savingManual
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.link_rounded, size: 18),
+              label: Text(_savingManual ? '正在连接…' : '保存并连接'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 /// Zero-deployment local mode: one tap discovers the engine running on this
 /// computer and stores its Read Token in secure storage.
 class _SettingsLocalConnectionCard extends StatelessWidget {
@@ -1531,7 +1997,7 @@ class _SettingsLocalConnectionCard extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  '本机数据仅保存在当前电脑（~/.token-pulse/local），不调用厂商接口；手机远程查看请使用云端模式',
+                  '本机数据仅保存在当前电脑（~/.token-pulse/local），不调用厂商接口；手机 IPA 可在同一 Wi‑Fi 下用局域网访问直连，外出请使用云端模式',
                   style: context.texts.labelSmall?.copyWith(
                     color: palette.onMuted,
                   ),

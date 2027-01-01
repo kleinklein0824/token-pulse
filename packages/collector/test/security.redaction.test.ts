@@ -27,6 +27,7 @@ import { buildAllFixtures, buildClaudeFixture } from './fixtures.js';
 /** Strict 23-field UsageEvent whitelist (DESIGN §12). */
 const USAGE_EVENT_KEYS = [
   'event_id',
+  'source_key_hash',
   'device_id',
   'device_name',
   'timestamp_utc',
@@ -88,7 +89,7 @@ describe('security: redaction of scan → outbox → state', () => {
     const payloads = outboxPayloads(ctx.paths.statePath);
     for (const payload of payloads) {
       expect(Object.keys(payload).sort()).toEqual([...USAGE_EVENT_KEYS].sort());
-      expect(Object.keys(payload)).toHaveLength(23);
+      expect(Object.keys(payload)).toHaveLength(24);
       // Strict schema: unknown properties rejected, invariants checked.
       expect(() => UsageEventSchema.parse(payload)).not.toThrow();
       const serialized = JSON.stringify(payload);

@@ -5,6 +5,7 @@ export const usageEvents = sqliteTable(
   'usage_events',
   {
     eventId: text('event_id').primaryKey(),
+    sourceKeyHash: text('source_key_hash'),
     deviceId: text('device_id').notNull(),
     deviceName: text('device_name').notNull(),
     timestampUtc: text('timestamp_utc').notNull(),
@@ -38,6 +39,7 @@ export const usageEvents = sqliteTable(
     index('idx_usage_harness').on(t.harnessId, t.localDate),
     index('idx_usage_model_vendor').on(t.canonicalModel, t.providerVendor, t.localDate),
     index('idx_usage_device').on(t.deviceId, t.timestampUtc),
+    index('idx_usage_source_key_hash').on(t.deviceId, t.harnessId, t.sourceKeyHash),
   ],
 );
 

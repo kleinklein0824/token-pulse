@@ -1,6 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 import type { Database } from 'better-sqlite3';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
@@ -84,10 +84,24 @@ export interface LocalPairInfo {
   server_url: string;
   read_token: string;
   device_name?: string | null;
+  /** Whether the local server is currently listening on the LAN interface. */
+  lan_enabled?: boolean;
+  /** LAN URLs a phone on the same network can use while LAN access is on. */
+  lan_urls?: string[];
 }
 
 /** Read the current pairing payload; null while the local engine is still starting. */
 export type LocalPairProvider = () => LocalPairInfo | null;
+
+export interface LocalLanState {
+  enabled: boolean;
+  urls: string[];
+}
+
+/** Loopback-only controller that switches the local server between loopback and LAN binding. */
+export interface LocalLanController {
+  setEnabled(enabled: boolean): Promise<LocalLanState>;
+}
 
 export interface RouteDeps {
   db: AppDb;
@@ -96,6 +110,7 @@ export interface RouteDeps {
   hub: SseHub;
   now: () => Date;
   localPair?: LocalPairProvider;
+  localLan?: LocalLanController;
 }
 
 const MAX_INGEST_BYTES = 8 * 1024 * 1024;
@@ -192,6 +207,7 @@ const ROUTE_METHODS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'POST', pattern: /^\/api\/v1\/admin\/tokens$/ },
   { method: 'DELETE', pattern: /^\/api\/v1\/admin\/tokens\/[^/]+$/ },
   { method: 'GET', pattern: /^\/api\/v1\/local\/pair$/ },
+  { method: 'POST', pattern: /^\/api\/v1\/local\/lan$/ },
   { method: 'GET', pattern: /^\/api\/v1\/stream\/live$/ },
 ];
 
@@ -256,6 +272,15 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
   return c.json({ ok: true, name: 'token-pulse', version: SERVER_VERSION, time: deps.now().toISOString() });
   });
 
+  // Usage snapshots are live data: never let browsers, proxies or the mobile client serve a
+  // stale cached response after an ingest/backfill. SSE keeps its own streaming headers.
+  app.use('/api/v1/*', async (c, next) => {
+    await next();
+    if (!c.req.path.startsWith('/api/v1/stream/')) {
+      c.res.headers.set('Cache-Control', 'no-store');
+    }
+  });
+
   if (deps.localPair) {
     app.get('/api/v1/local/pair', (c) => {
       const info = deps.localPair?.();
@@ -277,6 +302,53 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
         server_url: info.server_url,
         read_token: info.read_token,
         device_name: info.device_name ?? null,
+        lan_enabled: info.lan_enabled === true,
+        lan_urls: info.lan_enabled === true ? (info.lan_urls ?? []) : [],
+      });
+    });
+  }
+
+  const localLan = deps.localLan;
+  if (localLan) {
+    app.post('/api/v1/local/lan', async (c) => {
+      const env = c.env as unknown as { incoming?: { socket?: { remoteAddress?: string | null } } } | undefined;
+      const remoteAddress = env?.incoming?.socket?.remoteAddress ?? '';
+      if (!isLoopbackAddress(remoteAddress)) {
+        throw new ApiError(403, 'forbidden', 'LAN access can only be switched from this computer');
+      }
+      if (!isAllowedLocalOrigin(c.req.header('origin'))) {
+        throw new ApiError(403, 'forbidden', 'LAN access can only be switched from local pages');
+      }
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        throw new ApiError(400, 'invalid_request', 'request body must be JSON');
+      }
+      const enabled = typeof body === 'object' && body !== null ? (body as { enabled?: unknown }).enabled : undefined;
+      if (typeof enabled !== 'boolean') {
+        throw new ApiError(400, 'invalid_request', 'enabled must be a boolean');
+      }
+      let state: LocalLanState;
+      try {
+        state = await localLan.setEnabled(enabled);
+      } catch (error) {
+        throw new ApiError(500, 'internal_error', error instanceof Error ? error.message : String(error));
+      }
+      const info = deps.localPair?.();
+      c.header('Cache-Control', 'no-store');
+      return c.json({
+        ok: true,
+        mode: 'local',
+        lan_enabled: state.enabled,
+        lan_urls: state.enabled ? state.urls : [],
+        ...(info
+          ? {
+              server_url: info.server_url,
+              read_token: info.read_token,
+              device_name: info.device_name ?? null,
+            }
+          : {}),
       });
     });
   }
@@ -405,6 +477,7 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       const cost = estimateUsageCost(catalog, canonicalModel, event.provider_vendor, totals, { tierId: pricingTier });
       const row: UsageEventRow = {
         eventId: event.event_id,
+        sourceKeyHash: event.source_key_hash ?? null,
         deviceId: event.device_id,
         deviceName: event.device_name,
         timestampUtc: new Date(event.timestamp_utc).toISOString(),
@@ -447,48 +520,76 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
         hasLocalCloudSync = false;
       }
       for (const item of preparedRows) {
-        const res = deps.db.insert(usageEvents).values(item.row).onConflictDoNothing().run();
-        if (res.changes > 0) {
-          inserted += 1;
-          changedEvents.push(item.event);
-        } else {
+        const byEventId = deps.db.select().from(usageEvents).where(eq(usageEvents.eventId, item.row.eventId)).get();
+        // Different uploaders can derive different event_ids for the same physical record
+        // (e.g. a local hybrid mirror rewrites device_id but keeps event_id). Match the
+        // device-independent source_key_hash as a second identity before inserting.
+        const existing =
+          byEventId ??
+          (item.row.sourceKeyHash
+            ? deps.db
+                .select()
+                .from(usageEvents)
+                .where(
+                  and(
+                    eq(usageEvents.deviceId, item.row.deviceId),
+                    eq(usageEvents.harnessId, item.row.harnessId),
+                    eq(usageEvents.sourceKeyHash, item.row.sourceKeyHash),
+                  ),
+                )
+                .get()
+            : undefined);
+
+        if (!existing) {
+          const res = deps.db.insert(usageEvents).values(item.row).onConflictDoNothing().run();
+          if (res.changes > 0) {
+            inserted += 1;
+            changedEvents.push(item.event);
+            continue;
+          }
+          // Defensive fallback for a concurrent writer: resolve the conflict row and
+          // treat this item as a duplicate rather than double counting it.
           deduplicated += 1;
-          // Same event_id seen again. Claude Code writes one JSONL row per content block of an
-          // assistant message: early blocks carry output_tokens=0 and a later block carries the
-          // full usage. Upgrade the stored row when a strictly larger usage snapshot arrives,
-          // keeping the original request timestamp/local_date.
-          const existing = deps.db.select().from(usageEvents).where(eq(usageEvents.eventId, item.row.eventId)).get();
-          if (existing && (item.row.totalTokens ?? 0) > existing.totalTokens) {
-            deps.db
-              .update(usageEvents)
-              .set({
-                rawModel: item.row.rawModel,
-                canonicalModel: item.row.canonicalModel,
-                modelFamily: item.row.modelFamily,
-                providerVendor: item.row.providerVendor,
-                providerType: item.row.providerType,
-                inputTokens: item.row.inputTokens,
-                outputTokens: item.row.outputTokens,
-                cacheReadTokens: item.row.cacheReadTokens,
-                cacheWriteTokens: item.row.cacheWriteTokens,
-                reasoningTokens: item.row.reasoningTokens,
-                totalTokens: item.row.totalTokens,
-                isUnclassifiedBreakdown: item.row.isUnclassifiedBreakdown,
-                estimatedCostUsd: item.row.estimatedCostUsd,
-                pricingMatched: item.row.pricingMatched,
-                pricingTier: item.row.pricingTier,
-                ingestedAt: item.row.ingestedAt,
-              })
-              .where(eq(usageEvents.eventId, item.row.eventId))
-              .run();
+          continue;
+        }
+
+        deduplicated += 1;
+        const existingId = existing.eventId;
+        const largerSnapshot = (item.row.totalTokens ?? 0) > existing.totalTokens;
+        const needsHashBackfill = !existing.sourceKeyHash && Boolean(item.row.sourceKeyHash);
+        if (largerSnapshot || needsHashBackfill) {
+          const patch: Partial<UsageEventRow> = {};
+          if (largerSnapshot) {
+            Object.assign(patch, {
+              rawModel: item.row.rawModel,
+              canonicalModel: item.row.canonicalModel,
+              modelFamily: item.row.modelFamily,
+              providerVendor: item.row.providerVendor,
+              providerType: item.row.providerType,
+              inputTokens: item.row.inputTokens,
+              outputTokens: item.row.outputTokens,
+              cacheReadTokens: item.row.cacheReadTokens,
+              cacheWriteTokens: item.row.cacheWriteTokens,
+              reasoningTokens: item.row.reasoningTokens,
+              totalTokens: item.row.totalTokens,
+              isUnclassifiedBreakdown: item.row.isUnclassifiedBreakdown,
+              estimatedCostUsd: item.row.estimatedCostUsd,
+              pricingMatched: item.row.pricingMatched,
+              pricingTier: item.row.pricingTier,
+              ingestedAt: item.row.ingestedAt,
+            });
+          }
+          if (needsHashBackfill) patch.sourceKeyHash = item.row.sourceKeyHash;
+          deps.db.update(usageEvents).set(patch).where(eq(usageEvents.eventId, existingId)).run();
+          if (largerSnapshot) {
             corrected += 1;
             changedEvents.push(item.event);
-            // A locally hybrid-synced event that was already uploaded is marked in
-            // local_cloud_sync. A larger snapshot correction must clear that marker so
-            // the updated row is synced to the cloud again.
-            if (hasLocalCloudSync) {
-              deps.sqlite.prepare('DELETE FROM local_cloud_sync WHERE event_id = ?').run(item.row.eventId);
-            }
+          }
+          // A locally hybrid-synced event that was already uploaded is marked in
+          // local_cloud_sync. A larger snapshot correction or first-time hash backfill
+          // must clear that marker so the updated row is synced to the cloud again.
+          if (hasLocalCloudSync) {
+            deps.sqlite.prepare('DELETE FROM local_cloud_sync WHERE event_id = ?').run(existingId);
           }
         }
       }

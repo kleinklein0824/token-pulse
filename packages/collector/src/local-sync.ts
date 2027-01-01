@@ -156,6 +156,7 @@ export interface LocalCloudSyncOptions extends CloudSyncConfig {
 
 interface UsageEventRow {
   event_id: string;
+  source_key_hash: string | null;
   device_id: string;
   device_name: string;
   timestamp_utc: string;
@@ -182,6 +183,7 @@ interface UsageEventRow {
 
 const EVENT_COLUMNS = [
   'event_id',
+  'source_key_hash',
   'device_id',
   'device_name',
   'timestamp_utc',
@@ -333,6 +335,7 @@ export class LocalCloudSync {
   private toUsageEvent(row: UsageEventRow): UsageEvent {
     return {
       event_id: row.event_id,
+      ...(row.source_key_hash ? { source_key_hash: row.source_key_hash } : {}),
       device_id: this.opts.device_id ?? row.device_id,
       device_name: this.opts.device_name ?? row.device_name,
       timestamp_utc: row.timestamp_utc,
@@ -527,6 +530,34 @@ export class LocalCloudSync {
           result.retries += ids.length;
           result.error = 'invalid_response';
           break;
+        }
+        // Older cloud servers (<= 0.3.0) reject the newer source_key_hash field with validation_error.
+        // Retry the same batch without the optional hash so upgrades can be rolled out server-first;
+        // `local resync-cloud --yes` re-uploads the hashes once the cloud understands them.
+        const legacyHashRejected =
+          parsed.inserted === 0 &&
+          parsed.deduplicated === 0 &&
+          parsed.rejected.length === ids.length &&
+          parsed.rejected.every((rej) => rej.code === 'validation_error') &&
+          events.some((event) => event.source_key_hash !== undefined);
+        if (legacyHashRejected) {
+          const legacyEvents = events.map(({ source_key_hash: _hash, ...rest }) => rest);
+          const legacyBody: IngestBatchRequest = { schema_version: 1, batch_id: randomUUID(), events: legacyEvents };
+          try {
+            const legacyResponse = await this.fetchImpl(`${this.opts.server_url}/api/v1/ingest/batch`, {
+              method: 'POST',
+              headers,
+              body: gzipSync(Buffer.from(JSON.stringify(legacyBody), 'utf8')),
+              signal: AbortSignal.timeout(30000),
+            });
+            if (legacyResponse.ok) {
+              parsed = parseIngestBatchResponse((await legacyResponse.json()) as unknown);
+            } else {
+              await legacyResponse.text().catch(() => '');
+            }
+          } catch {
+            /* keep the original rejection result below */
+          }
         }
         const rejectedByIndex = new Map<number, string>();
         for (const rej of parsed.rejected) rejectedByIndex.set(rej.index, rej.code);

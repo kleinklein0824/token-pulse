@@ -585,7 +585,7 @@ Map<String, dynamic> devicesJson() => <String, dynamic>{
           'online': true,
           'last_sync_at': '2026-03-15T01:55:00.000Z',
           'last_heartbeat_at': '2026-03-15T02:00:00.000Z',
-          'collector_version': '0.3.1',
+          'collector_version': '0.3.2',
           'platform': 'darwin-arm64',
           'harnesses': <String>['claude-code', 'codex'],
           'enabled_harnesses': <String>['claude-code', 'codex', 'gemini-cli'],

@@ -32,7 +32,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>TokenPulse 需要访问本地网络中的 TokenPulse 计量服务端（例如开发机上的 seed-mock 服务）。</string>
+	<string>TokenPulse 需要访问同一 Wi‑Fi 下电脑上运行的 TokenPulse 本机服务（局域网模式），用于在手机上查看电脑端统计的 Token 用量。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

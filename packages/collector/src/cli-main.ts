@@ -1,6 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
   PROVIDER_TYPES,
@@ -40,6 +41,7 @@ import {
   LOCAL_DEFAULT_PORT,
   LocalModeError,
   openLocalDashboard,
+  resolveLocalPaths,
   startLocalLoop,
   startLocalSession,
 } from './local.js';
@@ -77,7 +79,7 @@ interface ParsedArgs {
   flags: Record<string, FlagValue>;
 }
 
-const BOOLEAN_FLAGS = new Set(['help', 'version', 'once', 'dry-run', 'no-sync', 'sync', 'foreground', 'no-open', 'no-web', 'no-cloud-sync']);
+const BOOLEAN_FLAGS = new Set(['help', 'version', 'once', 'dry-run', 'no-sync', 'sync', 'foreground', 'no-open', 'no-web', 'no-cloud-sync', 'lan', 'no-lan']);
 
 function parseArgs(argv: string[], jsonPayloadMode: boolean): ParsedArgs {
   const positionals: string[] = [];
@@ -180,16 +182,21 @@ const ROOT_HELP = [
 const COMMAND_HELP: Record<string, string> = {
   local: [
     'Usage: token-pulse local [options]',
+    '       token-pulse local resync-cloud (--dry-run | --yes) [--rescan]',
     '',
     'Starts the local dashboard, collector and SQLite server in one process on 127.0.0.1.',
     'No cloud server, URL or token is needed: device and read tokens are created and kept automatically.',
     'Data lives in <data dir>/local/ (default ~/.token-pulse/local/), separate from cloud-mode files.',
+    'With --lan (or the dashboard switch) the same port also listens on the LAN interface so the IPA',
+    'phone app on the same Wi-Fi can connect using a LAN URL and the local Read Token.',
     'Purely local by default. If a cloud-mode config.json exists (or --cloud-url/--cloud-token or',
     'TOKEN_PULSE_CLOUD_SYNC_URL/TOKEN are set), events are also mirrored to that cloud server (hybrid mode);',
     'the local database stays primary and cloud failures never block the local dashboard.',
     '',
     'Options:',
-    '  --port <n>          Listen port on 127.0.0.1 (default ' + LOCAL_DEFAULT_PORT + '; 0 picks a free port)',
+    '  --port <n>          Listen port (default ' + LOCAL_DEFAULT_PORT + '; 0 picks a free port)',
+    '  --lan               Also listen on the LAN interface (0.0.0.0) for the phone app; default is loopback only',
+    '  --no-lan            Keep LAN access off even if it was enabled before (persisted in local.json)',
     '  --interval <sec>    Scan interval in seconds (default 30)',
     '  --web-dir <dir>     Serve a built dashboard from <dir> (default: auto-detect apps/ios_flutter/build/web)',
     '  --no-web            API only: do not serve the dashboard',
@@ -202,8 +209,17 @@ const COMMAND_HELP: Record<string, string> = {
     '  --no-cloud-sync     Stay purely local even if a cloud config or env target exists',
     '',
     'Environment: TOKEN_PULSE_HOME / --config isolate the base data directory; TOKEN_PULSE_WEB_DIR sets the web build directory;',
-    'TOKEN_PULSE_CLOUD_SYNC_URL + TOKEN_PULSE_CLOUD_SYNC_TOKEN set a hybrid cloud target.',
-    'The pairing endpoint /api/v1/local/pair answers only loopback clients with a local Origin (or none).',
+    'TOKEN_PULSE_CLOUD_SYNC_URL + TOKEN_PULSE_CLOUD_SYNC_TOKEN set a hybrid cloud target; TOKEN_PULSE_LAN=1|0 sets LAN access.',
+    'The pairing endpoint /api/v1/local/pair and the LAN switch /api/v1/local/lan answer only loopback clients',
+    'with a local Origin (or none); LAN clients can only use the read-token APIs, never pairing or admin.',
+    '',
+    'Subcommand resync-cloud:',
+    '  Clears the local_cloud_sync markers so the running local backend re-uploads every event in',
+    '  usage_events on its next hybrid-sync round. --yes first backs up server.sqlite with VACUUM INTO',
+    '  to <data dir>/local/server.sqlite.bak-<timestamp>. It never deletes usage_events or harness logs.',
+    '  Add --rescan (with the local backend stopped) to also clear the collector cursor state so the',
+    '  next local backend start re-reads every harness log and backfills source_key_hash on existing',
+    '  events. Without --rescan collector cursors are left untouched. --dry-run inspects counts only.',
   ].join('\n'),
   init: [
     'Usage: token-pulse init --server-url <url> --device-token <token> [options]',
@@ -626,6 +642,17 @@ async function cmdLocal(ctx: CliContext): Promise<number> {
   }
   const noOpen = flagBool(flags, 'no-open') || once || json;
   const noCloudSync = flagBool(flags, 'no-cloud-sync');
+  const lanFlag = flagBool(flags, 'lan');
+  const noLanFlag = flagBool(flags, 'no-lan');
+  if (lanFlag && noLanFlag) throw new CliUsageError('--lan and --no-lan cannot be used together');
+  let lanEnabled: boolean | undefined;
+  if (lanFlag) lanEnabled = true;
+  else if (noLanFlag) lanEnabled = false;
+  else {
+    const envLan = (env.TOKEN_PULSE_LAN ?? '').trim().toLowerCase();
+    if (envLan === '1' || envLan === 'true' || envLan === 'yes' || envLan === 'on') lanEnabled = true;
+    else if (envLan === '0' || envLan === 'false' || envLan === 'no' || envLan === 'off') lanEnabled = false;
+  }
   const cloudUrlRaw = flagString(flags, 'cloud-url');
   const cloudTokenRaw = flagString(flags, 'cloud-token');
   let cloudSync: Partial<CloudSyncConfig> | null | undefined;
@@ -658,6 +685,7 @@ async function cmdLocal(ctx: CliContext): Promise<number> {
       now: io.now,
       log: sessionLog,
       cloudSync,
+      lanEnabled,
     });
   } catch (error) {
     if (error instanceof LocalModeError) {
@@ -680,6 +708,8 @@ async function cmdLocal(ctx: CliContext): Promise<number> {
     read_token: maskToken(session.readToken),
     device_token: maskToken(session.deviceToken),
     interval_seconds: session.intervalSeconds,
+    lan_enabled: session.lanEnabled,
+    lan_urls: session.lanUrls,
     cloud_sync: session.cloudSync
       ? {
           enabled: true,
@@ -721,6 +751,16 @@ async function cmdLocal(ctx: CliContext): Promise<number> {
     printLine(io, 'data: ' + session.localPaths.dataDir);
     printLine(io, 'device: ' + session.deviceName + ' (' + session.deviceId + ')');
     printLine(io, 'interval: ' + session.intervalSeconds + 's  (Ctrl+C to stop)');
+    if (session.lanEnabled) {
+      if (session.lanUrls.length > 0) {
+        printLine(io, 'lan: enabled (same Wi-Fi) — phone server: ' + session.lanUrls.join(', '));
+        printLine(io, 'lan read token: ' + session.readToken);
+      } else {
+        printLine(io, 'lan: enabled but no LAN IPv4 address was found; connect this computer to Wi-Fi or Ethernet');
+      }
+    } else {
+      printLine(io, 'lan: off (loopback only; enable from the dashboard or with --lan)');
+    }
     if (session.cloudSync) {
       printLine(io, 'cloud sync: ' + session.cloudSync.server_url + ' (hybrid mode; local database stays primary)');
     } else {
@@ -785,6 +825,121 @@ async function cmdLocal(ctx: CliContext): Promise<number> {
     }
   });
   return 0;
+}
+
+/**
+ * Clear hybrid cloud-sync markers after a full local rescan so every event is re-uploaded with
+ * its device-independent source_key_hash. Safe to run while the local backend is serving: it only
+ * touches local_cloud_sync and backs up server.sqlite with VACUUM INTO first.
+ */
+async function cmdLocalResyncCloud(ctx: CliContext): Promise<number> {
+  const { io, flags, paths } = ctx;
+  const dryRun = flagBool(flags, 'dry-run');
+  const yes = flagBool(flags, 'yes');
+  const rescan = flagBool(flags, 'rescan');
+  if (!dryRun && !yes) {
+    throw new CliUsageError('local resync-cloud requires --yes (or --dry-run to inspect counts)');
+  }
+  const localPaths = resolveLocalPaths(paths);
+  const dbPath = path.join(localPaths.dataDir, 'server.sqlite');
+  if (!existsSync(dbPath)) {
+    throw new CliUsageError(`local database not found at ${dbPath}; run token-pulse local once first`);
+  }
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const hasSyncTable = Boolean(
+      db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'local_cloud_sync'").get(),
+    );
+    if (!hasSyncTable) throw new CliUsageError('local_cloud_sync table not found in the local database');
+    const count = (sql: string): number => Number((db.prepare(sql).get() as { n?: number } | undefined)?.n ?? 0);
+    const eventCount = count('SELECT COUNT(*) AS n FROM usage_events');
+    const tracked = count('SELECT COUNT(*) AS n FROM local_cloud_sync');
+    const untracked = count(
+      'SELECT COUNT(*) AS n FROM usage_events u LEFT JOIN local_cloud_sync s ON s.event_id = u.event_id WHERE s.event_id IS NULL',
+    );
+    const columns = db.prepare('PRAGMA table_info(usage_events)').all() as Array<{ name?: string }>;
+    const hasHashColumn = columns.some((column) => column.name === 'source_key_hash');
+    const withHash = hasHashColumn ? count('SELECT COUNT(*) AS n FROM usage_events WHERE source_key_hash IS NOT NULL') : 0;
+    const withoutHash = hasHashColumn ? eventCount - withHash : eventCount;
+    const statePath = localPaths.statePath;
+    const stateFiles = [statePath, `${statePath}-wal`, `${statePath}-shm`, `${statePath}-journal`].filter((file) => existsSync(file));
+    let localBackendRunning = false;
+    try {
+      const localConfig = JSON.parse(readFileSync(localPaths.configPath, 'utf8')) as { server_url?: string };
+      if (localConfig.server_url) {
+        const response = await fetch(`${localConfig.server_url}/api/v1/local/pair`, { signal: AbortSignal.timeout(1000) });
+        if (response.ok) {
+          const body = (await response.json()) as { ok?: boolean; mode?: string };
+          localBackendRunning = body.ok === true && body.mode === 'local';
+        }
+      }
+    } catch {
+      localBackendRunning = false;
+    }
+    const base = {
+      ok: true,
+      db_path: dbPath,
+      events: eventCount,
+      tracked,
+      untracked,
+      events_with_source_key_hash: withHash,
+      events_without_source_key_hash: withoutHash,
+      rescan,
+      collector_state_files: stateFiles.map((file) => path.basename(file)),
+      local_backend_running: localBackendRunning,
+    };
+    if (dryRun) {
+      if (flagBool(flags, 'json')) printJson(io, { ...base, dry_run: true });
+      else {
+        printLine(io, 'TokenPulse local resync-cloud (dry run)');
+        printLine(io, 'database: ' + dbPath);
+        printLine(io, 'events: ' + eventCount + '  sync-markers: ' + tracked + '  untracked: ' + untracked);
+        printLine(io, 'source_key_hash: ' + withHash + ' present, ' + withoutHash + ' missing');
+        if (rescan) {
+          printLine(io, 'collector state files: ' + (stateFiles.length ? stateFiles.map((file) => path.basename(file)).join(', ') : 'none'));
+          if (localBackendRunning) printLine(io, 'local backend is running; stop it before --yes --rescan');
+        }
+        printLine(io, 'no changes written; re-run with --yes to back up and clear the sync markers' + (rescan ? ' and collector state' : ''));
+      }
+      return 0;
+    }
+    if (rescan && localBackendRunning) {
+      throw new CliUsageError('local backend is still running; stop it before --yes --rescan so the collector state can be cleared safely');
+    }
+    const stamp = new Date(ctx.io.now ? ctx.io.now() : Date.now()).toISOString().replace(/[-:.TZ]/g, '');
+    let backupPath = path.join(localPaths.dataDir, `server.sqlite.bak-${stamp}`);
+    for (let suffix = 1; existsSync(backupPath); suffix += 1) {
+      backupPath = path.join(localPaths.dataDir, `server.sqlite.bak-${stamp}-${suffix}`);
+    }
+    db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
+    const result = db.prepare('DELETE FROM local_cloud_sync').run();
+    const cleared = Number(result.changes);
+    const clearedStateFiles: string[] = [];
+    if (rescan) {
+      for (const file of stateFiles) {
+        unlinkSync(file);
+        clearedStateFiles.push(path.basename(file));
+      }
+    }
+    const output = { ...base, dry_run: false, backup_path: backupPath, cleared, cleared_state_files: clearedStateFiles };
+    if (flagBool(flags, 'json')) printJson(io, output);
+    else {
+      printLine(io, 'TokenPulse local resync-cloud');
+      printLine(io, 'backup: ' + backupPath);
+      printLine(io, 'cleared sync markers: ' + cleared);
+      if (rescan) printLine(io, 'cleared collector state: ' + (clearedStateFiles.length ? clearedStateFiles.join(', ') : 'none'));
+      printLine(io, 'events queued for the next cloud sync round: ' + eventCount);
+      if (withoutHash > 0) {
+        printLine(io, rescan
+          ? 'note: ' + withoutHash + ' events have no source_key_hash yet; the next local backend start will re-scan all logs and backfill them'
+          : 'warning: ' + withoutHash + ' events have no source_key_hash yet; run a full rescan first');
+      }
+    }
+    return 0;
+  } finally {
+    db.close();
+  }
 }
 
 async function cmdRescan(ctx: CliContext): Promise<number> {
@@ -1213,6 +1368,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
       case 'init':
         return await cmdInit(ctx);
       case 'local':
+        if (positionals[1] === 'resync-cloud') return await cmdLocalResyncCloud(ctx);
         return await cmdLocal(ctx);
       case 'doctor':
         return await cmdDoctor(ctx);

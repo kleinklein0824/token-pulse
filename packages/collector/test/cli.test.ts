@@ -419,7 +419,7 @@ describe('CLI: ingest-hook', () => {
     const statePath = path.join(cli.dataDir, 'collector-state.sqlite');
     const events = outboxPayloads(statePath);
     expect(events).toHaveLength(1);
-    expect(Object.keys(events[0]!)).toHaveLength(23);
+    expect(Object.keys(events[0]!)).toHaveLength(24);
     expect(() => UsageEventSchema.parse(events[0])).not.toThrow();
     expect(events[0]!.harness_id).toBe('claude-code');
     expect(events[0]!.raw_model).toBe('claude-sonnet-4-5');

@@ -1,6 +1,6 @@
 {
   "name": "@token-pulse/server",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "TokenPulse cloud aggregation server: Hono + Drizzle ORM + SQLite WAL",
   "type": "module",

@@ -5,6 +5,7 @@ import type { RawUsageRecord, VendorAttribution } from './adapters/types.js';
 /** Exact 23-field UsageEvent whitelist (DESIGN §4.1). Payload JSON keys must equal this set. */
 export const USAGE_EVENT_KEYS = [
   'event_id',
+  'source_key_hash',
   'device_id',
   'device_name',
   'timestamp_utc',

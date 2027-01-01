@@ -14,6 +14,7 @@ import type {
   VendorOverviewResponse,
 } from '@token-pulse/shared';
 import { bearer, createHarness, ingestInit, makeEvent } from './helpers.js';
+import { computeEventId } from '@token-pulse/shared';
 import type { TestHarness } from './helpers.js';
 
 const open: TestHarness[] = [];
@@ -318,6 +319,112 @@ describe('ingest idempotency and validation', () => {
     expect(stale.body).toEqual({ inserted: 0, deduplicated: 1, rejected: [] });
     const markerAgain = h.ctx.deps.sqlite.prepare('SELECT COUNT(*) AS c FROM local_cloud_sync WHERE event_id = ?').get(full.event_id) as { c: number };
     expect(markerAgain.c).toBe(0);
+  });
+
+  it('deduplicates the same logical source_key_hash when another uploader derived a different event_id', async () => {
+    const h = newHarness();
+    const device = await h.createDeviceToken('Device A');
+    const cloudDeviceId = 'e'.repeat(64);
+    const localDeviceId = 'c'.repeat(64);
+    const sourceKey = 'req-hybrid-1';
+    const localDerived = makeEvent({
+      deviceId: localDeviceId,
+      deviceName: 'Device A',
+      sourceKey,
+      timestamp: '2026-06-15T02:00:00.000Z',
+      tokens: { input: 20, output: 0, cacheRead: 100, cacheWrite: 4 },
+    });
+    const canonical = makeEvent({
+      deviceId: cloudDeviceId,
+      deviceName: 'Device A',
+      sourceKey,
+      timestamp: '2026-06-15T02:00:00.000Z',
+      tokens: { input: 20, output: 0, cacheRead: 100, cacheWrite: 4 },
+    });
+    const mirror = { ...localDerived, device_id: cloudDeviceId, device_name: 'Device A' };
+    expect(mirror.event_id).toBe(computeEventId(localDeviceId, 'claude-code', sourceKey));
+    expect(mirror.event_id).not.toBe(canonical.event_id);
+    expect(mirror.source_key_hash).toBe(canonical.source_key_hash);
+
+    const first = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([canonical], device.token));
+    expect(first.body).toEqual({ inserted: 1, deduplicated: 0, rejected: [] });
+    const second = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([mirror], device.token));
+    expect(second.body).toEqual({ inserted: 0, deduplicated: 1, rejected: [] });
+
+    const summary = await h.json<SummaryResponse>('/api/v1/summary?range=custom&from=2026-06-15&to=2026-06-15', {
+      headers: h.adminHeaders,
+    });
+    expect(summary.body.totals.event_count).toBe(1);
+    expect(summary.body.totals.total_tokens).toBe(124);
+    expect(summary.res.headers.get('cache-control')).toBe('no-store');
+    const rows = h.ctx.deps.sqlite.prepare('SELECT event_id, source_key_hash FROM usage_events').all() as Array<{
+      event_id: string;
+      source_key_hash: string | null;
+    }>;
+    expect(rows).toEqual([{ event_id: canonical.event_id, source_key_hash: canonical.source_key_hash as string }]);
+  });
+
+  it('upgrades a larger snapshot through the logical source_key_hash match', async () => {
+    const h = newHarness();
+    const device = await h.createDeviceToken('Device A');
+    const cloudDeviceId = 'f'.repeat(64);
+    const partialUploaderId = 'd'.repeat(64);
+    const fullUploaderId = '1'.repeat(64);
+    const sourceKey = 'req-hybrid-upgrade';
+    const partial = makeEvent({
+      deviceId: partialUploaderId,
+      deviceName: 'Device A',
+      sourceKey,
+      timestamp: '2026-06-15T02:00:00.000Z',
+      tokens: { input: 20, output: 0, cacheRead: 100, cacheWrite: 4 },
+    });
+    const full = makeEvent({
+      deviceId: fullUploaderId,
+      deviceName: 'Device A',
+      sourceKey,
+      timestamp: '2026-06-15T02:00:05.000Z',
+      tokens: { input: 20, output: 120, cacheRead: 100, cacheWrite: 4 },
+    });
+    const partialMirror = { ...partial, device_id: cloudDeviceId, device_name: 'Device A' };
+    const fullMirror = { ...full, device_id: cloudDeviceId, device_name: 'Device A' };
+    expect(partialMirror.event_id).not.toBe(fullMirror.event_id);
+
+    const first = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([partialMirror], device.token));
+    expect(first.body).toEqual({ inserted: 1, deduplicated: 0, rejected: [] });
+    const upgrade = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([fullMirror], device.token));
+    expect(upgrade.body).toEqual({ inserted: 0, deduplicated: 1, corrected: 1, rejected: [] });
+
+    const rows = h.ctx.deps.sqlite.prepare('SELECT event_id, total_tokens, output_tokens, timestamp_utc FROM usage_events').all() as Array<{
+      event_id: string;
+      total_tokens: number;
+      output_tokens: number;
+      timestamp_utc: string;
+    }>;
+    expect(rows).toEqual([
+      { event_id: partialMirror.event_id, total_tokens: 244, output_tokens: 120, timestamp_utc: '2026-06-15T02:00:00.000Z' },
+    ]);
+    const summary = await h.json<SummaryResponse>('/api/v1/summary?range=custom&from=2026-06-15&to=2026-06-15', {
+      headers: h.adminHeaders,
+    });
+    expect(summary.body.totals.event_count).toBe(1);
+    expect(summary.body.totals.total_tokens).toBe(244);
+  });
+
+  it('backfills source_key_hash on a legacy row matched by event_id', async () => {
+    const h = newHarness();
+    const device = await h.createDeviceToken('Device A');
+    const deviceId = device.deviceId as string;
+    const event = makeEvent({ deviceId, deviceName: 'Device A', sourceKey: 'req-legacy' });
+    const legacy = { ...event } as Partial<UsageEvent>;
+    delete legacy.source_key_hash;
+    const first = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([legacy], device.token));
+    expect(first.body).toEqual({ inserted: 1, deduplicated: 0, rejected: [] });
+    const backfill = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([event], device.token));
+    expect(backfill.body).toEqual({ inserted: 0, deduplicated: 1, rejected: [] });
+    const row = h.ctx.deps.sqlite.prepare('SELECT source_key_hash FROM usage_events WHERE event_id = ?').get(event.event_id) as {
+      source_key_hash: string | null;
+    };
+    expect(row.source_key_hash).toBe(event.source_key_hash as string);
   });
 
   it('rejects invalid events individually while accepting valid ones', async () => {

@@ -2,7 +2,7 @@ import type { ProviderType } from './constants.js';
 import type { CatalogConfig, UsageEvent, VendorMapEntry } from './types.js';
 import type { TokenCountInput } from './usage.js';
 import { DEFAULT_CATALOG } from './catalog.js';
-import { computeEventId } from './ids.js';
+import { computeEventId, computeSourceKeyHash } from './ids.js';
 import { normalizeModel } from './normalize.js';
 import { estimateUsageCost } from './pricing.js';
 import { normalizeTokenCounts } from './usage.js';
@@ -96,6 +96,7 @@ export function buildUsageEvent(input: BuildUsageEventInput): UsageEvent {
   });
   return {
     event_id: computeEventId(deviceId, harnessId, sourceKey),
+    source_key_hash: computeSourceKeyHash(sourceKey),
     device_id: deviceId,
     device_name: deviceName,
     timestamp_utc: timestampUtc,

@@ -287,7 +287,7 @@ void main() {
       expect(mac.deviceName, 'MacBook Pro 16');
       expect(mac.online, isTrue);
       expect(mac.platform, 'darwin-arm64');
-      expect(mac.collectorVersion, '0.3.1');
+      expect(mac.collectorVersion, '0.3.2');
       expect(mac.lastSyncAt, '2026-03-15T01:55:00.000Z');
       expect(mac.lastHeartbeatAt, '2026-03-15T02:00:00.000Z');
       expect(mac.harnesses, <String>['claude-code', 'codex']);

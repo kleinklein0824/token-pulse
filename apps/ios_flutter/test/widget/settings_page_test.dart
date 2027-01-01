@@ -46,7 +46,7 @@ void main() {
     expect(find.descendant(of: mac, matching: find.text('MacBook Pro 16')), findsOneWidget);
     expect(find.descendant(of: mac, matching: find.text('在线')), findsOneWidget);
     expect(find.descendant(of: mac, matching: find.text('darwin-arm64')), findsOneWidget);
-    expect(find.descendant(of: mac, matching: find.text('collector 0.3.1')), findsOneWidget);
+    expect(find.descendant(of: mac, matching: find.text('collector 0.3.2')), findsOneWidget);
     expect(find.descendant(of: mac, matching: find.text('30 天 1,234 次事件')), findsOneWidget);
     expect(find.descendant(of: mac, matching: find.text('最后同步')), findsOneWidget);
     expect(find.descendant(of: mac, matching: find.text('最后心跳')), findsOneWidget);

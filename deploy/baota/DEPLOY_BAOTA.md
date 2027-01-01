@@ -229,6 +229,44 @@ token-pulse rescan --json
 
 `rescan` 会先停止正在运行的 daemon，清空本地游标与 outbox，重新扫描本机全部日志、按新规则归因并按官方目录计价后上传，最后自动重启 daemon。重扫完成前看板为空属正常；历史日志多的电脑（例如 Claude Code 数万条记录）首轮可能需要数十秒。
 
+### 修复云端重复计数（source_key_hash 逻辑去重，2027-01-01）
+
+旧版云端 Server 只按 `event_id` 去重；同一台电脑上的本地混合模式（`token-pulse local`）与旧云端 daemon 用不同 `device_id` 计算 `event_id`，同一批日志会以两份不同 `event_id` 上传，导致手机云端看板约为电脑端的两倍。新版本新增 `source_key_hash`（由原始 `source_key` 计算的 SHA-256），Server 按 `(device_id, harness_id, source_key_hash)` 做逻辑去重，并在数据更新时保留较大的快照；`/api/v1/*` 响应加 `Cache-Control: no-store`。
+
+**服务器端（只需一次）**：
+
+1. 先按下一节「备份与恢复」备份数据卷（或停容器复制 `/data/tokenpulse.sqlite*`）。
+2. 上传新的 `tokenpulse-server-baota.zip` 解压覆盖到 `/www/wwwroot/token-pulse-server/`（保留 `.env`），执行 `bash deploy.sh`；启动时会自动执行迁移 `0004_source_key_hash.sql`。确认 `curl -s http://127.0.0.1:8787/health` 的 `version` 为 `0.3.2` 或更高。
+3. 删除这台电脑旧的重复历史：
+
+   ```bash
+   cd /www/wwwroot/token-pulse-server
+   bash repair-history.sh --device DEVICE_ID --keep-catalog
+   ```
+
+   把 `DEVICE_ID` 换成自己云端看板里的设备 ID（或先执行 `bash repair-history.sh` 列出全部设备）。`--keep-catalog` 只清用量事件、不动定价目录；设备、Token、审计日志都会保留。
+
+**电脑端（本地混合模式）**：
+
+1. 停止正在运行的本机服务（`token-pulse local` 进程，或本机启动助手里启动的后端）。
+2. 在仓库目录执行（先用 `--dry-run` 检查，再 `--yes`）：
+
+   ```bash
+   pnpm --filter @token-pulse/collector build
+   node packages/collector/dist/cli.js local resync-cloud --dry-run --rescan --json
+   node packages/collector/dist/cli.js local resync-cloud --yes --rescan --json
+   ```
+
+   `--yes` 会先用 `VACUUM INTO` 备份 `~/.token-pulse/local/server.sqlite`，清空 `local_cloud_sync` 标记，并删除本地 collector 游标状态；不会删除 `usage_events` 或原始日志。`--rescan` 要求本机后端已停止，若仍在运行会拒绝执行。
+3. 重新启动本机后端（桌面端「启动」按钮或 `token-pulse local --no-open --port 8787`）。首轮会重扫全部日志、补齐 `source_key_hash` 并重传云端；等待云端 `cloud_pending` 归零。
+4. 在仓库目录运行对账脚本，验证本地与云端在 today/7d/30d、`tz_offset_minutes=-480` 下的总 token、事件数和分 harness 明细完全一致：
+
+   ```bash
+   node scripts/verify_sync_parity.mjs
+   ```
+
+   脚本只读、不会打印 Token；不匹配时退出码为 1。完成后在 iPhone 上强杀并重开 TokenPulse，下拉刷新即可看到与电脑一致的数字。
+
 ### 备份与恢复
 
 数据卷名已固定为 `token-pulse-data`（容器内 `/data/tokenpulse.sqlite` 及 WAL 文件）。最稳妥的备份方式是短暂停止写入后复制整个目录：

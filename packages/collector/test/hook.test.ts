@@ -43,7 +43,7 @@ describe('generic hook ingestion', () => {
     expect(events).toHaveLength(1);
     const event = events[0]!;
     expect(Object.keys(event).sort()).toEqual([...USAGE_EVENT_KEYS].sort());
-    expect(Object.keys(event)).toHaveLength(23);
+    expect(Object.keys(event)).toHaveLength(24);
     expect(event.event_id).toBe(res.event_id);
     expect(event.harness_id).toBe('claude-code');
     expect(event.harness_version).toBe('2.1.0');
@@ -101,7 +101,7 @@ describe('generic hook ingestion', () => {
       expect(raw).not.toContain(canary);
       expect(stateText).not.toContain(canary);
     }
-    expect(Object.keys(outboxPayloads(ctx.paths.statePath)[0]!)).toHaveLength(23);
+    expect(Object.keys(outboxPayloads(ctx.paths.statePath)[0]!)).toHaveLength(24);
     engine.close();
   });
 
