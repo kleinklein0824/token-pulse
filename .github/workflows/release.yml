@@ -1,7 +1,8 @@
 name: Release
 
 # Triggered by version tags (v*): validates the Node workspace, builds the
-# unsigned IPA and the Baota server bundle, then publishes a GitHub Release.
+# unsigned IPA, the Baota server bundle and the Windows desktop packages,
+# then publishes a GitHub Release.
 on:
   push:
     tags:
@@ -84,9 +85,71 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-windows:
+    name: Build Windows desktop bundle
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.7.0'
+          cache: 'pnpm'
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Node workspace
+        run: pnpm run build
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: apps/ios_flutter
+        run: flutter pub get
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows portable zip and installer
+        run: python scripts/build_windows_bundle.py
+
+      - name: Verify Windows artifacts
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $zip = "dist/TokenPulse-v$version-windows-x64-portable.zip"
+          $setup = "dist/TokenPulse-v$version-windows-x64-setup.exe"
+          if (-not (Test-Path $zip)) { throw "missing $zip" }
+          if (-not (Test-Path $setup)) { throw "missing $setup" }
+          Get-Item $zip, $setup | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tokenpulse-windows
+          path: |
+            dist/TokenPulse-v*-windows-x64-portable.zip
+            dist/TokenPulse-v*-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
   publish:
     name: Publish GitHub Release
-    needs: [build-ipa, verify-node, build-server-bundle]
+    needs: [build-ipa, verify-node, build-server-bundle, build-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -104,12 +167,24 @@ jobs:
           name: tokenpulse-server-baota
           path: release-assets/server
 
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tokenpulse-windows
+          path: release-assets/windows
+
       - name: Assemble release assets and notes
         shell: bash
         run: |
           set -euo pipefail
           cp release-assets/ipa/TokenPulse-unsigned.ipa "release-assets/TokenPulse-unsigned-${GITHUB_REF_NAME}.ipa"
           cp release-assets/server/tokenpulse-server-baota.zip "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip"
+          cp release-assets/windows/TokenPulse-v*-windows-x64-portable.zip release-assets/
+          cp release-assets/windows/TokenPulse-v*-windows-x64-setup.exe release-assets/
+          WIN_ZIP="TokenPulse-v${GITHUB_REF_NAME#v}-windows-x64-portable.zip"
+          WIN_SETUP="TokenPulse-v${GITHUB_REF_NAME#v}-windows-x64-setup.exe"
+          test -f "release-assets/${WIN_ZIP}"
+          test -f "release-assets/${WIN_SETUP}"
           if [ -f ".github/release-notes/${GITHUB_REF_NAME}.md" ]; then
             cp ".github/release-notes/${GITHUB_REF_NAME}.md" release-notes.md
           else
@@ -124,14 +199,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          WIN_ZIP="TokenPulse-v${GITHUB_REF_NAME#v}-windows-x64-portable.zip"
+          WIN_SETUP="TokenPulse-v${GITHUB_REF_NAME#v}-windows-x64-setup.exe"
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" \
               "release-assets/TokenPulse-unsigned-${GITHUB_REF_NAME}.ipa" \
-              "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip" --clobber
+              "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip" \
+              "release-assets/${WIN_ZIP}" \
+              "release-assets/${WIN_SETUP}" --clobber
+            gh release edit "${GITHUB_REF_NAME}" --notes-file release-notes.md
           else
             gh release create "${GITHUB_REF_NAME}" \
               "release-assets/TokenPulse-unsigned-${GITHUB_REF_NAME}.ipa" \
               "release-assets/tokenpulse-server-baota-${GITHUB_REF_NAME}.zip" \
+              "release-assets/${WIN_ZIP}" \
+              "release-assets/${WIN_SETUP}" \
               --title "TokenPulse ${GITHUB_REF_NAME}" \
               --notes-file release-notes.md \
               --verify-tag
