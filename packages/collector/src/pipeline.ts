@@ -33,6 +33,13 @@ export function localOffsetMinutes(now: Date = new Date()): number {
   return -now.getTimezoneOffset();
 }
 
+/** Timezone offset (minutes east of UTC) at an event's own timestamp, not the scan time. */
+export function offsetMinutesAt(timestampUtc: string | number, fallback: number): number {
+  const date = new Date(timestampUtc);
+  if (Number.isNaN(date.getTime())) return fallback;
+  return -date.getTimezoneOffset();
+}
+
 /**
  * Monotonic raw snapshot size used for cross-scan dedupe of the same source_key.
  * Every adapter canonicalizes output as inclusive of reasoning (shared builder
@@ -112,6 +119,10 @@ export interface BuildEventOptions {
  */
 export function buildEventFromRaw(raw: RawUsageRecord, opts: BuildEventOptions): UsageEvent {
   const { sessionHash, projectHash } = hashIdentity(opts.salt, raw, opts.platform ?? process.platform);
+  // local_date belongs to the event's local calendar day at the event timestamp; using the
+  // scan-time offset misdates events around DST changes or older logs scanned later.
+  const eventOffset =
+    raw.local_date !== undefined ? opts.localOffsetMinutes : offsetMinutesAt(raw.timestamp_utc, opts.localOffsetMinutes);
   const event = buildUsageEvent({
     deviceId: opts.deviceId,
     deviceName: opts.deviceName,
@@ -119,7 +130,7 @@ export function buildEventFromRaw(raw: RawUsageRecord, opts: BuildEventOptions):
     harnessVersion: raw.harness_version ?? 'unknown',
     timestamp: raw.timestamp_utc,
     localDate: raw.local_date,
-    utcOffsetMinutes: opts.localOffsetMinutes,
+    utcOffsetMinutes: eventOffset,
     sessionHash,
     projectHash,
     rawModel: raw.model_raw,

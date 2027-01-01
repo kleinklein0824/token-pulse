@@ -120,7 +120,9 @@ export class AntigravityAdapter extends BaseAdapter {
       if (!tables.has('steps') || !tables.has('gen_metadata')) {
         return { records: [], nextByteOffset: ctx.file.size, nextLineOffset: 0, warnings: ['antigravity schema mismatch'], degraded: true };
       }
-      const kvKey = LAST_IDX_PREFIX + ctx.fileKey;
+      // Scope the cursor to this database file identity and parser version so a replaced
+      // or re-created DB does not inherit a stale high-water mark.
+      const kvKey = `${LAST_IDX_PREFIX}:${ctx.fileKey}:${ctx.file.inode}:${this.parserVersion}`;
       const savedRaw = ctx.kv.get(kvKey);
       const lastIdx = savedRaw !== null && Number.isFinite(Number(savedRaw)) ? Number(savedRaw) : 0;
       const genCols = tableColumns(db, 'gen_metadata');

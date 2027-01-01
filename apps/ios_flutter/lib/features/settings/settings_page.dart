@@ -7,10 +7,12 @@ import '../../core/errors/api_exception.dart';
 import '../../core/formatters/formatters.dart';
 import '../../core/storage/config_store.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/liuli_style.dart';
 import '../../data/models/catalog.dart';
 import '../../data/models/devices.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/liuli_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/ui_state_providers.dart';
 import '../../services/local_backend.dart';
@@ -391,6 +393,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final range = ref.watch(rangeProvider);
     final catalogAsync = ref.watch(catalogProvider);
     final themeState = ref.watch(themeProvider);
+    final LiuliEffectStyle liuliStyle = ref.watch(liuliStyleProvider);
 
     return SafeArea(
       bottom: false,
@@ -724,6 +727,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          _LiuliEffectCard(
+            selected: liuliStyle,
+            onSelect: (style) {
+              ref.read(liuliStyleProvider.notifier).select(style);
+            },
+            onPreview: () => ref.read(liuliPreviewTickProvider.notifier).play(),
           ),
           const SizedBox(height: 20),
           const SectionHeader(title: '设备', subtitle: '各开发机采集器状态与在线心跳'),
@@ -1259,6 +1270,251 @@ class _SettingsLocalConnectionCard extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "琉璃光效" picker: lets the user choose the mood of the glazed-light bloom
+/// that plays when the usage island opens, and replay it as a full-screen
+/// preview. The selection is persisted through [liuliStyleProvider].
+class _LiuliEffectCard extends StatelessWidget {
+  const _LiuliEffectCard({
+    required this.selected,
+    required this.onSelect,
+    required this.onPreview,
+  });
+
+  final LiuliEffectStyle selected;
+  final ValueChanged<LiuliEffectStyle> onSelect;
+  final VoidCallback onPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final isDark = context.isDark;
+    return GlassCard(
+      key: const ValueKey<String>('settings-liuli-card'),
+      tier: GlassTier.inset,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.auto_awesome_rounded, size: 15, color: palette.accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '琉璃光效',
+                  style: context.texts.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '当前：${selected.label}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: context.texts.labelSmall?.copyWith(
+                    color: palette.onMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '打开日卡或月卡时在页面边缘流动的琉璃光影，选一款喜欢的质感，点一下就会预览。',
+            style: context.texts.labelSmall?.copyWith(
+              color: palette.onMuted,
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final double tileWidth = ((constraints.maxWidth - 10) / 2)
+                  .clamp(104.0, 220.0)
+                  .toDouble();
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: <Widget>[
+                  for (final style in LiuliEffectStyle.values)
+                    SizedBox(
+                      width: tileWidth,
+                      child: _LiuliStyleTile(
+                        style: style,
+                        selected: style == selected,
+                        isDark: isDark,
+                        palette: palette,
+                        onTap: () => onSelect(style),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          if (selected.isEnabled) ...<Widget>[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton.icon(
+                key: const ValueKey<String>('settings-liuli-preview'),
+                onPressed: onPreview,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(44, 36),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 8,
+                  ),
+                  foregroundColor: palette.accent,
+                  side: BorderSide(
+                    color: palette.accent.withValues(alpha: 0.40),
+                  ),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                label: const Text('预览光效'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One selectable glazed-light style: gradient swatch, name and description.
+class _LiuliStyleTile extends StatelessWidget {
+  const _LiuliStyleTile({
+    required this.style,
+    required this.selected,
+    required this.isDark,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final LiuliEffectStyle style;
+  final bool selected;
+  final bool isDark;
+  final AppPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Color> swatch = liuliSwatchColors(
+      style,
+      base: palette.accentBright,
+      secondary: palette.accentSecondary,
+      isDark: isDark,
+    );
+    final Color primary = swatch.first;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${style.label}光效 ${style.description}',
+      child: GestureDetector(
+        key: ValueKey<String>('settings-liuli-${style.storageId}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: selected
+                ? primary.withValues(alpha: isDark ? 0.16 : 0.10)
+                : palette.insetFill.withValues(alpha: 0.55),
+            border: Border.all(
+              color: selected
+                  ? primary.withValues(alpha: 0.78)
+                  : palette.hairline,
+              width: selected ? 1.1 : 0.8,
+            ),
+            boxShadow: selected
+                ? <BoxShadow>[
+                    BoxShadow(
+                      color: primary.withValues(alpha: 0.20),
+                      blurRadius: 14,
+                      spreadRadius: -4,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      gradient: style.isEnabled
+                          ? LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: <Color>[swatch[0], swatch[1], swatch[2]],
+                            )
+                          : null,
+                      color: style.isEnabled
+                          ? null
+                          : palette.onMuted.withValues(alpha: 0.14),
+                      boxShadow: style.isEnabled
+                          ? <BoxShadow>[
+                              BoxShadow(
+                                color: swatch[0].withValues(alpha: 0.38),
+                                blurRadius: 10,
+                                spreadRadius: -2,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: style.isEnabled
+                        ? const SizedBox.shrink()
+                        : Icon(
+                            Icons.block_rounded,
+                            size: 14,
+                            color: palette.onMuted,
+                          ),
+                  ),
+                  const Spacer(),
+                  if (selected)
+                    Icon(Icons.check_circle_rounded, size: 16, color: primary),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                style.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.texts.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: selected ? palette.ink : palette.inkSecondary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                style.description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.texts.labelSmall?.copyWith(
+                  fontSize: 9.8,
+                  height: 1.3,
+                  color: palette.onMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

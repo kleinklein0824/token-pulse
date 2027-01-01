@@ -289,6 +289,56 @@ describe('codex adapter', () => {
     expect(events.some((e) => String(e.event_id).includes('token_count'))).toBe(false);
     expect(events.some((e) => e.input_tokens === 777)).toBe(false);
   });
+
+  it('emits a token_count with a new response_id that no token_usage_record covers', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const dir = path.join(ctx.home, '.codex', 'sessions', '2026', '01', '15');
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'rollout-new-response.jsonl');
+    writeJsonl(file, [
+      {
+        timestamp: '2026-01-15T10:00:00.000Z',
+        type: 'session_meta',
+        payload: { id: 'session-codex-new', timestamp: '2026-01-15T10:00:00.000Z', cwd: '/home/canary-user/codex-new', cli_version: '0.43.0', model_provider: 'openai', model: 'gpt-5-codex' },
+      },
+      {
+        timestamp: '2026-01-15T10:00:10.000Z',
+        type: 'token_usage_record',
+        payload: { response_id: 'resp_known', session_id: 'session-codex-new', model: 'gpt-5-codex', model_provider: 'openai', usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 10, total_tokens: 110 } },
+      },
+    ]);
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'codex' });
+    expect(r1.totals.enqueued).toBe(1);
+    appendFileSync(
+      file,
+      JSON.stringify({
+        timestamp: '2026-01-15T10:00:20.000Z',
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          response_id: 'resp_new_only',
+          session_id: 'session-codex-new',
+          info: { last_token_usage: { input_tokens: 300, cached_input_tokens: 20, output_tokens: 30, reasoning_output_tokens: 5, total_tokens: 330 } },
+        },
+      }) + '\n',
+      'utf8',
+    );
+    ctx.clock.now += 5000;
+    const r2 = await engine.scanOnce({ harnessId: 'codex' });
+    engine.close();
+    expect(r2.totals.enqueued).toBe(1);
+    expect(r2.totals.duplicates).toBe(0);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const e = events.find((ev) => ev.event_id === computeEventId(ctx.config.device_id, 'codex', 'resp_new_only'));
+    expect(e).toBeDefined();
+    expect(e!.input_tokens).toBe(280);
+    expect(e!.cache_read_tokens).toBe(20);
+    expect(e!.output_tokens).toBe(30);
+    expect(e!.reasoning_tokens).toBe(5);
+    expect(e!.total_tokens).toBe(330);
+  });
 });
 
 describe('deepseek-harness (dsh) adapter', () => {
@@ -686,6 +736,48 @@ describe('opencode adapter', () => {
     expect(e).toBeDefined();
     expect(e!.input_tokens).toBe(30);
     expect(e!.output_tokens).toBe(3);
+  });
+
+  it('re-reads an in-place message update through time_updated and upgrades its outbox snapshot', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const info = fx.buildOpenCodeDb(ctx.home, FIXED_NOW);
+    const engine = ctx.engine();
+    const r1 = await engine.scanOnce({ harnessId: 'opencode' });
+    expect(r1.totals.enqueued).toBe(1);
+    const updatedAt = FIXED_NOW + 2000;
+    const db = new DatabaseSync(info.file);
+    try {
+      db.prepare('UPDATE message SET data = ?, time_updated = ? WHERE id = ?').run(
+        JSON.stringify({
+          role: 'assistant',
+          providerID: 'openrouter',
+          modelID: 'anthropic/claude-sonnet-4-5',
+          tokens: { input: 600, output: 150, reasoning: 20, cache: { read: 50, write: 10 } },
+        }),
+        updatedAt,
+        'msg_opencode_1',
+      );
+    } finally {
+      db.close();
+    }
+    ctx.clock.now += 5000;
+    const r2 = await engine.scanOnce({ harnessId: 'opencode' });
+    expect(r2.totals.enqueued).toBe(1);
+    expect(r2.totals.duplicates).toBe(0);
+    engine.close();
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.input_tokens).toBe(600);
+    expect(events[0]!.output_tokens).toBe(170);
+    expect(events[0]!.reasoning_tokens).toBe(20);
+    expect(events[0]!.total_tokens).toBe(830);
+    const state = new DatabaseSync(ctx.paths.statePath, { readOnly: true });
+    try {
+      const row = state.prepare("SELECT value FROM kv WHERE key LIKE 'opencode.cursor:%'").get() as Record<string, unknown>;
+      expect(JSON.parse(String(row.value))).toEqual([updatedAt, 'msg_opencode_1']);
+    } finally {
+      state.close();
+    }
   });
 });
 

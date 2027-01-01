@@ -24,12 +24,17 @@ class AppConstants {
   // ---- Local cache / non-sensitive UI state keys (shared_preferences) ----
   static const String cacheKeyPrefix = 'tp_cache_v1_';
   static const String uiRangeKey = 'tp_ui_range';
+
   /// Persisted JSON of the selected theme preset and optional custom palette.
   static const String uiThemeKey = 'tp_ui_theme';
+
+  /// Persisted glazed-light (琉璃光) effect style id for the usage island.
+  static const String uiLiuliKey = 'tp_ui_liuli';
 
   // ---- Secure storage keys (Keychain via flutter_secure_storage) ----
   static const String serverUrlKey = 'server_url';
   static const String readTokenKey = 'read_token';
+
   /// Active backend mode: 'cloud' (default) or 'local'.
   static const String configModeKey = 'config_mode';
   // Saved cloud profile (kept while the local mode is active, and vice versa).
@@ -113,7 +118,14 @@ String harnessDisplayName(String harnessId) {
   final trimmed = harnessId.trim();
   if (trimmed.isEmpty) return harnessId;
   if (RegExp(r'^[a-z0-9-]+$').hasMatch(trimmed)) {
-    return trimmed.split('-').map((part) => part.isEmpty ? part : '${part[0].toUpperCase()}${part.substring(1)}').join(' ');
+    return trimmed
+        .split('-')
+        .map(
+          (part) => part.isEmpty
+              ? part
+              : '${part[0].toUpperCase()}${part.substring(1)}',
+        )
+        .join(' ');
   }
   return trimmed;
 }

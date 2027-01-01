@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -7,10 +8,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/formatters/formatters.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/liuli_style.dart';
 import '../../data/models/summary.dart';
 import '../../data/repository.dart';
 import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/liuli_provider.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/rim_wave.dart';
 import '../usage_island/usage_island.dart';
@@ -50,8 +53,40 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   bool _expanded = false;
   UsageIslandTab _tab = UsageIslandTab.day;
+  LiuliEffectStyle? _previewStyle;
+  int _previewToken = 0;
+  int _previewTickSeen = 0;
+  Timer? _previewTimer;
 
   StatefulNavigationShell get navigationShell => widget.navigationShell;
+
+  @override
+  void dispose() {
+    _previewTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Replays the selected glazed-light effect over the whole shell so the user
+  /// can judge it without opening the usage card first.
+  void _playPreview(LiuliEffectStyle style) {
+    _previewTimer?.cancel();
+    if (!style.isEnabled) {
+      if (_previewStyle != null && mounted) {
+        setState(() => _previewStyle = null);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _previewStyle = style;
+      _previewToken++;
+    });
+    _previewTimer = Timer(const Duration(milliseconds: 3050), () {
+      if (mounted && _previewStyle != null) {
+        setState(() => _previewStyle = null);
+      }
+    });
+  }
 
   /// The overlay stays open until the user closes it or taps the blurred
   /// backdrop, so reading the month card is never interrupted by a timer.
@@ -97,6 +132,18 @@ class _AppShellState extends ConsumerState<AppShell> {
     final monthRangeLabel = '${formatDate(monthStart)} 至 ${formatDate(now)}';
     final todayLabel = formatDate(now);
     final overlayOpen = showIsland && _expanded;
+    final LiuliEffectStyle liuliStyle = ref.watch(liuliStyleProvider);
+    final int previewTick = ref.watch(liuliPreviewTickProvider);
+    if (previewTick != _previewTickSeen) {
+      _previewTickSeen = previewTick;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _playPreview(ref.read(liuliStyleProvider));
+      });
+    }
+    ref.listen<LiuliEffectStyle>(liuliStyleProvider, (previous, next) {
+      if (next.isEnabled && next != previous) _playPreview(next);
+    });
+    final LiuliEffectStyle? previewStyle = _previewStyle;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -157,51 +204,49 @@ class _AppShellState extends ConsumerState<AppShell> {
                     borderRadius: radius,
                     child: BackdropFilter(
                       filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
-                      child: RimBorder(
-                        borderRadius: radius,
-                        strokeWidth: 1.1,
-                        accent: palette.accentBright,
-                        glow: true,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: palette.heroFill,
+                          borderRadius: radius,
+                          border: Border.all(
+                            color: palette.glassBorder,
+                            width: 1,
+                          ),
+                        ),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: palette.heroFill,
                             borderRadius: radius,
-                          ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: radius,
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: <Color>[
-                                  Colors.white.withValues(
-                                    alpha: isDark ? 0.08 : 0.26,
-                                  ),
-                                  Colors.white.withValues(alpha: 0.0),
-                                ],
-                              ),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: <Color>[
+                                Colors.white.withValues(
+                                  alpha: isDark ? 0.08 : 0.26,
+                                ),
+                                Colors.white.withValues(alpha: 0.0),
+                              ],
                             ),
-                            child: SizedBox(
-                              height: 58,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 7,
-                                ),
-                                child: Row(
-                                  children: <Widget>[
-                                    for (var i = 0; i < _tabs.length; i++)
-                                      _TabButton(
-                                        key: ValueKey<String>('tab-$i'),
-                                        icon: _tabs[i].icon,
-                                        activeIcon: _tabs[i].activeIcon,
-                                        label: _tabs[i].label,
-                                        selected:
-                                            navigationShell.currentIndex == i,
-                                        onTap: () => _onTap(i),
-                                      ),
-                                  ],
-                                ),
+                          ),
+                          child: SizedBox(
+                            height: 58,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 7,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  for (var i = 0; i < _tabs.length; i++)
+                                    _TabButton(
+                                      key: ValueKey<String>('tab-$i'),
+                                      icon: _tabs[i].icon,
+                                      activeIcon: _tabs[i].activeIcon,
+                                      label: _tabs[i].label,
+                                      selected:
+                                          navigationShell.currentIndex == i,
+                                      onTap: () => _onTap(i),
+                                    ),
+                                ],
                               ),
                             ),
                           ),
@@ -227,6 +272,20 @@ class _AppShellState extends ConsumerState<AppShell> {
               onClose: () => _onExpandedChanged(false),
               onRefresh: _refreshUsage,
               onInteraction: _onIslandInteraction,
+            ),
+          ),
+        // 琉璃光映射：仅当用量卡片浮起到顶层展示时，整页最外圈边框亮起
+        // 约 2.8 秒后自行淡出，页面与各模块恢复原样；再次点开卡片会重播。
+        if (overlayOpen)
+          Positioned.fill(child: AppScreenRim(style: liuliStyle)),
+        if (previewStyle != null && previewStyle.isEnabled && !overlayOpen)
+          Positioned.fill(
+            child: LiuliPreview(
+              key: ValueKey<String>('liuli-preview-$_previewToken'),
+              style: previewStyle,
+              onFinished: () {
+                if (mounted) setState(() => _previewStyle = null);
+              },
             ),
           ),
       ],

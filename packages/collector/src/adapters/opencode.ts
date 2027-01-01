@@ -16,7 +16,7 @@ import type {
 const CURSOR_KV_PREFIX = 'opencode.cursor';
 
 interface OpenCodeCursor {
-  timeCreated: number;
+  sortTime: number;
   id: string;
 }
 
@@ -32,8 +32,8 @@ function readCursor(ctx: ScanContext, key: string): OpenCodeCursor | null {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (Array.isArray(parsed) && parsed.length >= 2) {
-      const timeCreated = Number(parsed[0]);
-      if (Number.isFinite(timeCreated)) return { timeCreated, id: String(parsed[1]) };
+      const sortTime = Number(parsed[0]);
+      if (Number.isFinite(sortTime)) return { sortTime, id: String(parsed[1]) };
     }
   } catch {
     /* corrupted cursor → full scan */
@@ -52,7 +52,7 @@ function defaultCandidates(homeDir: string, env: NodeJS.ProcessEnv): string[] {
 
 export class OpenCodeAdapter extends BaseAdapter {
   override readonly baseAdapter = 'opencode';
-  override readonly parserVersion = 1;
+  override readonly parserVersion = 2;
 
   constructor(binding: AdapterBinding) {
     super(binding);
@@ -107,33 +107,42 @@ export class OpenCodeAdapter extends BaseAdapter {
       const lookbackMs = ctx.initialLookbackDays.opencode * 24 * 60 * 60 * 1000;
       const since = ctx.nowMs - lookbackMs;
 
+      // OpenCode updates a message row in place until the turn completes (usage grows
+      // while time_created and id stay fixed). Track time_updated when the schema has
+      // it so later snapshots of the same message are re-read and upgraded.
+      const messageCols = new Set(
+        (db.prepare('PRAGMA table_info(message)').all() as Array<Record<string, unknown>>).map((r) => str(r.name)),
+      );
+      const hasTimeUpdated = messageCols.has('time_updated');
+      const sortExpr = hasTimeUpdated ? 'COALESCE(m.time_updated, m.time_created)' : 'm.time_created';
       const selectCols = hasSession
-        ? 'm.id AS id, m.session_id AS session_id, m.time_created AS time_created, m.data AS data, s.version AS version, s.project_id AS project_id'
-        : 'm.id AS id, m.session_id AS session_id, m.time_created AS time_created, m.data AS data, NULL AS version, NULL AS project_id';
+        ? `m.id AS id, m.session_id AS session_id, ${sortExpr} AS sort_time, m.time_created AS time_created, m.data AS data, s.version AS version, s.project_id AS project_id`
+        : `m.id AS id, m.session_id AS session_id, ${sortExpr} AS sort_time, m.time_created AS time_created, m.data AS data, NULL AS version, NULL AS project_id`;
       const fromJoin = hasSession ? 'FROM message m LEFT JOIN session s ON s.id = m.session_id' : 'FROM message m';
 
       let rows: Array<Record<string, unknown>>;
       if (saved) {
         rows = db
           .prepare(
-            `SELECT ${selectCols} ${fromJoin} WHERE (m.time_created > ? OR (m.time_created = ? AND m.id > ?)) ORDER BY m.time_created ASC, m.id ASC`,
+            `SELECT ${selectCols} ${fromJoin} WHERE (${sortExpr} > ? OR (${sortExpr} = ? AND m.id > ?)) ORDER BY ${sortExpr} ASC, m.id ASC`,
           )
-          .all(saved.timeCreated, saved.timeCreated, saved.id) as Array<Record<string, unknown>>;
+          .all(saved.sortTime, saved.sortTime, saved.id) as Array<Record<string, unknown>>;
       } else {
         rows = db
-          .prepare(`SELECT ${selectCols} ${fromJoin} WHERE m.time_created >= ? ORDER BY m.time_created ASC, m.id ASC`)
+          .prepare(`SELECT ${selectCols} ${fromJoin} WHERE ${sortExpr} >= ? ORDER BY ${sortExpr} ASC, m.id ASC`)
           .all(since) as Array<Record<string, unknown>>;
       }
 
       const records: RawUsageRecord[] = [];
       let parseErrors = 0;
-      let maxTime: number | null = saved ? saved.timeCreated : null;
+      let maxTime: number | null = saved ? saved.sortTime : null;
       let maxId: string | null = saved ? saved.id : null;
       for (const row of rows) {
         const timeCreated = Number(row.time_created);
+        const sortTime = Number(row.sort_time ?? row.time_created);
         const id = String(row.id);
-        if (maxTime === null || timeCreated > maxTime || (timeCreated === maxTime && id > (maxId ?? ''))) {
-          maxTime = timeCreated;
+        if (maxTime === null || sortTime > maxTime || (sortTime === maxTime && id > (maxId ?? ''))) {
+          maxTime = sortTime;
           maxId = id;
         }
         const data = asRecord(safeJsonParse(str(row.data)));

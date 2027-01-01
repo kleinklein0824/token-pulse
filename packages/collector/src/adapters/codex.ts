@@ -264,7 +264,10 @@ export class CodexAdapter extends BaseAdapter {
     let turnProvider = head.turnProvider;
     const codexConfig = readCodexConfig(ctx.homeDir);
     const records: RawUsageRecord[] = [];
-    const fallbackCandidates: RawUsageRecord[] = [];
+    const fallbackCandidates: Array<{ record: RawUsageRecord; responseId: string }> = [];
+    // response_ids that have a richer token_usage_record in this chunk. A token_count
+    // carrying one of these ids would duplicate that record and must be skipped.
+    const recordResponseIds = new Set<string>();
     // Remember across chunks / scans that this rollout file uses the richer
     // token_usage_record form, so a later chunk carrying only token_count events
     // does not re-emit the same turns through the fallback path.
@@ -346,6 +349,7 @@ export class CodexAdapter extends BaseAdapter {
           continue;
         }
         sawTokenUsageRecord = true;
+        recordResponseIds.add(responseId);
         const record = buildRecord(responseId, timestamp, usage, payload);
         if (record) records.push(record);
         continue;
@@ -362,11 +366,21 @@ export class CodexAdapter extends BaseAdapter {
         // response would be counted twice; without a response_id fall back to the composite key.
         const sourceKey = responseId || `token_count:${sessionId}:${timestamp}:${hash16}`;
         const record = buildRecord(sourceKey, timestamp, lastUsage, payload);
-        if (record) fallbackCandidates.push(record);
+        if (record) fallbackCandidates.push({ record, responseId });
       }
     }
 
-    if (!sawTokenUsageRecord && fallbackCandidates.length > 0) records.push(...fallbackCandidates);
+    for (const candidate of fallbackCandidates) {
+      if (candidate.responseId) {
+        // A new response_id that has no token_usage_record yet (or ever) is still real
+        // usage; emit it so its own event id can be deduplicated / corrected later.
+        if (!recordResponseIds.has(candidate.responseId)) records.push(candidate.record);
+      } else if (!sawTokenUsageRecord) {
+        // Without a response_id there is no way to tell which turn a token_count row
+        // belongs to, so keep suppressing fallbacks once this file uses the rich form.
+        records.push(candidate.record);
+      }
+    }
     const kvUpdates: Record<string, string> = {};
     if (sawTokenUsageRecord) kvUpdates[recordSeenKey] = '1';
     return {

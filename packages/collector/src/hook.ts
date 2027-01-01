@@ -12,7 +12,7 @@ import {
 import type { CatalogConfig, ProviderType, VendorMapEntry } from '@token-pulse/shared';
 import { loadCachedCatalog } from './catalog.js';
 import type { Engine, SyncResult } from './engine.js';
-import { buildEventFromRaw, rawSnapshotTotal, serializeUsageEvent } from './pipeline.js';
+import { buildEventFromRaw, offsetMinutesAt, rawSnapshotTotal, serializeUsageEvent } from './pipeline.js';
 import type { RawUsageRecord } from './adapters/types.js';
 
 const MAX_TOKEN_COUNT = 1_000_000_000_000;
@@ -88,11 +88,17 @@ function normalizeTimestamp(value: string | number | undefined, nowMs: number): 
   if (value === undefined) return new Date(nowMs).toISOString();
   let ms: number;
   if (typeof value === 'number') {
-    ms = value;
+    // Epoch seconds are common in hook payloads; values below 1e11 cannot be
+    // modern millisecond timestamps (that would be 1973), so scale them.
+    ms = value < 1e11 ? value * 1000 : value;
   } else {
     const trimmed = value.trim();
-    if (/^\d+$/.test(trimmed)) ms = Number(trimmed);
-    else ms = Date.parse(trimmed);
+    if (/^\d+$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      ms = numeric < 1e11 ? numeric * 1000 : numeric;
+    } else {
+      ms = Date.parse(trimmed);
+    }
   }
   if (!Number.isFinite(ms) || Number.isNaN(new Date(ms).getTime())) {
     throw new HookValidationError('timestamp_utc: invalid_timestamp');
@@ -239,7 +245,7 @@ export async function ingestHook(engine: Engine, input: unknown, opts: IngestHoo
       harnessId,
       catalog,
       vendor: { provider_vendor: providerVendor, provider_type: providerType, ...(multiplier !== undefined ? { multiplier } : {}) },
-      localOffsetMinutes: 0,
+      localOffsetMinutes: offsetMinutesAt(raw.timestamp_utc, 0),
       platform,
     });
   } catch (error) {

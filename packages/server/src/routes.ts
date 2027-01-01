@@ -438,6 +438,14 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
     let corrected = 0;
     const changedEvents: UsageEvent[] = [];
     const insertTx = deps.sqlite.transaction(() => {
+      let hasLocalCloudSync = false;
+      try {
+        hasLocalCloudSync = Boolean(
+          deps.sqlite.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'local_cloud_sync'").get(),
+        );
+      } catch {
+        hasLocalCloudSync = false;
+      }
       for (const item of preparedRows) {
         const res = deps.db.insert(usageEvents).values(item.row).onConflictDoNothing().run();
         if (res.changes > 0) {
@@ -475,6 +483,12 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
               .run();
             corrected += 1;
             changedEvents.push(item.event);
+            // A locally hybrid-synced event that was already uploaded is marked in
+            // local_cloud_sync. A larger snapshot correction must clear that marker so
+            // the updated row is synced to the cloud again.
+            if (hasLocalCloudSync) {
+              deps.sqlite.prepare('DELETE FROM local_cloud_sync WHERE event_id = ?').run(item.row.eventId);
+            }
           }
         }
       }

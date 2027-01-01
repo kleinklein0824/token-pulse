@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -6,8 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/formatters/formatters.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/liuli_style.dart';
 import '../../data/models/summary.dart';
 import '../../data/repository.dart';
+import '../../providers/liuli_provider.dart';
+import '../../services/card_exporter.dart';
 import '../../widgets/rim_wave.dart';
 
 /// Which usage card the island currently shows.
@@ -181,7 +185,7 @@ class _UsageIslandState extends State<UsageIsland>
 /// When the overlay opens, [CenterRimWave] fires a one-shot light wave from
 /// the centre of the screen out to the viewport border, where seven uneven
 /// rim lights drift and breathe before settling into the static gradient rim.
-class UsageIslandOverlay extends StatefulWidget {
+class UsageIslandOverlay extends ConsumerStatefulWidget {
   const UsageIslandOverlay({
     super.key,
     required this.daySummary,
@@ -206,14 +210,20 @@ class UsageIslandOverlay extends StatefulWidget {
   final VoidCallback onInteraction;
 
   @override
-  State<UsageIslandOverlay> createState() => _UsageIslandOverlayState();
+  ConsumerState<UsageIslandOverlay> createState() => _UsageIslandOverlayState();
 }
 
-class _UsageIslandOverlayState extends State<UsageIslandOverlay>
+class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
     with TickerProviderStateMixin {
   late final AnimationController _enter;
   late final AnimationController _wave;
   late final AnimationController _sweep;
+  final GlobalKey _cardBoundaryKey = GlobalKey(
+    debugLabel: 'usage-island-export',
+  );
+  bool _exporting = false;
+  String? _exportNotice;
+  Timer? _noticeTimer;
 
   @override
   void initState() {
@@ -252,6 +262,7 @@ class _UsageIslandOverlayState extends State<UsageIslandOverlay>
 
   @override
   void dispose() {
+    _noticeTimer?.cancel();
     _enter.dispose();
     _wave.dispose();
     _sweep.dispose();
@@ -261,15 +272,77 @@ class _UsageIslandOverlayState extends State<UsageIslandOverlay>
   int? _tokenCount(AsyncValue<RepositoryResult<SummaryResponse>> value) =>
       value.value?.data.totals.totalTokens;
 
+  void _showNotice(String message) {
+    _noticeTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _exportNotice = message);
+    _noticeTimer = Timer(const Duration(milliseconds: 2600), () {
+      if (mounted) setState(() => _exportNotice = null);
+    });
+  }
+
+  String _cardFileName() {
+    final DateTime now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final String stamp =
+        '${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    final String kind = widget.tab == UsageIslandTab.day ? 'day' : 'month';
+    return 'tokenpulse-$kind-$stamp.png';
+  }
+
+  Future<void> _copyCardImage() async {
+    if (_exporting) return;
+    widget.onInteraction();
+    setState(() => _exporting = true);
+    try {
+      final CardExporter exporter = ref.read(cardExporterProvider);
+      final bytes = await exporter.capturePng(_cardBoundaryKey);
+      final bool ok = await exporter.copyPng(bytes);
+      _showNotice(ok ? '已复制卡片图片到剪贴板' : '当前环境无法复制图片，可改用下载 PNG');
+    } catch (_) {
+      _showNotice('导出图片失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _downloadCardImage() async {
+    if (_exporting) return;
+    widget.onInteraction();
+    setState(() => _exporting = true);
+    try {
+      final CardExporter exporter = ref.read(cardExporterProvider);
+      final bytes = await exporter.capturePng(_cardBoundaryKey);
+      final String? saved = await exporter.downloadPng(bytes, _cardFileName());
+      _showNotice(saved == null ? '下载失败，请稍后重试' : '已保存卡片图片：$saved');
+    } catch (_) {
+      _showNotice('导出图片失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final isDark = context.isDark;
+    final LiuliEffectStyle liuliStyle = ref.watch(liuliStyleProvider);
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final activeAsync = widget.tab == UsageIslandTab.day
         ? widget.daySummary
         : widget.monthSummary;
     final color = islandTabColor(palette, widget.tab);
+    final HSLColor hsl = HSLColor.fromColor(color);
+    final Color cool = hsl
+        .withHue((hsl.hue + 48) % 360)
+        .withSaturation(math.max(hsl.saturation, 0.62))
+        .withLightness(isDark ? 0.72 : 0.60)
+        .toColor();
+    final Color warm = hsl
+        .withHue((hsl.hue - 44 + 360) % 360)
+        .withSaturation(math.max(hsl.saturation, 0.60))
+        .withLightness(isDark ? 0.78 : 0.62)
+        .toColor();
     final Animation<double> enter = reduceMotion
         ? kAlwaysCompleteAnimation
         : _enter;
@@ -301,12 +374,16 @@ class _UsageIslandOverlayState extends State<UsageIslandOverlay>
               ),
             ),
           ),
-          if (!reduceMotion)
+          if (!reduceMotion && liuliStyle.isEnabled)
             Positioned.fill(
               child: CenterRimWave(
                 animation: _wave,
                 color: color,
                 secondaryColor: palette.accentSecondary,
+                coolColor: cool,
+                warmColor: warm,
+                isDark: isDark,
+                style: liuliStyle,
               ),
             ),
           SafeArea(
@@ -342,12 +419,18 @@ class _UsageIslandOverlayState extends State<UsageIslandOverlay>
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {},
-                            child: _buildCard(
-                              context,
-                              palette,
-                              activeAsync,
-                              color,
-                              reduceMotion,
+                            child: RepaintBoundary(
+                              key: _cardBoundaryKey,
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: _buildCard(
+                                  context,
+                                  palette,
+                                  activeAsync,
+                                  color,
+                                  reduceMotion,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -358,6 +441,22 @@ class _UsageIslandOverlayState extends State<UsageIslandOverlay>
               },
             ),
           ),
+          if (_exportNotice != null)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 28,
+              child: SafeArea(
+                top: false,
+                child: Center(
+                  child: _ExportNotice(
+                    key: const ValueKey<String>('usage-island-export-notice'),
+                    text: _exportNotice!,
+                    color: color,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -415,6 +514,22 @@ class _UsageIslandOverlayState extends State<UsageIslandOverlay>
                   ),
                 ),
               ),
+              _IslandIconButton(
+                key: const ValueKey<String>('usage-island-copy'),
+                icon: Icons.copy_rounded,
+                tooltip: '复制卡片图片',
+                color: color,
+                onTap: _exporting ? null : _copyCardImage,
+              ),
+              const SizedBox(width: 6),
+              _IslandIconButton(
+                key: const ValueKey<String>('usage-island-download'),
+                icon: Icons.download_rounded,
+                tooltip: '下载卡片 PNG',
+                color: color,
+                onTap: _exporting ? null : _downloadCardImage,
+              ),
+              const SizedBox(width: 6),
               _IslandIconButton(
                 key: const ValueKey<String>('usage-island-refresh'),
                 icon: Icons.refresh_rounded,
@@ -794,7 +909,7 @@ class _IslandIconButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final Color color;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -818,6 +933,55 @@ class _IslandIconButton extends StatelessWidget {
           ),
           child: Icon(icon, size: 16, color: const Color(0xD9FFFFFF)),
         ),
+      ),
+    );
+  }
+}
+
+/// Small floating confirmation pill shown inside the overlay after an export
+/// attempt (copy or download).
+class _ExportNotice extends StatelessWidget {
+  const _ExportNotice({super.key, required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xF00B1219),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withValues(alpha: 0.55), width: 0.9),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: color.withValues(alpha: 0.28),
+            blurRadius: 18,
+            spreadRadius: -4,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(Icons.check_circle_rounded, size: 14, color: color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+                height: 1.25,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

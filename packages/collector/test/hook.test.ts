@@ -141,6 +141,24 @@ describe('generic hook ingestion', () => {
     engine.close();
   });
 
+  it('accepts epoch seconds and milliseconds and derives local_date with the event-time offset', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const engine = ctx.engine();
+    const seconds = 1751355000; // 2025-07-01T07:30:00.000Z
+    const secRes = await ingestHook(engine, basePayload({ request_id: 'req_hook_sec', timestamp_utc: seconds }), { env: {} });
+    const msRes = await ingestHook(engine, basePayload({ request_id: 'req_hook_ms', timestamp_utc: seconds * 1000 }), { env: {} });
+    engine.close();
+    expect(secRes.ok).toBe(true);
+    expect(msRes.ok).toBe(true);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const expectedDate = new Date(seconds * 1000 - new Date(seconds * 1000).getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    for (const event of events) {
+      expect(event.timestamp_utc).toBe('2025-07-01T07:30:00.000Z');
+      expect(event.local_date).toBe(expectedDate);
+    }
+  });
+
   it('resolves harness id precedence (--harness > payload > generic-hook) and aliases', async () => {
     const ctx = makeTestContext({ platform: 'linux' });
     const engine = ctx.engine();

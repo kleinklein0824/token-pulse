@@ -272,27 +272,28 @@ export function buildOpenCodeDb(home: string, nowMs: number): OpenCodeFixtureInf
   const db = new DatabaseSync(file);
   try {
     db.exec('CREATE TABLE session (id TEXT PRIMARY KEY, version TEXT, project_id TEXT)');
-    db.exec('CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT)');
+    db.exec('CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)');
     db.prepare('INSERT INTO session (id, version, project_id) VALUES (?, ?, ?)').run('ses_opencode_1', '1.2.3', 'proj_opencode_1');
-    const insM = db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)');
+    const insM = db.prepare('INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)');
     insM.run(
       'msg_opencode_1',
       'ses_opencode_1',
       nowMs - 5000,
+      nowMs - 5000,
       JSON.stringify({ role: 'assistant', providerID: 'openrouter', modelID: 'anthropic/claude-sonnet-4-5', tokens: { input: 400, output: 100, reasoning: 20, cache: { read: 50, write: 10 } }, content: CANARY.response, prompt: CANARY.prompt }),
     );
-    insM.run('msg_opencode_user', 'ses_opencode_1', nowMs - 4000, JSON.stringify({ role: 'user', content: `${CANARY.prompt} ${CANARY.email}` }));
-    insM.run('msg_opencode_zero', 'ses_opencode_1', nowMs - 3000, JSON.stringify({ role: 'assistant', providerID: 'openrouter', modelID: 'anthropic/claude-sonnet-4-5', tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }));
+    insM.run('msg_opencode_user', 'ses_opencode_1', nowMs - 4000, nowMs - 4000, JSON.stringify({ role: 'user', content: `${CANARY.prompt} ${CANARY.email}` }));
+    insM.run('msg_opencode_zero', 'ses_opencode_1', nowMs - 3000, nowMs - 3000, JSON.stringify({ role: 'assistant', providerID: 'openrouter', modelID: 'anthropic/claude-sonnet-4-5', tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }));
   } finally {
     db.close();
   }
   return { file, sessionId: 'ses_opencode_1', projectId: 'proj_opencode_1' };
 }
 
-export function appendOpenCodeMessage(home: string, id: string, timeCreated: number, data: Record<string, unknown>): void {
+export function appendOpenCodeMessage(home: string, id: string, timeCreated: number, data: Record<string, unknown>, timeUpdated?: number): void {
   const db = new DatabaseSync(openCodeDbPath(home));
   try {
-    db.prepare('INSERT INTO message (id, session_id, time_created, data) VALUES (?, ?, ?, ?)').run(id, 'ses_opencode_1', timeCreated, JSON.stringify(data));
+    db.prepare('INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)').run(id, 'ses_opencode_1', timeCreated, timeUpdated ?? timeCreated, JSON.stringify(data));
   } finally {
     db.close();
   }

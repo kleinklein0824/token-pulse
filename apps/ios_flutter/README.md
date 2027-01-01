@@ -10,10 +10,10 @@ TokenPulse 的 iOS 客户端：一个面向个人开发者的 AI Token 计量仪
 
 | Tab | 内容 |
 | --- | --- |
-| **概览 Overview** | 顶部**用量灵动岛**（紧凑胶囊，点击后以顶层全屏模糊蒙版弹窗打开，卡片顶部竖直排版并可滚动；日卡 / 月卡切换，金属流光边框与扫光，点击遮罩 / 关闭 / 切 Tab 收起；弹出与切换时从中心向屏幕边缘扩散能量波，全局玻璃卡片与底部导航带流光描边，减少动效时静态降级；键盘弹出或未配置时隐藏）、今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、**用量四指标**（总输入 / 总输出 / Cache 读取 / Cache 写入，带 ⓘ 口径说明与四项合计对账）、**每小时 / 每日 Cache 命中率柱状图**（点选查看读取 / 提示侧）、**模型用量排行 Top 5**、活跃 Harness 胶囊（带品牌 Logo）、**可切换年份的** GitHub 风格热力图（年份来自 `/heatmap/years`，接口不可用时回退最近 6 年）。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停；恢复前台或收到 SSE 事件时检查时区偏移并自动按新偏移刷新。 |
+| **概览 Overview** | 顶部**用量灵动岛**（紧凑胶囊，点击后以顶层全屏模糊蒙版弹窗打开，卡片顶部竖直排版并可滚动；日卡 / 月卡切换，金属流光边框与扫光，右上角可刷新、**复制卡片图片 / 下载 PNG**，点击遮罩 / 关闭 / 切 Tab 收起；弹出时按所选「琉璃光效」从卡片后方扩散无框柔光云雾 2.8 秒（5 款可选 + 关闭，设置页选择并持久化），减少动效时跳过；键盘弹出或未配置时隐藏）、今日 Token 总量与估算成本大数字（等宽数字）、“今日脉冲”趋势线、24 小时消耗折线图、全局 Cache 命中率刻度环、输入/输出比例、Token 构成堆叠条、未分类 Token 提示、**用量四指标**（总输入 / 总输出 / Cache 读取 / Cache 写入，带 ⓘ 口径说明与四项合计对账）、**每小时 / 每日 Cache 命中率柱状图**（点选查看读取 / 提示侧）、**模型用量排行 Top 5**、活跃 Harness 胶囊（带品牌 Logo）、**可切换年份的** GitHub 风格热力图（年份来自 `/heatmap/years`，接口不可用时回退最近 6 年）。前台时通过 SSE `/stream/live` 监听 `usage` 事件并防抖刷新，断线指数退避重连，App 退到后台时暂停；恢复前台或收到 SSE 事件时检查时区偏移并自动按新偏移刷新。 |
 | **Harnesses** | 调用 `/matrix/harness-overview` 展示总览与 **Harness 用量构成**（堆叠占比条 + 图例），以及各 Harness 消耗排行（Token 占比、成本、Cache 命中、Top 模型/厂商、品牌 Logo）；点击进入 `/harnesses/:id` 详情：`/summary?harness=` 趋势与缓存、该 Harness 的 models/vendors 分布（带厂商 Logo），以及用 `/matrix/model-vendors` 交叉展示的跨厂商对比。 |
 | **Models × Vendors** | 默认「按模型统一统计」：调用 `/matrix/model-overview`，先显示 **模型用量构成**（归一化模型占比）再展示每个 canonical_model 的总 Token、成本、家族、实际厂商数/Harness 数，并在模型卡片内精确列出该模型用过的各厂商 Token 与占该模型比例（厂商带品牌 Logo）；点击模型进入 `/models/:canonicalModel` 跨厂商对比矩阵（`/matrix/model-vendors?canonical_model=&range=`：厂商份额带、堆叠柱状图、Token 占比、Cache 命中率、等效每百万 Token 成本、来源 Harness、`provider_type` 徽标）。切换「按厂商统计」调用 `/matrix/vendor-overview`，先显示 **厂商用量构成** 再展示各厂商总 Token/成本/占比、模型数与 Harness 数，并精确拆出该厂商下各模型的 Token 与占该厂商比例（点模型同样进入矩阵页）。两视角均随 `RangeSelector` 刷新、离线回退缓存快照。 |
-| **设置与设备 Settings & Devices** | 配置云端 URL 与 Read Token（`flutter_secure_storage`，保存前用 `/devices` 校验，可清除/切换）；选择时间范围（today / 7d / 30d）；查看设备在线状态、最后同步/心跳时间、平台、collector 版本、已启用 Harness、30 天事件数；在线编辑 Catalog（`GET/PUT /config/catalog`：exact 别名增删改、新增 canonical_model 定价、编辑默认费率与厂商价格覆盖，保存确认与 409 版本冲突处理，PUT 请求体严格为 `{normalization, pricing}` 并带 `If-Match` 版本号）；手动触发同步与清理本地缓存。 |
+| **设置与设备 Settings & Devices** | 配置云端 URL 与 Read Token（`flutter_secure_storage`，保存前用 `/devices` 校验，可清除/切换）；本机 / 云端模式切换与一键拉起本机服务；外观与主题工作台、**琉璃光效**（流光溢彩 / 极光幻彩 / 星云星尘 / 暖阳金辉 / 霓虹脉冲 / 关闭，点击即预览并持久化，可手动重播）；选择时间范围（today / 7d / 30d）；查看设备在线状态、最后同步/心跳时间、平台、collector 版本、已启用 Harness、30 天事件数；在线编辑 Catalog（`GET/PUT /config/catalog`：exact 别名增删改、新增 canonical_model 定价、编辑默认费率与厂商价格覆盖，保存确认与 409 版本冲突处理，PUT 请求体严格为 `{normalization, pricing}` 并带 `If-Match` 版本号）；手动触发同步与清理本地缓存。 |
 
 ## 环境要求
 
@@ -135,12 +135,14 @@ apps/ios_flutter/
 │  │  ├─ models/                        Summary / ModelVendors / ModelOverview / VendorOverview / HarnessOverview / Heatmap / Devices / Catalog 等 fromJson/toJson
 │  │  ├─ cache/snapshot_cache.dart      SharedPreferences 快照缓存（含 fetched_at；不含 Token）
 │  │  └─ repository.dart                调用各端点、成功写缓存、网络失败离线回退并标记 stale、Catalog PUT、配置校验
-│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据（含 modelOverviewProvider / vendorOverviewProvider）、SSE 实时刷新控制、timezone_provider（检测系统时区偏移变化并触发刷新）、theme_provider（主题状态与 tp_ui_theme 持久化）
+│  ├─ providers/                        Riverpod：配置、时间范围、筛选、各 Tab 数据（含 modelOverviewProvider / vendorOverviewProvider）、SSE 实时刷新控制、timezone_provider（检测系统时区偏移变化并触发刷新）、theme_provider（主题状态与 tp_ui_theme 持久化）、liuli_provider（琉璃光效选择与预览计数）
 │  ├─ services/widget_bridge.dart       WidgetSnapshot 构建 + home_widget 写入（App Group）
 │  ├─ router/app_router.dart            GoRouter：StatefulShellRoute 4 Tab + /harnesses/:id + /models/:canonicalModel + /settings/catalog
 │  ├─ features/                         页面：overview（含 overview_summary / overview_trend_card / overview_metrics_panel / overview_cache_rate_card / overview_top_models_card）、harnesses、models（models_page 双视角 + model_vendor_matrix_page）、settings（含 catalog_rows / catalog_dialogs）、shell、theme（theme_workbench 主题工作台、custom_palette_editor、color_picker_dialog）
-│  ├─ features/usage_island/usage_island.dart  顶部紧凑胶囊 + 顶层蒙版弹窗（日卡 / 月卡、竖直排版、金属流光扫光）
-│  ├─ widgets/rim_wave.dart             全局金属描边 RimBorder / AppScreenRim 与中心扩散能量波 CenterRimWave
+│  ├─ features/usage_island/usage_island.dart  顶部紧凑胶囊 + 顶层蒙版弹窗（日卡 / 月卡、竖直排版、金属流光扫光、复制 / 下载卡片图片）
+│  ├─ core/theme/liuli_style.dart       琉璃光效 5 款风格定义、色板解析与色块色
+│  ├─ services/card_exporter.dart       卡片 PNG 导出（RepaintBoundary 3× 截图、复制剪贴板 / 下载，条件导入 IO / Web / stub）
+│  ├─ widgets/rim_wave.dart             无框柔光扩散 CenterRimWave（按风格调参）、AppScreenRim 与自动预览 LiuliPreview
 │  ├─ services/local_launcher_client.dart / local_backend_web.dart  Web 开发模式调用本机启动助手拉起后端
 │  ├─ brand/brand_registry.dart         Harness 36 + 厂商 28 的品牌元数据（monogram、品牌色、资产路径、是否回退）
 │  ├─ widgets/brand_logo.dart           BrandLogo.harness / BrandLogo.vendor（SVG/PNG，失败回退 monogram）
@@ -202,6 +204,8 @@ dart analyze lib test                                 # 静态检查
 - `test/widget/brand_logo_test.dart`：品牌 registry 资产存在性与回退标记、SVG/PNG 渲染、未知 id 与自定义中转回退 monogram、各页面 Logo 接入与小屏无溢出。
 - `test/widget/theme_mobile_layout_test.dart`：320×568 + 1.3× 字号下打开主题工作台、自定义调色盘与 HSV 选色器（含键盘弹出）无溢出。
 - `test/widget/settings_local_mode_test.dart`：本机 / 云端配置档切换、自动配对、一键拉起本机服务成功与失败路径、断开本机连接。
+- `test/widget/liuli_effect_test.dart`：琉璃光效色板与存储 id 解析、设置页选择持久化与自动/手动预览、关闭后隐藏预览按钮、蒙版光效按风格播放并在 2.8 秒后消散、320×568 + 1.3× 字号无溢出。
+- `test/widget/usage_island_export_test.dart`：复制 / 下载卡片图片成功与失败提示、2.6 秒提示过期、日卡 / 月卡文件名前缀、320×568 头部四按钮无溢出、真实 `capturePng` 输出 PNG 头校验。
 
 ## 已知限制
 

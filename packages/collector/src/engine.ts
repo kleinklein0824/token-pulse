@@ -1,4 +1,4 @@
-import { accessSync, constants as fsConstants, existsSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, statSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -379,13 +379,29 @@ export class Engine {
       for (const file of detected.files) {
         const fileKey = fileKeyFor(binding.id, file.path);
         const cursor = this.state.getCursor(fileKey);
+        // SQLite changes often live in the WAL first; the main DB file's size/mtime can
+        // stay unchanged between scans. Include the WAL stamp so new rows are not skipped.
+        let effectiveSize = file.size;
+        let effectiveMtime = file.mtimeMs;
+        if (file.kind === 'sqlite') {
+          try {
+            const walPath = `${file.path}-wal`;
+            if (existsSync(walPath)) {
+              const wal = statSync(walPath);
+              effectiveSize += wal.size;
+              effectiveMtime = Math.max(effectiveMtime, wal.mtimeMs);
+            }
+          } catch {
+            /* WAL rotated concurrently; fall back to the main database stamp */
+          }
+        }
         const stampSame =
           cursor !== null &&
-          cursor.file_size === file.size &&
-          cursor.mtime_ms === file.mtimeMs &&
+          cursor.file_size === effectiveSize &&
+          cursor.mtime_ms === effectiveMtime &&
           cursor.inode === file.inode;
         const parserSame = cursor !== null && cursor.parser_version === adapter.parserVersion;
-        const hot = scanStartMs - file.mtimeMs < HOT_FILE_WINDOW_MS;
+        const hot = scanStartMs - effectiveMtime < HOT_FILE_WINDOW_MS;
         if (stampSame && parserSame && cursor.hot_on_last_scan === 0 && !hot) {
           report.files_skipped += 1;
           totals.files_skipped += 1;
@@ -511,8 +527,8 @@ export class Engine {
         const nextCursor: FileCursor = {
           file_key: fileKey,
           harness_id: binding.id,
-          file_size: file.size,
-          mtime_ms: file.mtimeMs,
+          file_size: effectiveSize,
+          mtime_ms: effectiveMtime,
           inode: file.inode,
           parser_version: adapter.parserVersion,
           byte_offset: result.nextByteOffset ?? effectiveCursor?.byte_offset ?? 0,

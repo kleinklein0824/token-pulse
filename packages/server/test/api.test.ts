@@ -280,6 +280,46 @@ describe('ingest idempotency and validation', () => {
     expect(summaryAgain.body.totals.total_tokens).toBe(244);
   });
 
+  it('clears the local_cloud_sync marker when a larger snapshot corrects an already-synced event', async () => {
+    const h = newHarness();
+    const device = await h.createDeviceToken('Device A');
+    const deviceId = device.deviceId as string;
+    h.ctx.deps.sqlite.exec('CREATE TABLE local_cloud_sync (event_id TEXT PRIMARY KEY, status TEXT, synced_at TEXT, error TEXT)');
+    const partial = makeEvent({
+      deviceId,
+      deviceName: 'Device A',
+      sourceKey: 'msg_hybrid',
+      timestamp: '2026-06-15T02:00:00.000Z',
+      tokens: { input: 20, output: 0, cacheRead: 100, cacheWrite: 4 },
+    });
+    const full = makeEvent({
+      deviceId,
+      deviceName: 'Device A',
+      sourceKey: 'msg_hybrid',
+      timestamp: '2026-06-15T02:00:05.000Z',
+      tokens: { input: 20, output: 120, cacheRead: 100, cacheWrite: 4 },
+    });
+    const first = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([partial], device.token));
+    expect(first.body).toEqual({ inserted: 1, deduplicated: 0, rejected: [] });
+    h.ctx.deps.sqlite.prepare('INSERT INTO local_cloud_sync (event_id, status, synced_at, error) VALUES (?, ?, ?, ?)').run(
+      full.event_id,
+      'synced',
+      '2026-06-15T02:00:01.000Z',
+      null,
+    );
+    const upgrade = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([full], device.token));
+    expect(upgrade.body).toEqual({ inserted: 0, deduplicated: 1, corrected: 1, rejected: [] });
+    const marker = h.ctx.deps.sqlite.prepare('SELECT COUNT(*) AS c FROM local_cloud_sync WHERE event_id = ?').get(full.event_id) as { c: number };
+    expect(marker.c).toBe(0);
+    const row = h.ctx.deps.sqlite.prepare('SELECT total_tokens FROM usage_events WHERE event_id = ?').get(full.event_id) as { total_tokens: number };
+    expect(row.total_tokens).toBe(244);
+    // A stale retry is still a duplicate and does not resurrect the marker.
+    const stale = await h.json<IngestBatchResponse>('/api/v1/ingest/batch', ingestInit([partial], device.token));
+    expect(stale.body).toEqual({ inserted: 0, deduplicated: 1, rejected: [] });
+    const markerAgain = h.ctx.deps.sqlite.prepare('SELECT COUNT(*) AS c FROM local_cloud_sync WHERE event_id = ?').get(full.event_id) as { c: number };
+    expect(markerAgain.c).toBe(0);
+  });
+
   it('rejects invalid events individually while accepting valid ones', async () => {
     const h = newHarness();
     const valid = makeEvent({ sourceKey: 'valid-1' });
