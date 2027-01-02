@@ -557,4 +557,224 @@ export function buildAllFixtures(home: string, nowMs: number): void {
   buildMiniMaxDb(home, nowMs);
   buildKimiFixture(home);
   buildAntigravityDb(home, nowMs);
+  buildGeminiCliFixture(home);
+  buildClineFixture(home);
+  buildRooCodeFixture(home);
+  buildQwenCodeFixture(home);
+}
+
+// ———————————————————————— gemini-cli ————————————————————————
+
+export interface GeminiCliFixtureInfo {
+  file: string;
+  sessionId: string;
+}
+
+export function buildGeminiCliFixture(home: string): GeminiCliFixtureInfo {
+  const file = path.join(
+    home,
+    '.gemini',
+    'tmp',
+    'canary-project-hash',
+    'chats',
+    'session-2026-01-15T10-00-00-canary.jsonl',
+  );
+  writeJsonl(file, [
+    {
+      sessionId: CANARY.session,
+      projectHash: 'canary-project-hash',
+      startTime: '2026-01-15T10:00:00.000Z',
+      lastUpdated: '2026-01-15T10:00:09.000Z',
+      kind: 'main',
+    },
+    {
+      id: 'gemini-user-1',
+      timestamp: '2026-01-15T10:00:01.000Z',
+      type: 'user',
+      content: `${CANARY.prompt} ${CANARY.apiKey} ${CANARY.winPath} ${CANARY.cookie}`,
+    },
+    {
+      id: 'gemini_msg_1',
+      timestamp: '2026-01-15T10:00:05.000Z',
+      type: 'gemini',
+      content: CANARY.response,
+      model: 'gemini-2.5-pro',
+      tokens: { input: 1200, output: 150, cached: 300, thoughts: 40, total: 1390 },
+    },
+    { $set: { summary: CANARY.response } },
+    {
+      id: 'gemini_msg_2',
+      timestamp: '2026-01-15T10:00:09.000Z',
+      type: 'gemini',
+      content: CANARY.response,
+      model: 'gemini-2.5-pro',
+      tokens: { input: 500, output: 100, cached: 0, thoughts: 0, total: 600 },
+    },
+    { $patch: { id: 'gemini_msg_2', content: CANARY.response } },
+  ]);
+  return { file, sessionId: CANARY.session };
+}
+
+// ———————————————————————— cline ————————————————————————
+
+export interface ClineFixtureInfo {
+  tasksDir: string;
+  firstTaskDir: string;
+  secondTaskDir: string;
+  firstTs: number;
+  secondTs: number;
+}
+
+export function buildClineFixture(home: string): ClineFixtureInfo {
+  const tasksDir = path.join(home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'tasks');
+  const firstTaskDir = path.join(tasksDir, 'canary-cline-task-1');
+  const secondTaskDir = path.join(tasksDir, 'canary-task-2');
+  const firstTs = Date.UTC(2026, 0, 15, 10, 0, 5);
+  const secondTs = Date.UTC(2026, 0, 15, 10, 1, 0);
+  writeText(path.join(firstTaskDir, 'ui_messages.json'), JSON.stringify([
+    { ts: firstTs - 1000, type: 'say', say: 'text', text: `${CANARY.prompt} ${CANARY.apiKey} ${CANARY.winPath}` },
+    {
+      ts: firstTs,
+      type: 'say',
+      say: 'api_req_started',
+      text: JSON.stringify({
+        request: `${CANARY.prompt} ${CANARY.winPath} ${CANARY.cookie} ${CANARY.oauth}`,
+        tokensIn: 1000,
+        tokensOut: 200,
+        cacheReads: 300,
+        cacheWrites: 50,
+        cost: 0.0123,
+      }),
+    },
+    { ts: firstTs + 1000, type: 'say', say: 'completion_result', text: CANARY.response },
+  ]));
+  writeText(
+    path.join(firstTaskDir, 'task_metadata.json'),
+    JSON.stringify({
+      files_in_context: [{ path: CANARY.winPath, content: CANARY.response }],
+      model_usage: [
+        { ts: firstTs, model_id: 'anthropic/claude-sonnet-4.5', model_provider_id: 'openrouter', mode: 'act' },
+      ],
+      environment_history: [{ os_name: 'windows', path: CANARY.winPath }],
+    }),
+  );
+  writeText(path.join(secondTaskDir, 'ui_messages.json'), JSON.stringify([
+    {
+      ts: secondTs,
+      type: 'say',
+      say: 'api_req_started',
+      text: JSON.stringify({ tokensIn: 100, tokensOut: 20, cacheReads: 10, cacheWrites: 5, cost: 0 }),
+    },
+  ]));
+  return { tasksDir, firstTaskDir, secondTaskDir, firstTs, secondTs };
+}
+
+// ———————————————————————— roo-code ————————————————————————
+
+export interface RooCodeFixtureInfo {
+  tasksDir: string;
+  taskDir: string;
+  ts: number;
+}
+
+export function buildRooCodeFixture(home: string): RooCodeFixtureInfo {
+  const tasksDir = path.join(home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'rooveterinaryinc.roo-cline', 'tasks');
+  const taskDir = path.join(tasksDir, 'canary-roo-task-1');
+  const ts = Date.UTC(2026, 0, 15, 10, 2, 0);
+  writeText(path.join(taskDir, 'ui_messages.json'), JSON.stringify([
+    { ts: ts - 2000, type: 'say', say: 'api_req_started', text: JSON.stringify({ apiProtocol: 'anthropic' }) },
+    {
+      ts,
+      type: 'say',
+      say: 'api_req_started',
+      text: JSON.stringify({
+        request: `${CANARY.prompt} ${CANARY.apiKey} ${CANARY.email}`,
+        tokensIn: 500,
+        tokensOut: 120,
+        cacheReads: 100,
+        cacheWrites: 50,
+        cost: 0.02,
+        cancelReason: 'streaming_failed',
+        streamingFailedMessage: `${CANARY.bearer} ${CANARY.cookie}`,
+      }),
+    },
+  ]));
+  writeText(
+    path.join(taskDir, 'history_item.json'),
+    JSON.stringify({
+      id: 'canary-roo-task-1',
+      number: 1,
+      ts,
+      task: `${CANARY.prompt} ${CANARY.apiKey} ${CANARY.winPath}`,
+      tokensIn: 500,
+      tokensOut: 120,
+      cacheWrites: 50,
+      cacheReads: 100,
+      totalCost: 0.02,
+      workspace: CANARY.winProject,
+    }),
+  );
+  // api_conversation_history.json is never scanned or read by the adapter.
+  writeText(path.join(taskDir, 'api_conversation_history.json'), JSON.stringify([
+    { role: 'user', content: [{ type: 'text', text: `${CANARY.prompt} ${CANARY.apiKey}` }] },
+    { role: 'assistant', content: [{ type: 'text', text: CANARY.response }] },
+  ]));
+  return { tasksDir, taskDir, ts };
+}
+
+// ———————————————————————— qwen-code ————————————————————————
+
+export interface QwenCodeFixtureInfo {
+  file: string;
+  sessionId: string;
+}
+
+export function buildQwenCodeFixture(home: string): QwenCodeFixtureInfo {
+  const file = path.join(home, '.qwen', 'projects', '-home-canary-secret', 'chats', `${CANARY.session}.jsonl`);
+  writeJsonl(file, [
+    {
+      uuid: 'qwen-user-1',
+      parentUuid: null,
+      sessionId: CANARY.session,
+      timestamp: '2026-01-15T10:00:00.000Z',
+      type: 'user',
+      cwd: CANARY.winProject,
+      version: '0.9.0',
+      message: { role: 'user', parts: [{ text: `${CANARY.prompt} ${CANARY.apiKey} ${CANARY.winPath}` }] },
+      executionContext: { modelId: 'qwen3-coder-plus', authType: 'qwen-oauth', approvalMode: 'default' },
+    },
+    {
+      uuid: 'qwen_msg_1',
+      parentUuid: 'qwen-user-1',
+      sessionId: CANARY.session,
+      timestamp: '2026-01-15T10:00:05.000Z',
+      type: 'assistant',
+      model: 'qwen3-coder-plus',
+      message: { role: 'model', parts: [{ text: CANARY.response }] },
+      usageMetadata: {
+        promptTokenCount: 1000,
+        candidatesTokenCount: 200,
+        thoughtsTokenCount: 50,
+        cachedContentTokenCount: 100,
+        totalTokenCount: 1200,
+      },
+    },
+    {
+      uuid: 'qwen_msg_2',
+      parentUuid: 'qwen_msg_1',
+      sessionId: CANARY.session,
+      timestamp: '2026-01-15T10:00:09.000Z',
+      type: 'assistant',
+      model: 'qwen3-coder-plus',
+      message: { role: 'model', parts: [{ text: CANARY.response }] },
+      usageMetadata: {
+        promptTokenCount: 400,
+        candidatesTokenCount: 80,
+        thoughtsTokenCount: 20,
+        cachedContentTokenCount: 0,
+        totalTokenCount: 480,
+      },
+    },
+  ]);
+  return { file, sessionId: CANARY.session };
 }

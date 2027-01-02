@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { zstdCompressSync } from 'node:zlib';
@@ -18,8 +18,10 @@ import {
   readOutbox,
   readStateText,
   writeJsonl,
+  writeText,
 } from './helpers.js';
 import * as fx from './fixtures.js';
+import { editorTasksDirs, taskSourceKey } from '../src/adapters/cline.js';
 
 afterEach(() => cleanupTempDirs());
 
@@ -1031,13 +1033,484 @@ describe('antigravity adapter (experimental)', () => {
   });
 });
 
+describe('gemini-cli adapter', () => {
+  it('parses session jsonl, splits cached/thoughts usage and attributes google official', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    fx.buildGeminiCliFixture(ctx.home);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'gemini-cli' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(2);
+    expect(report.totals.parse_errors).toBe(0);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const e1 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'gemini-cli', 'gemini_msg_1'))!;
+    expect(e1).toBeDefined();
+    expect(e1.harness_id).toBe('gemini-cli');
+    expect(e1.raw_model).toBe('gemini-2.5-pro');
+    expect(e1.input_tokens).toBe(900);
+    expect(e1.output_tokens).toBe(190);
+    expect(e1.cache_read_tokens).toBe(300);
+    expect(e1.cache_write_tokens).toBe(0);
+    expect(e1.reasoning_tokens).toBe(40);
+    expect(e1.total_tokens).toBe(1390);
+    expect(e1.is_unclassified_breakdown).toBe(false);
+    expect(e1.provider_vendor).toBe('google');
+    expect(e1.provider_type).toBe('official');
+    expect(e1.session_hash).toBe(saltedSha256(ctx.config.salt, 'session:' + CANARY.session));
+    const e2 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'gemini-cli', 'gemini_msg_2'))!;
+    expect(e2.input_tokens).toBe(500);
+    expect(e2.output_tokens).toBe(100);
+    expect(e2.reasoning_tokens).toBe(0);
+    expect(e2.total_tokens).toBe(600);
+  });
+
+  it('skips unchanged files, reads only new bytes and upgrades a message snapshot without doubling', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const file = path.join(ctx.home, '.gemini', 'tmp', 'inc-hash', 'chats', 'session-2026-01-15T10-00-00-inc.jsonl');
+    writeJsonl(file, [
+      { sessionId: CANARY.session, projectHash: 'inc-hash', startTime: '2026-01-15T10:00:00.000Z', kind: 'main' },
+      {
+        id: 'g-dup',
+        timestamp: '2026-01-15T10:00:05.000Z',
+        type: 'gemini',
+        content: 'first body',
+        model: 'gemini-2.5-pro',
+        tokens: { input: 200, output: 10, cached: 0, thoughts: 0, total: 210 },
+      },
+    ]);
+    const engine = ctx.engine();
+    let report = await engine.scanOnce({ harnessId: 'gemini-cli' });
+    expect(report.totals.enqueued).toBe(1);
+    let events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.input_tokens).toBe(200);
+
+    ctx.clock.now += 5000;
+    report = await engine.scanOnce({ harnessId: 'gemini-cli' });
+    expect(report.totals.enqueued).toBe(0);
+    expect(outboxPayloads(ctx.paths.statePath)).toHaveLength(1);
+
+    appendFileSync(
+      file,
+      JSON.stringify({
+        id: 'g-dup',
+        timestamp: '2026-01-15T10:00:07.000Z',
+        type: 'gemini',
+        content: 'updated body',
+        model: 'gemini-2.5-pro',
+        tokens: { input: 200, output: 30, cached: 50, thoughts: 10, total: 240 },
+      }) + '\n' +
+        JSON.stringify({
+          id: 'g-new',
+          timestamp: '2026-01-15T10:00:08.000Z',
+          type: 'gemini',
+          content: 'second body',
+          tokens: { input: 100, output: 5, cached: 0, thoughts: 0, total: 105 },
+        }) + '\n',
+    );
+    ctx.clock.now += 5000;
+    report = await engine.scanOnce({ harnessId: 'gemini-cli' });
+    engine.close();
+    events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const upgraded = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'gemini-cli', 'g-dup'))!;
+    expect(upgraded.input_tokens).toBe(150);
+    expect(upgraded.output_tokens).toBe(40);
+    expect(upgraded.cache_read_tokens).toBe(50);
+    expect(upgraded.reasoning_tokens).toBe(10);
+    expect(upgraded.total_tokens).toBe(240);
+    // Cross-chunk snapshot upgrades keep the newer raw record's timestamp (the engine collapses per chunk).
+    expect(upgraded.timestamp_utc).toBe('2026-01-15T10:00:07.000Z');
+    const fresh = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'gemini-cli', 'g-new'))!;
+    expect(fresh).toBeDefined();
+    expect(fresh.raw_model).toBe('gemini-2.5-pro');
+    expect(fresh.input_tokens).toBe(100);
+    expect(fresh.output_tokens).toBe(5);
+  });
+
+  it('reads only whitelisted base URL / auth type from ~/.gemini/settings.json for vendor attribution', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    writeText(
+      path.join(ctx.home, '.gemini', 'settings.json'),
+      JSON.stringify({
+        security: { auth: { selectedType: 'gemini-api-key' } },
+        env: { GOOGLE_GEMINI_BASE_URL: 'https://' + CANARY.relayHost + '/gemini', GEMINI_API_KEY: CANARY.apiKey },
+      }),
+    );
+    writeJsonl(path.join(ctx.home, '.gemini', 'tmp', 'relay-hash', 'chats', 'session-relay.jsonl'), [
+      { sessionId: 'gemini-relay-session', projectHash: 'relay-hash', kind: 'main' },
+      {
+        id: 'g-relay',
+        timestamp: '2026-01-15T10:00:05.000Z',
+        type: 'gemini',
+        model: 'gemini-2.5-pro',
+        tokens: { input: 100, output: 20, cached: 0, thoughts: 0, total: 120 },
+      },
+    ]);
+    const engine = ctx.engine();
+    await engine.scanOnce({ harnessId: 'gemini-cli' });
+    engine.close();
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.provider_vendor).toBe('relay-custom');
+    expect(events[0]!.provider_type).toBe('relay');
+    expect(readStateText(ctx.paths.statePath)).not.toContain(CANARY.apiKey);
+
+    const ctxVertex = makeTestContext({ platform: 'linux' });
+    writeText(path.join(ctxVertex.home, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'vertex-ai' } } }));
+    writeJsonl(path.join(ctxVertex.home, '.gemini', 'tmp', 'vertex-hash', 'chats', 'session-vertex.jsonl'), [
+      { sessionId: 'gemini-vertex-session', projectHash: 'vertex-hash', kind: 'main' },
+      {
+        id: 'g-vertex',
+        timestamp: '2026-01-15T10:00:05.000Z',
+        type: 'gemini',
+        model: 'gemini-2.5-pro',
+        tokens: { input: 100, output: 20, cached: 0, thoughts: 0, total: 120 },
+      },
+    ]);
+    const vertexEngine = ctxVertex.engine();
+    await vertexEngine.scanOnce({ harnessId: 'gemini-cli' });
+    vertexEngine.close();
+    const vertexEvents = outboxPayloads(ctxVertex.paths.statePath);
+    expect(vertexEvents).toHaveLength(1);
+    expect(vertexEvents[0]!.provider_vendor).toBe('vertex');
+    expect(vertexEvents[0]!.provider_type).toBe('cloud_platform');
+  });
+});
+
+describe('cline adapter', () => {
+  it('parses v3 and v4 api_req_started usage and attributes OpenRouter via task_metadata', async () => {
+    const ctx = makeTestContext({ platform: 'win32' });
+    const info = fx.buildClineFixture(ctx.home);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'cline' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(2);
+    expect(report.totals.parse_errors).toBe(0);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const firstKey = taskSourceKey('cline', 'canary-cline-task-1', info.firstTs);
+    const e1 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'cline', firstKey))!;
+    expect(e1).toBeDefined();
+    expect(e1.harness_id).toBe('cline');
+    expect(e1.raw_model).toBe('anthropic/claude-sonnet-4.5');
+    expect(e1.provider_vendor).toBe('openrouter');
+    expect(e1.provider_type).toBe('aggregator');
+    expect(e1.input_tokens).toBe(1000);
+    expect(e1.output_tokens).toBe(200);
+    expect(e1.cache_read_tokens).toBe(300);
+    expect(e1.cache_write_tokens).toBe(50);
+    expect(e1.reasoning_tokens).toBe(0);
+    expect(e1.total_tokens).toBe(1550);
+    expect(e1.is_unclassified_breakdown).toBe(true);
+    expect(e1.session_hash).toBe(saltedSha256(ctx.config.salt, 'session:canary-cline-task-1'));
+
+    const secondKey = taskSourceKey('cline', 'canary-task-2', info.secondTs);
+    const e2 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'cline', secondKey))!;
+    expect(e2).toBeDefined();
+    expect(e2.raw_model).toBe('unknown');
+    expect(e2.input_tokens).toBe(100);
+    expect(e2.output_tokens).toBe(20);
+    expect(e2.cache_read_tokens).toBe(10);
+    expect(e2.cache_write_tokens).toBe(5);
+    expect(e2.total_tokens).toBe(135);
+    expect(e2.is_unclassified_breakdown).toBe(true);
+  });
+
+  it('skips unchanged files and incrementally appends new api_req_started entries without duplicates', async () => {
+    const ctx = makeTestContext({ platform: 'win32' });
+    const info = fx.buildClineFixture(ctx.home);
+    const engine = ctx.engine();
+    let report = await engine.scanOnce({ harnessId: 'cline' });
+    expect(report.totals.enqueued).toBe(2);
+    ctx.clock.now += 5000;
+    report = await engine.scanOnce({ harnessId: 'cline' });
+    expect(report.totals.enqueued).toBe(0);
+    expect(outboxPayloads(ctx.paths.statePath)).toHaveLength(2);
+
+    const uiPath = path.join(info.secondTaskDir, 'ui_messages.json');
+    const messages = JSON.parse(readFileSync(uiPath, 'utf8')) as Array<Record<string, unknown>>;
+    messages.push({
+      ts: info.secondTs + 1000,
+      type: 'say',
+      say: 'api_req_started',
+      text: JSON.stringify({ tokensIn: 7, tokensOut: 3, cacheReads: 0, cacheWrites: 0, cost: 0 }),
+    });
+    writeFileSync(uiPath, JSON.stringify(messages), 'utf8');
+    ctx.clock.now += 5000;
+    report = await engine.scanOnce({ harnessId: 'cline' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(1);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(3);
+    const newKey = taskSourceKey('cline', 'canary-task-2', info.secondTs + 1000);
+    const e3 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'cline', newKey))!;
+    expect(e3).toBeDefined();
+    expect(e3.input_tokens).toBe(7);
+    expect(e3.output_tokens).toBe(3);
+    expect(e3.total_tokens).toBe(10);
+  });
+
+  it('resolves editor globalStorage task dirs on Windows APPDATA, macOS and Linux XDG_CONFIG_HOME', () => {
+    expect(editorTasksDirs('win32', '/home/u', { APPDATA: '/appdata' }, 'ext')[0]).toBe(
+      path.join('/appdata', 'Code', 'User', 'globalStorage', 'ext', 'tasks'),
+    );
+    expect(editorTasksDirs('win32', '/home/u', {}, 'ext')[0]).toBe(
+      path.join('/home/u', 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'ext', 'tasks'),
+    );
+    expect(editorTasksDirs('darwin', '/Users/u', {}, 'ext')[0]).toBe(
+      path.join('/Users/u', 'Library', 'Application Support', 'Code', 'User', 'globalStorage', 'ext', 'tasks'),
+    );
+    expect(editorTasksDirs('linux', '/home/u', { XDG_CONFIG_HOME: '/xdg' }, 'ext')[0]).toBe(
+      path.join('/xdg', 'Code', 'User', 'globalStorage', 'ext', 'tasks'),
+    );
+    expect(editorTasksDirs('linux', '/home/u', {}, 'ext')).toContain(
+      path.join('/home/u', '.config', 'Cursor', 'User', 'globalStorage', 'ext', 'tasks'),
+    );
+  });
+});
+
+describe('roo-code adapter', () => {
+  it('subtracts cache from Roo tokensIn, keeps unknown model, hashes workspace and skips placeholders', async () => {
+    const ctx = makeTestContext({ platform: 'win32' });
+    const info = fx.buildRooCodeFixture(ctx.home);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'roo-code' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(1);
+    expect(report.totals.parse_errors).toBe(0);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(1);
+    const key = taskSourceKey('roo-code', 'canary-roo-task-1', info.ts);
+    const e = events.find((ev) => ev.event_id === computeEventId(ctx.config.device_id, 'roo-code', key))!;
+    expect(e).toBeDefined();
+    expect(e.harness_id).toBe('roo-code');
+    expect(e.raw_model).toBe('unknown');
+    expect(e.input_tokens).toBe(350);
+    expect(e.output_tokens).toBe(120);
+    expect(e.cache_read_tokens).toBe(100);
+    expect(e.cache_write_tokens).toBe(50);
+    expect(e.reasoning_tokens).toBe(0);
+    expect(e.total_tokens).toBe(620);
+    expect(e.is_unclassified_breakdown).toBe(true);
+    expect(e.session_hash).toBe(saltedSha256(ctx.config.salt, 'session:canary-roo-task-1'));
+    expect(e.project_hash).toBe(saltedSha256(ctx.config.salt, 'project:' + normalizePathForHash(CANARY.winProject, 'win32')));
+  });
+
+  it('keeps deduplicating on unchanged rescans', async () => {
+    const ctx = makeTestContext({ platform: 'win32' });
+    fx.buildRooCodeFixture(ctx.home);
+    const engine = ctx.engine();
+    expect((await engine.scanOnce({ harnessId: 'roo-code' })).totals.enqueued).toBe(1);
+    ctx.clock.now += 5000;
+    expect((await engine.scanOnce({ harnessId: 'roo-code' })).totals.enqueued).toBe(0);
+    engine.close();
+    expect(outboxPayloads(ctx.paths.statePath)).toHaveLength(1);
+  });
+});
+
+describe('qwen-code adapter', () => {
+  it('parses qwen-oauth usageMetadata and attributes the Alibaba vendor', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const info = fx.buildQwenCodeFixture(ctx.home);
+    expect(info.sessionId).toBe(CANARY.session);
+    const engine = ctx.engine();
+    const report = await engine.scanOnce({ harnessId: 'qwen-code' });
+    engine.close();
+    expect(report.totals.enqueued).toBe(2);
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const e1 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'qwen-code', 'qwen_msg_1'))!;
+    expect(e1).toBeDefined();
+    expect(e1.harness_id).toBe('qwen-code');
+    expect(e1.raw_model).toBe('qwen3-coder-plus');
+    expect(e1.input_tokens).toBe(900);
+    expect(e1.output_tokens).toBe(200);
+    expect(e1.reasoning_tokens).toBe(50);
+    expect(e1.cache_read_tokens).toBe(100);
+    expect(e1.cache_write_tokens).toBe(0);
+    expect(e1.total_tokens).toBe(1200);
+    expect(e1.is_unclassified_breakdown).toBe(false);
+    expect(e1.provider_vendor).toBe('alibaba');
+    expect(e1.provider_type).toBe('cloud_platform');
+    expect(e1.session_hash).toBe(saltedSha256(ctx.config.salt, 'session:' + CANARY.session));
+    const e2 = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'qwen-code', 'qwen_msg_2'))!;
+    expect(e2.input_tokens).toBe(400);
+    expect(e2.output_tokens).toBe(80);
+    expect(e2.reasoning_tokens).toBe(20);
+    expect(e2.total_tokens).toBe(480);
+  });
+
+  it('applies openai/gemini/vertex/anthropic usage semantics by authType and flags missing cache creation', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const file = path.join(ctx.home, '.qwen', 'projects', '-home-canary-secret', 'chats', 'auth-modes.jsonl');
+    writeJsonl(file, [
+      {
+        uuid: 'q-openai',
+        sessionId: 'qwen-auth-session',
+        timestamp: '2026-01-15T10:00:01.000Z',
+        type: 'assistant',
+        model: 'qwen3-coder-plus',
+        executionContext: { authType: 'openai' },
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 300, thoughtsTokenCount: 50, cachedContentTokenCount: 200, totalTokenCount: 1300 },
+      },
+      {
+        uuid: 'q-gemini',
+        sessionId: 'qwen-auth-session',
+        timestamp: '2026-01-15T10:00:02.000Z',
+        type: 'assistant',
+        model: 'qwen3-coder-plus',
+        executionContext: { authType: 'gemini' },
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 300, thoughtsTokenCount: 50, cachedContentTokenCount: 200, totalTokenCount: 1350 },
+      },
+      {
+        uuid: 'q-anthropic',
+        sessionId: 'qwen-auth-session',
+        timestamp: '2026-01-15T10:00:03.000Z',
+        type: 'assistant',
+        executionContext: { authType: 'anthropic', modelId: 'claude-sonnet-4.5' },
+        usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 150, cachedContentTokenCount: 200, totalTokenCount: 1150 },
+      },
+      {
+        uuid: 'q-vertex',
+        sessionId: 'qwen-auth-session',
+        timestamp: '2026-01-15T10:00:04.000Z',
+        type: 'assistant',
+        model: 'qwen3-coder-plus',
+        executionContext: { authType: 'vertex-ai' },
+        usageMetadata: { promptTokenCount: 500, candidatesTokenCount: 100, thoughtsTokenCount: 20, cachedContentTokenCount: 50, totalTokenCount: 620 },
+      },
+    ]);
+    const engine = ctx.engine();
+    await engine.scanOnce({ harnessId: 'qwen-code' });
+    engine.close();
+    const events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(4);
+    const get = (uuid: string): Record<string, unknown> =>
+      events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'qwen-code', uuid))!;
+    const openai = get('q-openai');
+    expect(openai.input_tokens).toBe(800);
+    expect(openai.output_tokens).toBe(300);
+    expect(openai.reasoning_tokens).toBe(50);
+    expect(openai.cache_read_tokens).toBe(200);
+    expect(openai.total_tokens).toBe(1300);
+    expect(openai.is_unclassified_breakdown).toBe(false);
+    expect(openai.provider_vendor).toBe('openai');
+
+    const gemini = get('q-gemini');
+    expect(gemini.input_tokens).toBe(800);
+    expect(gemini.output_tokens).toBe(350);
+    expect(gemini.reasoning_tokens).toBe(50);
+    expect(gemini.total_tokens).toBe(1350);
+    expect(gemini.is_unclassified_breakdown).toBe(false);
+    expect(gemini.provider_vendor).toBe('google');
+
+    const anthropic = get('q-anthropic');
+    expect(anthropic.raw_model).toBe('claude-sonnet-4.5');
+    expect(anthropic.input_tokens).toBe(800);
+    expect(anthropic.output_tokens).toBe(150);
+    expect(anthropic.cache_read_tokens).toBe(200);
+    expect(anthropic.cache_write_tokens).toBe(0);
+    expect(anthropic.total_tokens).toBe(1150);
+    expect(anthropic.is_unclassified_breakdown).toBe(true);
+    expect(anthropic.provider_vendor).toBe('anthropic');
+
+    const vertex = get('q-vertex');
+    expect(vertex.input_tokens).toBe(450);
+    expect(vertex.output_tokens).toBe(120);
+    expect(vertex.reasoning_tokens).toBe(20);
+    expect(vertex.total_tokens).toBe(620);
+    expect(vertex.provider_vendor).toBe('vertex');
+    expect(vertex.provider_type).toBe('cloud_platform');
+  });
+
+  it('honors QWEN_HOME/QWEN_RUNTIME_DIR, reads only base URL from settings, carries state across chunks and dedupes', async () => {
+    const ctx = makeTestContext({ platform: 'linux' });
+    const qwenHome = path.join(ctx.home, 'custom-qwen');
+    const runtimeDir = path.join(ctx.home, 'custom-qwen-runtime');
+    writeText(
+      path.join(qwenHome, 'settings.json'),
+      JSON.stringify({
+        security: { auth: { selectedType: 'openai' } },
+        env: { OPENAI_BASE_URL: 'https://' + CANARY.relayHost + '/v1', OPENAI_API_KEY: CANARY.apiKey },
+      }),
+    );
+    const file = path.join(runtimeDir, 'projects', '-proj', 'chats', 'qwen-inc.jsonl');
+    writeJsonl(file, [
+      {
+        uuid: 'q-inc-1',
+        sessionId: 'qwen-inc',
+        timestamp: '2026-01-15T10:00:01.000Z',
+        type: 'assistant',
+        model: 'qwen3-coder-plus',
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: 5, totalTokenCount: 120 },
+      },
+    ]);
+    const engine = ctx.engine({ env: { QWEN_HOME: qwenHome, QWEN_RUNTIME_DIR: runtimeDir } });
+    let report = await engine.scanOnce({ harnessId: 'qwen-code' });
+    expect(report.totals.enqueued).toBe(1);
+    let events = outboxPayloads(ctx.paths.statePath);
+    const first = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'qwen-code', 'q-inc-1'))!;
+    expect(first.provider_vendor).toBe('relay-custom');
+    expect(first.provider_type).toBe('relay');
+    expect(first.raw_model).toBe('qwen3-coder-plus');
+    expect(first.input_tokens).toBe(100);
+    expect(first.output_tokens).toBe(20);
+    expect(first.reasoning_tokens).toBe(5);
+    expect(first.total_tokens).toBe(120);
+
+    ctx.clock.now += 5000;
+    report = await engine.scanOnce({ harnessId: 'qwen-code' });
+    expect(report.totals.enqueued).toBe(0);
+
+    appendFileSync(
+      file,
+      JSON.stringify({
+        uuid: 'q-inc-2',
+        sessionId: 'qwen-inc',
+        timestamp: '2026-01-15T10:00:02.000Z',
+        type: 'assistant',
+        usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 40, thoughtsTokenCount: 10, totalTokenCount: 240 },
+      }) + '\n',
+    );
+    ctx.clock.now += 5000;
+    report = await engine.scanOnce({ harnessId: 'qwen-code' });
+    engine.close();
+    events = outboxPayloads(ctx.paths.statePath);
+    expect(events).toHaveLength(2);
+    const second = events.find((e) => e.event_id === computeEventId(ctx.config.device_id, 'qwen-code', 'q-inc-2'))!;
+    expect(second).toBeDefined();
+    expect(second.raw_model).toBe('qwen3-coder-plus');
+    expect(second.provider_vendor).toBe('relay-custom');
+    expect(second.input_tokens).toBe(200);
+    expect(second.output_tokens).toBe(40);
+    expect(second.reasoning_tokens).toBe(10);
+    expect(second.total_tokens).toBe(240);
+    expect(readStateText(ctx.paths.statePath)).not.toContain(CANARY.apiKey);
+  });
+});
+
 describe('harness registry and custom harnesses', () => {
-  it('lists 36 builtin bindings with 8 enabled adapters and respects enabled_harnesses', async () => {
+  it('lists 36 builtin bindings with 12 enabled adapters and respects enabled_harnesses', async () => {
     const ctx = makeTestContext();
     const bindings = listHarnessBindings(ctx.config);
     expect(bindings).toHaveLength(36);
     const enabled = buildEnabledAdapters(ctx.config);
-    expect(enabled.map((a) => a.id).sort()).toEqual(['antigravity', 'claude-code', 'codex', 'deepseek-harness', 'generic-hook', 'kimi-code', 'minimax', 'opencode']);
+    expect(enabled.map((a) => a.id).sort()).toEqual([
+      'antigravity',
+      'claude-code',
+      'cline',
+      'codex',
+      'deepseek-harness',
+      'gemini-cli',
+      'generic-hook',
+      'kimi-code',
+      'minimax',
+      'opencode',
+      'qwen-code',
+      'roo-code',
+    ]);
     const onlyClaude = buildEnabledAdapters({ ...ctx.config, enabled_harnesses: ['claude-code'] });
     expect(onlyClaude.map((a) => a.id)).toEqual(['claude-code']);
     const generic = createAdapter('generic-hook', { id: 'generic-hook', displayName: 'Generic Hook' });

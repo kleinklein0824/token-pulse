@@ -7,7 +7,7 @@ class AppConstants {
   /// Product release version shown in Settings → About and compared against
   /// GitHub release tags. Keep in sync with the repository root package.json
   /// (`pnpm run test` includes a version consistency test).
-  static const String appVersion = '0.3.6';
+  static const String appVersion = '0.3.7';
 
   /// Public GitHub repository used for the in-app release check (read-only,
   /// anonymous API; no tokens, prompts or local paths are ever sent).

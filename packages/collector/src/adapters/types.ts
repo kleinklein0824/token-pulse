@@ -150,6 +150,10 @@ export const BUILTIN_ADAPTERS = [
   'kimi-code',
   'minimax',
   'antigravity',
+  'gemini-cli',
+  'cline',
+  'roo-code',
+  'qwen-code',
   'generic-hook',
 ] as const;
 export type BuiltinAdapterName = (typeof BUILTIN_ADAPTERS)[number];

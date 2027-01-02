@@ -2,12 +2,16 @@ import { HARNESS_CATALOG, resolveHarnessId } from '@token-pulse/shared';
 import type { CustomHarnessConfig, CollectorConfig } from '../config.js';
 import { AntigravityAdapter } from './antigravity.js';
 import { ClaudeCodeAdapter } from './claude-code.js';
+import { ClineAdapter } from './cline.js';
 import { CodexAdapter } from './codex.js';
 import { DeepSeekHarnessAdapter } from './deepseek-harness.js';
+import { GeminiCliAdapter } from './gemini-cli.js';
 import { GenericHookAdapter } from './generic-hook.js';
 import { KimiCodeAdapter } from './kimi-code.js';
 import { MiniMaxAdapter } from './minimax.js';
 import { OpenCodeAdapter } from './opencode.js';
+import { QwenCodeAdapter } from './qwen-code.js';
+import { RooCodeAdapter } from './roo-code.js';
 import type { AdapterBinding, BuiltinAdapterName, HarnessCollector } from './types.js';
 
 export interface HarnessBinding {
@@ -116,6 +120,14 @@ export function createAdapter(baseAdapter: BuiltinAdapterName, binding: AdapterB
       return new MiniMaxAdapter(binding);
     case 'antigravity':
       return new AntigravityAdapter(binding);
+    case 'gemini-cli':
+      return new GeminiCliAdapter(binding);
+    case 'cline':
+      return new ClineAdapter(binding);
+    case 'roo-code':
+      return new RooCodeAdapter(binding);
+    case 'qwen-code':
+      return new QwenCodeAdapter(binding);
     case 'generic-hook':
       return new GenericHookAdapter(binding);
     default:

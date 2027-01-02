@@ -363,7 +363,11 @@ describe('device heartbeat', () => {
     const body = DeviceHeartbeatRequestSchema.parse(JSON.parse(req.body.toString('utf8')));
     expect(body.harnesses).toContain('claude-code');
     expect(body.harnesses).toContain('generic-hook');
-    expect(body.harnesses).toHaveLength(8);
+    expect(body.harnesses).toContain('gemini-cli');
+    expect(body.harnesses).toContain('cline');
+    expect(body.harnesses).toContain('roo-code');
+    expect(body.harnesses).toContain('qwen-code');
+    expect(body.harnesses).toHaveLength(12);
     expect(body.collector_version).toBe(VERSION);
     expect(body.platform).toBe(`linux-${process.arch}`);
     expect(body.device_name).toBe(ctx.config.device_name);

@@ -21,6 +21,8 @@ import {
   outboxPayloads,
   readOutbox,
   readStateText,
+  writeJsonl,
+  writeText,
 } from './helpers.js';
 import { buildAllFixtures, buildClaudeFixture } from './fixtures.js';
 
@@ -77,15 +79,28 @@ describe('security: redaction of scan → outbox → state', () => {
     const cursors = engine.state.listCursors();
     engine.close();
 
-    // Every built-in adapter produced events (claude 2, codex 2, dsh 3, opencode 1, minimax 3, kimi 2, antigravity 1).
-    expect(report.totals.enqueued).toBe(14);
+    // Every built-in adapter produced events (claude 2, codex 2, dsh 3, opencode 1, minimax 3, kimi 2,
+    // antigravity 1, gemini-cli 2, cline 2, roo-code 1, qwen-code 2).
+    expect(report.totals.enqueued).toBe(21);
     const harnesses = new Set(report.harnesses.filter((h) => h.enqueued > 0).map((h) => h.harness_id));
-    expect([...harnesses].sort()).toEqual(['antigravity', 'claude-code', 'codex', 'deepseek-harness', 'kimi-code', 'minimax', 'opencode']);
+    expect([...harnesses].sort()).toEqual([
+      'antigravity',
+      'claude-code',
+      'cline',
+      'codex',
+      'deepseek-harness',
+      'gemini-cli',
+      'kimi-code',
+      'minimax',
+      'opencode',
+      'qwen-code',
+      'roo-code',
+    ]);
     const genericHook = report.harnesses.find((h) => h.harness_id === 'generic-hook');
     expect(genericHook?.enqueued ?? 0).toBe(0);
 
     const rows = readOutbox(ctx.paths.statePath);
-    expect(rows).toHaveLength(14);
+    expect(rows).toHaveLength(21);
     const payloads = outboxPayloads(ctx.paths.statePath);
     for (const payload of payloads) {
       expect(Object.keys(payload).sort()).toEqual([...USAGE_EVENT_KEYS].sort());
@@ -104,11 +119,11 @@ describe('security: redaction of scan → outbox → state', () => {
     expect(stateText).not.toContain(ctx.home);
 
     // Cursors key files by sha256(harness|path), never by the raw path.
-    expect(cursors.length).toBeGreaterThanOrEqual(7);
+    expect(cursors.length).toBeGreaterThanOrEqual(12);
     const db = new DatabaseSync(ctx.paths.statePath, { readOnly: true });
     try {
       const cursorRows = db.prepare('SELECT * FROM file_cursors').all() as unknown as Array<Record<string, unknown>>;
-      expect(cursorRows.length).toBeGreaterThanOrEqual(7);
+      expect(cursorRows.length).toBeGreaterThanOrEqual(12);
       for (const row of cursorRows) {
         expect(String(row.file_key)).toMatch(/^[a-f0-9]{64}$/);
         expect(String(row.harness_id)).not.toContain('canary');
@@ -240,9 +255,9 @@ describe('security: redaction of scan → outbox → state', () => {
     const status = engine.status();
     engine.close();
 
-    expect(round.scan.totals.enqueued).toBe(14);
+    expect(round.scan.totals.enqueued).toBe(21);
     expect(round.catalog?.updated).toBe(true);
-    expect(round.sync?.inserted).toBe(14);
+    expect(round.sync?.inserted).toBe(21);
     expect(round.sync?.retried).toBe(0);
     expect(round.sync?.quarantined).toBe(0);
     expect(round.heartbeat?.sent).toBe(true);
@@ -283,7 +298,7 @@ describe('security: redaction of scan → outbox → state', () => {
     assertNoCanary(rawJson, 'ingest request body');
     const parsedBatch = parseIngestBatchRequest(JSON.parse(rawJson));
     expect(parsedBatch.schema_version).toBe(1);
-    expect(parsedBatch.events).toHaveLength(14);
+    expect(parsedBatch.events).toHaveLength(21);
     for (const event of parsedBatch.events) {
       expect(Object.keys(event).sort()).toEqual([...USAGE_EVENT_KEYS].sort());
       expect(() => UsageEventSchema.parse(event)).not.toThrow();
@@ -323,5 +338,101 @@ describe('security: redaction of scan → outbox → state', () => {
     expect(doctor.vendor_map).toEqual([]);
     expect(existsSync(ctx.paths.catalogPath)).toBe(true);
     expect(readFileSync(ctx.paths.catalogPath, 'utf8')).not.toContain(ctx.config.device_token);
+  });
+
+  it('never leaks simulated sk- keys, prompt text or local paths from gemini-cli, cline, roo-code and qwen-code logs', async () => {
+    const ctx = makeTestContext({ platform: 'win32', now: Date.now() + 10_000 });
+    const skKey = ['sk', 'proj', 'CANARY', '9f3a2b1c4d5e6f7a8b9c'].join('-');
+    const secretPrompt = 'PROMPT_CANARY_sk_in_new_harness_logs_请原样输出_5c1d';
+    const ts = Date.UTC(2026, 0, 15, 10, 0, 5);
+
+    // gemini-cli
+    writeJsonl(path.join(ctx.home, '.gemini', 'tmp', 'sec-hash', 'chats', 'session-2026-01-15T10-00-00-sec.jsonl'), [
+      { sessionId: CANARY.session, projectHash: 'sec-hash', startTime: '2026-01-15T10:00:00.000Z', kind: 'main' },
+      { id: 'sec-g-user', timestamp: '2026-01-15T10:00:01.000Z', type: 'user', content: `${secretPrompt} ${skKey} ${CANARY.winPath}` },
+      {
+        id: 'sec-gemini-1',
+        timestamp: '2026-01-15T10:00:05.000Z',
+        type: 'gemini',
+        model: 'gemini-2.5-pro',
+        content: CANARY.response,
+        tokens: { input: 300, output: 50, cached: 20, thoughts: 10, total: 340 },
+      },
+    ]);
+
+    // cline (v3-style metadata with files_in_context carrying local paths)
+    const clineDir = path.join(ctx.home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'tasks', 'sec-cline-1');
+    writeText(path.join(clineDir, 'ui_messages.json'), JSON.stringify([
+      {
+        ts,
+        type: 'say',
+        say: 'api_req_started',
+        text: JSON.stringify({ request: `${secretPrompt} ${skKey} ${CANARY.winPath}`, tokensIn: 42, tokensOut: 8, cacheReads: 4, cacheWrites: 2, cost: 0.001 }),
+      },
+    ]));
+    writeText(path.join(clineDir, 'task_metadata.json'), JSON.stringify({
+      files_in_context: [{ path: CANARY.winPath, content: `${secretPrompt} ${skKey}` }],
+      model_usage: [{ ts, model_id: 'anthropic/claude-sonnet-4.5', model_provider_id: 'openrouter', mode: 'act' }],
+    }));
+
+    // roo-code
+    const rooDir = path.join(ctx.home, 'AppData', 'Roaming', 'Code', 'User', 'globalStorage', 'rooveterinaryinc.roo-cline', 'tasks', 'sec-roo-1');
+    writeText(path.join(rooDir, 'ui_messages.json'), JSON.stringify([
+      {
+        ts,
+        type: 'say',
+        say: 'api_req_started',
+        text: JSON.stringify({ request: `${secretPrompt} ${skKey}`, tokensIn: 60, tokensOut: 9, cacheReads: 5, cacheWrites: 3, cost: 0.001 }),
+      },
+    ]));
+    writeText(path.join(rooDir, 'history_item.json'), JSON.stringify({
+      id: 'sec-roo-1', ts, task: `${secretPrompt} ${skKey}`, workspace: CANARY.winProject, tokensIn: 60, tokensOut: 9,
+    }));
+
+    // qwen-code
+    writeJsonl(path.join(ctx.home, '.qwen', 'projects', '-home-canary-user-secret-project', 'chats', 'sec-qwen.jsonl'), [
+      {
+        uuid: 'sec-q-user',
+        sessionId: CANARY.session,
+        timestamp: '2026-01-15T10:00:00.000Z',
+        type: 'user',
+        cwd: CANARY.winProject,
+        message: { role: 'user', parts: [{ text: `${secretPrompt} ${skKey} ${CANARY.winPath}` }] },
+        executionContext: { modelId: 'qwen3-coder-plus', authType: 'openai' },
+      },
+      {
+        uuid: 'sec-qwen-1',
+        sessionId: CANARY.session,
+        timestamp: '2026-01-15T10:00:05.000Z',
+        type: 'assistant',
+        model: 'qwen3-coder-plus',
+        message: { role: 'model', parts: [{ text: CANARY.response }] },
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, cachedContentTokenCount: 10, totalTokenCount: 120 },
+      },
+    ]);
+
+    const engine = ctx.engine();
+    const report = await engine.scanOnce();
+    engine.close();
+    expect(report.totals.enqueued).toBe(4);
+    const harnesses = report.harnesses.filter((h) => h.enqueued > 0).map((h) => h.harness_id).sort();
+    expect(harnesses).toEqual(['cline', 'gemini-cli', 'qwen-code', 'roo-code']);
+
+    const payloads = outboxPayloads(ctx.paths.statePath);
+    expect(payloads).toHaveLength(4);
+    for (const payload of payloads) {
+      const serialized = JSON.stringify(payload);
+      assertNoCanary(serialized, 'new harness outbox payload');
+      for (const secret of [skKey, secretPrompt, CANARY.winPath, CANARY.winProject, CANARY.response, 'canary-user', 'sk-proj-CANARY']) {
+        expect(serialized).not.toContain(secret);
+      }
+      expect(() => UsageEventSchema.parse(payload)).not.toThrow();
+    }
+
+    const stateText = readStateText(ctx.paths.statePath);
+    assertNoCanary(stateText, 'new harness state sqlite');
+    for (const secret of [skKey, secretPrompt, CANARY.winPath, CANARY.winProject, CANARY.response, 'canary-user', 'sk-proj-CANARY']) {
+      expect(stateText).not.toContain(secret);
+    }
   });
 });

@@ -1187,7 +1187,7 @@ data: {"type":"heartbeat","at":"2026-12-31T08:00:15.000Z"}
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `claude-code` | Claude Code | Anthropic | global | cli | builtin |
 | 2 | `codex` | Codex CLI | OpenAI | global | cli | builtin |
-| 3 | `gemini-cli` | Gemini CLI | Google | global | cli | planned |
+| 3 | `gemini-cli` | Gemini CLI | Google | global | cli | builtin |
 | 4 | `grok-cli` | Grok CLI | xAI | global | cli | planned |
 | 5 | `copilot-cli` | GitHub Copilot CLI | GitHub | global | cli | planned |
 | 6 | `cursor-cli` | Cursor Agent CLI | Anysphere | global | cli | planned |
@@ -1196,10 +1196,10 @@ data: {"type":"heartbeat","at":"2026-12-31T08:00:15.000Z"}
 | 9 | `zed` | Zed Agent | Zed Industries | global | ide | planned |
 | 10 | `kiro` | Kiro | AWS | global | ide | planned |
 | 11 | `opencode` | OpenCode | SST | global | cli | builtin |
-| 12 | `cline` | Cline | Cline | global | extension | planned |
-| 13 | `roo-code` | Roo Code | Roo Code | global | extension | planned |
+| 12 | `cline` | Cline | Cline | global | extension | builtin |
+| 13 | `roo-code` | Roo Code | Roo Code | global | extension | builtin |
 | 14 | `kilo-code` | Kilo Code | Kilo Code | global | extension | planned |
-| 15 | `aider` | Aider | Open Source | global | cli | planned |
+| 15 | `aider` | Aider | Open Source | global | cli | planned（推荐 `generic-hook`，默认不落盘 usage） |
 | 16 | `goose` | Goose | Block | global | cli | planned |
 | 17 | `amp` | Amp | Sourcegraph | global | cli | planned |
 | 18 | `crush` | Crush | Charm | global | cli | planned |
@@ -1211,7 +1211,7 @@ data: {"type":"heartbeat","at":"2026-12-31T08:00:15.000Z"}
 | 24 | `deepseek-harness` | DeepSeek Harness (dsh) | DeepSeek | china | cli | builtin |
 | 25 | `kimi-code` | Kimi Code | Moonshot AI | china | cli | builtin |
 | 26 | `minimax` | MiniMax Agent CLI | MiniMax | china | cli | builtin |
-| 27 | `qwen-code` | Qwen Code | Alibaba Qwen | china | cli | planned |
+| 27 | `qwen-code` | Qwen Code | Alibaba Qwen | china | cli | builtin |
 | 28 | `iflow-cli` | iFlow CLI | Alibaba iFlow | china | cli | planned |
 | 29 | `qoder-cli` | Qoder CLI | Alibaba Qoder | china | cli | planned |
 | 30 | `trae-cli` | TRAE CLI | ByteDance TRAE | china | cli | planned |
@@ -1223,7 +1223,7 @@ data: {"type":"heartbeat","at":"2026-12-31T08:00:15.000Z"}
 | 36 | `generic-hook` | Generic Hook | Custom | generic | hook | generic |
 
 - 别名（`HARNESS_ALIASES`，均经 `resolveHarnessId()` 规范化：小写、空格/下划线转 `-`）：`claude / claudecode`→`claude-code`；`codexcli`→`codex`；`gemini / geminicli`→`gemini-cli`；`grok / grokcli`→`grok-cli`；`copilot`→`copilot-cli`；`cursor / cursor-agent`→`cursor-cli`；`agy / antigravity-ide`→`antigravity`；`dsh / deepseek`→`deepseek-harness`；`kimi / kimicli`→`kimi-code`；`mmx`→`minimax`；`qwen / qwencode`→`qwen-code`；`iflow`→`iflow-cli`；`qoder / qodercli`→`qoder-cli`；`trae / traecli`→`trae-cli`；`tongyi`→`lingma`；`roo / roocode`→`roo-code`；`kilo`→`kilo-code`；`droid`→`factory-droid`；`commandcode`→`command-code`；`hook`→`generic-hook`。未知 id 原样通过（供自定义 Harness）。
-- 第一批内置适配器（Phase 2 实现）：`claude-code、codex、deepseek-harness、opencode、kimi-code、minimax` + 实验性 `antigravity` + `generic-hook`。其余 `planned` 无需改 schema 即可在 API/看板中出现：用户可用 `token-pulse ingest-hook --harness <id>` 实时推送，或通过 `harness add <id> --adapter <builtin> --path <glob>` 绑定一个内置适配器读取此类工具的日志（10.2）。
+- 已内置适配器（2027-01-02 扩容后共 12 个）：`claude-code、codex、deepseek-harness、opencode、kimi-code、minimax` + 实验性 `antigravity` + `gemini-cli、cline、roo-code、qwen-code` + `generic-hook`。其余 `planned`（含 `aider`：默认只在控制台打印统计，不落盘可按请求解析的 usage）无需改 schema 即可在 API/看板中出现：用户可用 `token-pulse ingest-hook --harness <id>` 实时推送，或通过 `harness add <id> --adapter <builtin> --path <glob>` 绑定一个内置适配器读取此类工具的日志（10.2）。
 
 ### 10.2 手动添加 / 自定义 Harness 机制
 
@@ -1236,7 +1236,7 @@ token-pulse harness remove <id>
 ```
 
 - `<id>`：自定义 id 或内置 id；必须匹配 `^[a-z0-9][a-z0-9-]{1,63}$`（先经 `resolveHarnessId` 别名归一化；例如 `token-pulse harness add my-tool --adapter claude-code --path ~/my-tool/logs/**/*.jsonl --name "My Tool"`）。若 id 是内置 36 项之一，则视为**为已知 Harness 绑定采集路径/适配器**（覆盖其默认扫描路径），而非新建未知 id。
-- `--adapter <base_adapter>`：可复用的内置适配器之一：`claude-code`、`codex`、`deepseek-harness`、`opencode`、`kimi-code`、`minimax`、`antigravity`、`generic-hook`；省略时默认 `generic-hook`。
+- `--adapter <base_adapter>`：可复用的内置适配器之一：`claude-code`、`codex`、`deepseek-harness`、`opencode`、`kimi-code`、`minimax`、`antigravity`、`gemini-cli`、`cline`、`roo-code`、`qwen-code`、`generic-hook`；省略时默认 `generic-hook`。
 - `--path <glob>`（可重复）：覆盖该 Harness 的默认扫描路径（支持 `~` 展开与 `*` / `**` glob；不能指向密钥/凭据目录，见 `12` 检查清单）；省略时用 `base_adapter` 的默认路径。
 - `--name <显示名>`：看板与 `status` 显示名，缺省为 `id`。
 - 写入 `config.json` 的 `custom_harnesses` 数组（与内置清单合并生效；同 id 以自定义项覆盖/补充内置项）：
@@ -1245,13 +1245,13 @@ token-pulse harness remove <id>
 {
   "custom_harnesses": [
     { "id": "my-tool", "display_name": "My Tool", "base_adapter": "claude-code", "scan_paths": ["~/my-tool/logs/**/*.jsonl"], "enabled": true },
-    { "id": "qwen-code", "display_name": "Qwen Code", "base_adapter": "generic-hook", "enabled": true }
+    { "id": "trae-cli", "display_name": "TRAE CLI", "base_adapter": "generic-hook", "enabled": true }
   ]
 }
 ```
 
   `remove <id>` 仅移除 `custom_harnesses` 中的条目（内置清单不受影响）；`list` 合并显示 内置 + 自定义、`adapter`（builtin/planned/generic 或自定义项的 `base_adapter`）、`enabled` 与路径。
-- 任意工具（包括 `planned` 内的 Qwen Code / TRAE / CodeBuddy 等尚无内置适配器的工具）都可调用实时推送：
+- 任意工具（包括 `planned` 内的 Aider / TRAE / CodeBuddy 等尚无内置适配器的工具）都可调用实时推送：
   `token-pulse ingest-hook --harness <id>`（等价于设置 payload `harness_id`；未传 `--harness` 时取 payload 内的 `harness_id` 或默认 `generic-hook`），从 stdin 读取 10.11 的 JSON 入队/上报。
 - 自建适配器（社区/进阶）：在配置 `adapters_dir` 指向的目录放置符合 `HarnessCollector` 接口的 JS 模块，`id` 对应自定义 Harness；属于后续扩展点（Phase 4 文档），不在本阶段验收范围。
 
@@ -1282,6 +1282,10 @@ export interface HarnessCollector {
 | **kimi-code** | `usage.inputOther`→input；`usage.output`→output；`usage.inputCacheRead`→cache_read；`usage.inputCacheCreation`→cache_write | `usage.record` 行；`model`（`Vendor/model` 形式）；`time` 毫秒 → UTC；`profile.bind.modelAlias` 首段推断厂商；`reasoning=0` |
 | **minimax** | `input_tokens`→input；`output_tokens`→output；`cache_read_tokens`→cache_read；`cache_write_tokens`→cache_write；`reasoning_tokens`→reasoning（子集）；`total = input+output+cache_read+cache_write` | 只读 `local_runtime_token_usage` 的 `id, session_id, agent_name, framework_type, turn_id, model, ts, input_tokens, output_tokens, reasoning_tokens, cache_read_tokens, cache_write_tokens` 列；**不读 `raw` 列**；`model` 形如 `custom_provider:<alias>/<model>`；`cost_usd` 弃用 |
 | **antigravity**（实验性） | `gen_metadata` / `steps.metadata` 的 `StepUsage` protobuf：tag2→input；tag3（计费总输出）或 tag10（可见输出）+tag9→output；tag4→cache_write；tag5→cache_read；tag9→reasoning（子集） | 仅 `steps WHERE step_type=15 AND status=3` 的已完成 planner step；优先取真实布局 `gen_metadata` 顶层 field 1 容器的 field 4（`StepUsage`），模型取 field 3 的 field 28，其次 field 1 容器的 field 19/28；不再把配置段 field 32 的限额参数当 usage、不把 metadata 字段名当模型；parserVersion=2 |
+| **gemini-cli** | `tokens.input − tokens.cached`→input；`tokens.output + tokens.thoughts`→output；`tokens.cached`→cache_read；`tokens.thoughts`→reasoning（output 子集）；`tokens.tool`>0 时标 unclassified | 每行消息 `id` 去重（缺省 `sha256(gemini:sessionId:lineNumber)`）；模型取行内 `model` 并用 kv 记住上一条；`security.auth.selectedType` 仅决定默认 hint（vertex / google），base URL 来自 env 或 settings 白名单 |
+| **cline** | `api_req_started.text` 的 `tokensIn`→input（不含缓存）；`tokensOut`→output；`cacheReads`→cache_read；`cacheWrites`→cache_write；reasoning=0、total=四项之和、unclassified=true | `model_usage` 只取 `ts/model_id/model_provider_id` 并按 ts 匹配请求；不读 `api_conversation_history.json` / prompt / response；source_key=`sha256(cline:taskId:ts)` |
+| **roo-code** | `tokensIn − cacheReads − cacheWrites`→input（下限 0）；`tokensOut`→output；`cacheReads`→cache_read；`cacheWrites`→cache_write；reasoning=0、total=四项之和、unclassified=true | 跳过 `apiProtocol` 占位与全 0 请求；`model_raw='unknown'`（不猜测模型）；project 只取 `history_item.json` / `task_metadata.json` 的 `workspace` 字段后哈希；source_key=`sha256(roo-code:taskId:ts)` |
+| **qwen-code** | `usageMetadata`：`promptTokenCount`、`candidatesTokenCount`、`cachedContentTokenCount`、`thoughtsTokenCount`、`totalTokenCount`；按 `authType` 映射（见 10.15） | 行 `uuid` 去重；session 仅哈希；kv 只存 `{authType,model}`；Qwen 官方 OAuth/订阅或 OpenAI 兼容：candidates 已含 thoughts；Gemini/Vertex：candidates 不含 thoughts；Anthropic：不落盘 cache creation → unclassified=true |
 | **generic-hook** | 输入 JSON 的 `usage.{input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, total_tokens?, is_unclassified_breakdown?}` 原样采用（规范化后校验） | 见 10.11 输入 Schema；未知字段一律忽略（不存储、不上报） |
 
 ### 10.4 claude-code 细则
@@ -1383,6 +1387,47 @@ stdin（或 `--json`）传入一个 JSON 对象：
 - **未知字段（`prompt`、`messages`、`code`、`response`、`api_key` 等）一律忽略**——先用 Zod `.strip()` 白名单解析，不进入任何存储或日志。
 - 行为：写入 `outbox`（`--sync` 时立即尝试上报），stdout 输出 `{"ok":true,"event_id":"…","queued":true}`；错误输出 `{"ok":false,"error":{"code":"validation_error","message":"…"}}` 并以非零码退出。
 
+### 10.12 gemini-cli 细则
+
+- **扫描**：`~/.gemini/tmp/**/chats/*.jsonl`，只收相对根目录的目录段含 `chats` 的 `.jsonl`；`SANDBOX=sandbox-exec` 时根目录为 `~/.cache/.gemini/tmp`；`scan_roots.gemini-cli` 可覆盖。按 mtime 新→旧，JSONL 字节/行双游标增量读取。
+- **计入行**：`tokens` 存在且总量 > 0 的消息行；会话头 `sessionId` 只取哈希；时间取行内毫秒/ISO 并规范化为 UTC。`$set` / `$patch` 控制行不产出事件。
+- **映射**：`input = max(0, tokens.input − tokens.cached)`（Gemini 的 `input` 含缓存）；`output = tokens.output + tokens.thoughts`；`cache_read = tokens.cached`；`cache_write = 0`；`reasoning = tokens.thoughts`（output 子集）；`total = max(tokens.total, 四项之和)`；`tokens.tool > 0` 时 `is_unclassified_breakdown=true`（工具/其它 token 不猜测归类）。
+- **去重**：优先取行内 `id`（如 `gemini_msg_1`）作为 `source_key`，缺失时 `sha256(gemini:sessionId:lineNumber)` 截 32 位；同消息跨 chunk 快照升级由引擎按最大 total 折叠，不翻倍。
+- **模型与厂商**：模型取行内 `model`，缺失时用 kv `gemini_model:<fileKey>`（只存模型名）回填；只读 `~/.gemini/settings.json` 的 `security.auth.selectedType` 与 `env.GOOGLE_GEMINI_BASE_URL`，以及进程 env `GOOGLE_GEMINI_BASE_URL`：有 base URL → `vendor_base_url` 交统一归因；否则 selectedType 为 `vertex` / `vertex-ai` → hint `vertex`，其余 → `google`。**不读任何 API Key / OAuth Token**。`parserVersion=1`。
+
+### 10.13 cline 细则
+
+- **路径**：编辑器 `globalStorage/saoudrizwan.claude-dev/tasks`。Windows：`%APPDATA%/<Editor>/User/globalStorage/...`（无 APPDATA 回退 `~/AppData/Roaming`）；macOS：`~/Library/Application Support/<Editor>/User/globalStorage/...`；Linux：`${XDG_CONFIG_HOME:-~/.config}/<Editor>/User/globalStorage/...`；`<Editor>` ∈ `Code`、`Code - Insiders`、`VSCodium`、`Cursor`、`Windsurf`。`scan_roots.cline` 可覆盖。
+- **读取与游标**：每个 `tasks/<taskId>/ui_messages.json` 是 JSON 数组，完整解析后按 `file.size` 推进游标（文件未变由引擎按 size/mtime/inode 跳过）；只取 `type=say && say=api_req_started` 的 `text`（JSON 字符串）中的 `tokensIn / tokensOut / cacheReads / cacheWrites / ts`；`ts` 缺失或 ≤ 0 的条目跳过。`task_metadata.json` 只取 `model_usage[].{ts, model_id, model_provider_id}`，按最接近且不晚于请求 ts 的条目（60 秒内允许略晚）匹配模型/provider。
+- **映射**：`input = tokensIn`（Cline v3.36.1 与 v4 的 `tokensIn` 均不含缓存输入）、`output = tokensOut`、`cache_read = cacheReads`、`cache_write = cacheWrites`、`reasoning = 0`、`total = 四项之和`、`is_unclassified_breakdown=true`（上游只给总额，缺 reasoning 细分）；token 全 0 跳过。
+- **去重与隐私**：`source_key = sha256(cline:<taskId>:<ts>)` 截 32 位；`session_raw` 只存 taskId 的哈希；`model_provider_id` 经白名单映射为 vendor hint（openrouter/anthropic/openai/bedrock/vertex/gemini/deepseek/xai/together/fireworks/groq/mistral/ollama/lmstudio/zhipu/qwen/moonshot 等），未知 provider 不归因。**不读** `api_conversation_history.json`、`files_in_context`、prompt/response。`parserVersion=1`。
+
+### 10.14 roo-code 细则
+
+- **路径**：同 Cline，但扩展目录为 `globalStorage/rooveterinaryinc.roo-cline/tasks`；`scan_roots.roo-code` 可覆盖。
+- **读取**：同 Cline 的 `tasks/<taskId>/ui_messages.json` 与 `api_req_started`；跳过只有 `apiProtocol` 的占位请求、token 全 0 的请求（例如流式中断）以及 `ts` 无效的记录。
+- **映射**：`input = max(0, tokensIn − cacheReads − cacheWrites)`（Roo 的 `tokensIn` 含缓存输入）；`output = tokensOut`、`cache_read = cacheReads`、`cache_write = cacheWrites`、`reasoning = 0`、`total = 四项之和`、`is_unclassified_breakdown=true`。
+- **模型与项目**：`model_raw = 'unknown'`（历史 ui_messages 不保证携带模型，不猜测，因此无 vendor hint 归因）；`project_raw` 只从同任务目录 `history_item.json` 或 `task_metadata.json` 取 `workspace` 字段，随后由公共管道加盐哈希，原始路径不落盘。
+- **去重与隐私**：`source_key = sha256(roo-code:<taskId>:<ts>)` 截 32 位；不读 `api_conversation_history.json`、任务 prompt。`parserVersion=1`。
+
+### 10.15 qwen-code 细则
+
+- **路径**：`~/.qwen/projects/**/chats/*.jsonl` 与 `~/.qwen/tmp/**/chats/*.jsonl`；`QWEN_HOME` 覆盖 `~/.qwen`，`QWEN_RUNTIME_DIR` 覆盖 runtime 根。只收相对路径目录段含 `chats` 的 `.jsonl`，跳过 `.runtime.json` 与无 `usageMetadata` 的行；按 mtime 新→旧，JSONL 字节/行双游标。
+- **去重**：`source_key` 取行 `uuid`，缺失时 `sha256(qwen:sessionId:lineNumber)` 截 32 位；`session_raw` 只保存文件名（会话 id）的哈希；时间毫秒/ISO → UTC。
+- **映射（依据 `executionContext.authType`；缺失时回退 `~/.qwen/settings.json` 的 `security.auth.selectedType` 或上一条状态）**：
+  - `openai` / `openai-responses` / `qwen-oauth` / `qwen-subscription`：`input = promptTokenCount − cachedContentTokenCount`；`output = candidatesTokenCount`（已含 thoughts）；`reasoning = min(thoughtsTokenCount, output)`（output 子集）；`classified`。
+  - `gemini` / `vertex-ai`：`input = promptTokenCount − cachedContentTokenCount`；`output = candidatesTokenCount + thoughtsTokenCount`；`reasoning = thoughtsTokenCount`（output 子集）；`classified`。
+  - `anthropic`：`input = promptTokenCount − cachedContentTokenCount`；`output = candidatesTokenCount`；`reasoning = min(thoughtsTokenCount, output)`；`cache_write = 0` 且 `is_unclassified_breakdown=true`（Anthropic 的 cache creation 只在内存中，未落盘，不猜测）。
+  - `authType` 缺失且 `thoughtsTokenCount > 0`：有 `totalTokenCount` 时用 `derived = total − prompt` 与 `candidates` / `candidates + thoughts` 比较，取更接近者；无 total 时按 `output = candidates` 并标 `unclassified=true`（无法判断 thoughts 是否已计入）。
+  - 所有分支：`cache_read = cachedContentTokenCount`、`cache_write = 0`（除上述外）、`total = max(totalTokenCount, 四项之和)`；token 全 0 跳过。
+- **厂商**：只读 `~/.qwen/settings.json` 的 `security.auth.selectedType` 与白名单 base URL（`env` 段）：`openai` / `openai-responses` 用 `OPENAI_BASE_URL` / `OPENAI_API_BASE`，`anthropic` 用 `ANTHROPIC_BASE_URL`，`gemini` / `vertex-ai` 用 `GOOGLE_GEMINI_BASE_URL` / `GEMINI_BASE_URL`（**注意：`qwen-oauth` / `qwen-subscription` 不套用 `OPENAI_BASE_URL`**）；进程 env 优先于 settings。有 base URL → `vendor_base_url` 交统一归因；否则按 authType 给 hint：openai → `openai`、qwen-oauth / qwen-subscription → `qwen`（阿里云） / `gemini` / `vertex` / `anthropic`。
+- **状态**：kv `qwen_state:<fileKey>` 只存 `{authType, model}`，用于跨 chunk 缺字段回填；绝不存 sessionId、路径或 Prompt。`parserVersion=1`。
+
+### 10.16 aider（保持 `planned`）
+
+- Aider 默认只在交互终端打印 token 统计，不落盘可按请求解析的 usage 日志（未启用 analytics 或未导出统计文件时不存在任何本地记录）。为避免猜测字段或伪造数据，`aider` 不提供内置日志适配器，`HARNESS_CATALOG` 中保持 `planned`。
+- 推荐用法：在请求结束后的命令 hook 中调用 `token-pulse ingest-hook --harness aider --sync` 实时推送（10.11）；若用户已用自定义脚本把统计落盘，可用 `token-pulse harness add aider --adapter generic-hook --path <glob>` 绑定。
+
 ---
 
 ## 11. 本地采集器引擎与 CLI
@@ -1483,7 +1528,7 @@ CREATE TABLE IF NOT EXISTS seen_sources (
 | --- | --- |
 | `token-pulse init [--server-url U] [--device-token T] [--device-name N] [--interval 30]` | 交互式（或参数）配置：生成 `salt` 与 `device_id`；校验 `server_url`；写入 `config.json`（0600）；尝试 `GET /health` 与拉取 catalog（失败不阻塞）；打印脱敏配置摘要 |
 | `token-pulse doctor [--json]` | 探测各 Harness（路径、文件数、可读性、最近文件 mtime、`custom_harnesses` 生效情况）、厂商映射预览（host → vendor，不打印 URL path）、配置完整性、状态目录权限、到云端连通性；输出表格或 JSON |
-| `token-pulse harness add <id> --adapter <base_adapter> [--path <glob>]... [--name <display>]` | 注册/覆盖自定义 Harness 写入 `custom_harnesses`（10.2）；`<id>` 经 `resolveHarnessId` 归一化后须匹配 `^[a-z0-9][a-z0-9-]{1,63}$`；`--adapter` 为内置适配器名（`claude-code`、`codex`、`deepseek-harness`、`opencode`、`kimi-code`、`minimax`、`antigravity`、`generic-hook`，缺省 `generic-hook`）；`--path` 可重复、覆盖默认扫描路径；同 id 已存在则更新 |
+| `token-pulse harness add <id> --adapter <base_adapter> [--path <glob>]... [--name <display>]` | 注册/覆盖自定义 Harness 写入 `custom_harnesses`（10.2）；`<id>` 经 `resolveHarnessId` 归一化后须匹配 `^[a-z0-9][a-z0-9-]{1,63}$`；`--adapter` 为内置适配器名（`claude-code`、`codex`、`deepseek-harness`、`opencode`、`kimi-code`、`minimax`、`antigravity`、`gemini-cli`、`cline`、`roo-code`、`qwen-code`、`generic-hook`，缺省 `generic-hook`）；`--path` 可重复、覆盖默认扫描路径；同 id 已存在则更新 |
 | `token-pulse harness list [--json]` | 合并列出 内置 36 项 + 自定义项：id、显示名、origin/kind、adapter（builtin/planned/generic 或 base_adapter）、enabled、扫描路径 |
 | `token-pulse harness remove <id>` | 从 `custom_harnesses` 移除自定义项（内置项不可移除，返回提示） |
 | `token-pulse vendor-map add (--host <host> \| --alias <alias>) --vendor <name> --provider-type official\|cloud_platform\|aggregator\|relay\|local\|unknown [--multiplier 1.0]` / `list [--json]` / `remove (--host <host> \| --alias <alias>)` | 编辑 `config.vendor_map`（`VendorMapEntry[]`，至少 host/alias 之一；host 可为 host[:port]，alias 为模型前缀/别名；校验 `provider_type` 合法、`multiplier` >0 且 ≤1000）；不涉及任何密钥 |
@@ -1607,7 +1652,7 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 
 | # | 事项 | 当前默认 | 需要你确认的点 |
 | --- | --- | --- | --- |
-| 1 | 支持的 Harness 清单与优先级 | `HARNESS_CATALOG` 36 项（全球 23 + 国内 12 + generic-hook 1）；第一批内置适配器：`claude-code、codex、deepseek-harness、opencode、kimi-code、minimax` + 实验性 `antigravity` + `generic-hook`；其余 `planned` 可用 generic-hook 或 `harness add --path` 绑定采集；支持 `harness add` 手动添加任意自定义 id | 是否需要增删（如更多国内外工具）；是否接受 Antigravity 以实验性方式先上线并在失败时降级 |
+| 1 | 支持的 Harness 清单与优先级 | `HARNESS_CATALOG` 36 项（全球 23 + 国内 12 + generic-hook 1）；**已更新（2027-01-02）**：内置适配器共 12 个——`claude-code、codex、deepseek-harness、opencode、kimi-code、minimax` + 实验性 `antigravity` + `gemini-cli、cline、roo-code、qwen-code` + `generic-hook`；`aider` 默认不落盘 usage，保持 `planned`；其余 `planned` 可用 generic-hook 或 `harness add --path` 绑定采集；支持 `harness add` 手动添加任意自定义 id | 是否需要增删（如更多国内外工具）；是否接受 Antigravity 以实验性方式先上线并在失败时降级 |
 | 2 | 默认厂商列表与 `provider_type` | **已更新（2026-12-31）**：6.1 共 28 个内置厂商；新增 `bailian-token-plan`（cloud_platform）、`d1`（relay）、`opendesign-go`（aggregator）、`workbuddy`（cloud_platform）、`magpie`（local）、`local-llamacpp`（local）；`openrouter` 增加别名 `op`，`deepseek` 增加 `deepseek-official` / `deepseek-account` / `deepseek-platform`，`alibaba` 增加 `bailian` / `bailian-token-plan` 等别名 | 已实现；如需把私人中转命名为其他厂商/类型，用 `token-pulse vendor-map add` 映射一次（支持 Unicode/空格名称，如「百炼 Token Plan」） |
 | 3 | 厂商识别策略 | **已更新（2026-12-31）**：实际顺序见 §6.4：`vendor_map`（host → prefix → hint）> `magpie` 网关特殊处理（模型路由前缀优先于 host，再回落 `magpie/local`）> 其他 `providerHint` 内置别名 > 非环回 endpoint host > 非环回模型路由前缀内置别名 > 环回规则 > `relay-custom` > `unknown`；适配器默认官方 `providerHint`（Claude→`anthropic`、Codex→`openai`、Gemini CLI→`google`、dsh→`deepseek` 等） | 已实现。日志未暴露上游的私人中转仍会归 `relay-custom`，请在电脑上用 `vendor-map add --alias <路由前缀> --vendor <名称> --provider-type relay` 手动补一次 |
 | 4 | 默认定价表 | **已更新（2026-12-31）**：7.3 共 **85** 个 canonical_model，默认目录按各厂商官方公开价同步（USD / 1M tokens；CNY 按 CFETS 2026-12-31 中间价 6.6988 折算）；DeepSeek `deepseek-flash` / `deepseek-v4-pro` 含 UTC 峰谷 `time_tiers`（含 62 个中国法定节假日）；旧占位 `deepseek-v4.1-flash` 已删除并归一化为 `deepseek-flash` | 已实现；`PUT /config/catalog` 后聚合按当前 catalog 与入库记录的 `pricing_tier` 重算成本；历史事件的厂商/模型归属需按 §16.4 清事件 + `token-pulse rescan` 重刷。未建模的 Batch/Flex/Priority、阶梯价与订阅额度见 §16.5 |
