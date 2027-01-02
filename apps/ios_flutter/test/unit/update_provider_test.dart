@@ -243,15 +243,15 @@ void main() {
     expect(checker.calls, 1);
 
     now = DateTime(2026, 5, 1, 10);
-    checker.release = _release('0.3.6');
+    checker.release = _release('99.0.0');
     await controller.checkForUpdates(manual: true);
     expect(checker.calls, 2);
     final UpdateCheckState state = container.read(updateCheckControllerProvider);
     expect(state.status, UpdateCheckStatus.updateAvailable);
-    expect(state.latest?.version, '0.3.6');
+    expect(state.latest?.version, '99.0.0');
     expect(state.lastCheckedAt, now);
     expect(prefs.getInt(AppConstants.updateLastCheckKey), now.millisecondsSinceEpoch);
-    expect(AppRelease.fromJson(jsonDecode(prefs.getString(AppConstants.updateLatestReleaseKey)!))?.version, '0.3.6');
+    expect(AppRelease.fromJson(jsonDecode(prefs.getString(AppConstants.updateLatestReleaseKey)!))?.version, '99.0.0');
   });
 
   test('节流状态持久化：新容器在同一天内不重复自动请求，仍显示缓存徽章', () async {

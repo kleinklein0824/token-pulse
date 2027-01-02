@@ -1,6 +1,6 @@
 {
   "name": "@token-pulse/shared",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Shared contracts for TokenPulse: types, Zod schemas, model normalization, vendor inference, pricing",
   "type": "module",
   "main": "./dist/index.js",

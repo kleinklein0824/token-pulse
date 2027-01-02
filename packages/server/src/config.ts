@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVER_NAME = 'token-pulse';
-export const SERVER_VERSION = '0.3.5';
+export const SERVER_VERSION = '0.3.6';
 
 export interface ServerConfig {
   port: number;
