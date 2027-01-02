@@ -327,6 +327,11 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 - **触发与冷却**：`POST /api/v1/ingest/batch` 入库后异步评估预算与突增阈值，达到预警/严重/突增条件且不在冷却期（每个 Webhook 的 `cooldown_minutes`，默认 60）时发送通知，并通过 SSE 广播 `budget` 事件让看板即时刷新；发送历史（成功/失败）保存在 SQLite 中，可在预算页「最近告警」查看。
 - **负载脱敏**：Webhook 正文只含汇总 Token、估算花费、阈值比例、时间窗口与聚合 Top Harness / Model 名称，不包含文件路径、会话哈希、设备名称或任何密钥；飞书/钉钉使用 HMAC 签名，Telegram 使用 `chat_id`，Bark 使用标题/正文/分组。
 
+## Cache 节省审计、What-If 费率模拟与匿名项目排行
+
+- **Cache 节省审计**：聚合接口新增 `cache_savings_usd`（缓存读/写 Token 按对应档位费率与输入价差估算），模型、厂商、Harness 与项目聚合均会透传；概览页「每小时 Cache 命中率」卡片新增「缓存已节省」行，未配置缓存费率或节省为 0 时显示 `$0`。
+- **What-If 模拟器**：Models × Vendors 页顶部新增「费率换算模拟（What-If）」入口，把当前周期的分项 Token（输入 / 输出 / 缓存读 / 缓存写 / 未分类按输入价）按其他模型默认费率或厂商覆盖费率重算，对比原等效费用并给出同族优先的 Top 3 替代方案。全部在本地计算，不上传数据，也不改动真实费用与 Catalog。
+- **匿名项目排行**：`GET /api/v1/matrix/projects?range=today&limit=20`（Read Token，`limit` 1–100，超出返回 422）按加盐 `project_hash` 聚合，返回匿名短标签（如 `PRJ · a3f9c1`）、Token 占比、估算费用、Cache 命中率与节省、调用次数、会话数、平均 Token/次、平均 Token/会话以及主要 Harness / 模型 / 厂商。Harnesses 页底部展示「高消耗项目 Top 5」，点击「查看全部」进入项目效率排行；点击任意项目可设置本机备注（最多 40 字），备注仅保存在本机 SharedPreferences，不随任何请求、缓存快照或服务端存储，清除缓存也不会删除。
 ## 云端联动部署：Server ↔ Collector ↔ 看板 全链路
 
 > 在一台云服务器上部署自托管 Server，让多台电脑上的 Collector 自动上报用量，iOS / Windows / Web 看板随时查看。下面按联动顺序给出完整步骤；宝塔面板逐步细节见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)，日常操作与排障见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
@@ -658,7 +663,7 @@ journalctl -u token-pulse-collector -f
 ## 安全与隐私边界
 
 - 绝不读取系统 Keychain / Credential Manager；不采集或上传 API Key、OAuth Token、Cookie、邮箱。
-- 不采集 Prompt、模型回复、代码片段、项目绝对路径；`session_hash` / `project_hash` / `device_id` 均由每设备独立 Salt（`~/.token-pulse/config.json`，永不上报）做 SHA-256 后使用。
+- 不采集 Prompt、模型回复、代码片段、项目绝对路径；`session_hash` / `project_hash` / `device_id` 均由每设备独立 Salt（`~/.token-pulse/config.json`，永不上报）做 SHA-256 后使用。项目排行仅展示 `project_hash` 的匿名短标签，本机备注永不上报。
 - Collector 不向任何 AI 厂商发起 HTTP 请求，只访问用户配置的自有云端 `server_url`。
 - 服务端仅保存 Token 的 SHA-256 哈希；Admin Key 只存在于环境变量；仓库不包含任何真实域名、密钥或个人路径。
 - Web 端 `EventSource` 无法自定义请求头，只读 Token 会以 `?token=` 出现在 SSE URL 中；请通过 HTTPS 访问，为 Web 单独签发可吊销的 Read Token，并避免在反向代理访问日志中记录查询串。

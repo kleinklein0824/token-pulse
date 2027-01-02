@@ -10,6 +10,7 @@ import 'models/harness_overview.dart';
 import 'models/heatmap.dart';
 import 'models/model_overview.dart';
 import 'models/model_vendors.dart';
+import 'models/projects.dart';
 import 'models/summary.dart';
 
 /// Result of a repository call. [stale] is true when the network failed and a
@@ -234,6 +235,26 @@ class Repository {
       path: '/devices',
       query: null,
       parser: DevicesResponse.fromJson,
+    );
+  }
+
+  /// Anonymized project ranking (`GET /matrix/projects`). Only salted hashes
+  /// and aggregate counters are returned; local aliases never enter requests.
+  Future<RepositoryResult<ProjectOverviewResponse>> fetchProjects({
+    String range = 'today',
+    String? device,
+    int limit = 20,
+  }) {
+    return _load<ProjectOverviewResponse>(
+      cacheKey: _tzKey(CacheKeys.projects(range, device: device, limit: limit)),
+      path: '/matrix/projects',
+      query: <String, dynamic>{
+        'range': range,
+        'tz_offset_minutes': _tzOffsetMinutes,
+        if (device != null && device.isNotEmpty) 'device': device,
+        'limit': limit,
+      },
+      parser: ProjectOverviewResponse.fromJson,
     );
   }
 

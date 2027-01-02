@@ -5,12 +5,14 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:token_pulse/core/constants/app_constants.dart';
 import 'package:token_pulse/core/errors/api_exception.dart';
 import 'package:token_pulse/core/network/api_client.dart';
 import 'package:token_pulse/core/storage/config_store.dart';
 import 'package:token_pulse/data/cache/snapshot_cache.dart';
 import 'package:token_pulse/data/models/catalog.dart';
 import 'package:token_pulse/data/repository.dart';
+import 'package:token_pulse/data/storage/project_alias_store.dart';
 
 import '../helpers/fakes.dart';
 import '../helpers/fixtures.dart';
@@ -655,6 +657,99 @@ void main() {
       expect(removed, 1);
       expect(repository.cache.entryCount, 0);
       expect(prefs.getString('unrelated_key'), 'keep me');
+    });
+
+    test('fetchProjects sends GET /matrix/projects with range, tz offset, device and limit', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(projectsJson()));
+      final result = await h.repository.fetchProjects(range: '7d', device: 'dev-macbook', limit: 5);
+
+      expect(h.requests, hasLength(1));
+      final request = h.last.options;
+      expect(request.method, 'GET');
+      expect(request.path, '/matrix/projects');
+      final tz = DateTime(2026, 3, 15, 10, 0).timeZoneOffset.inMinutes;
+      expect(request.uri.queryParameters, <String, String>{
+        'range': '7d',
+        'tz_offset_minutes': '$tz',
+        'device': 'dev-macbook',
+        'limit': '5',
+      });
+      expect(request.headers['Authorization'], 'Bearer read-token');
+      expect(result.stale, isFalse);
+      expect(result.data.totalProjects, 3);
+      expect(result.data.projects, hasLength(3));
+      final first = result.data.projects.first;
+      expect(first.projectHash, 'a3f9c1${'0' * 58}');
+      expect(first.shortLabel, 'PRJ · a3f9c1');
+      expect(first.anonymousLabel, 'PRJ · a3f9c1');
+      expect(first.totalTokens, 76800);
+      expect(first.estimatedCostUsd, 0.9);
+      expect(first.cacheHitRate, 0.64);
+      expect(first.cacheSavingsUsd, 0.55);
+      expect(first.eventCount, 28);
+      expect(first.sessionCount, 5);
+      expect(first.avgTokensPerCall, 2742.857143);
+      expect(first.avgTokensPerSession, 15360);
+      expect(first.primaryHarness, 'claude-code');
+      expect(first.primaryModel, 'claude-sonnet-4');
+      expect(first.primaryVendor, 'anthropic');
+      expect(first.tokenShare, 0.6);
+      final cachedKey = '${AppConstants.cacheKeyPrefix}projects:7d:dev-macbook:5@tz$tz';
+      expect(h.prefs.getString(cachedKey), isNotNull);
+    });
+
+    test('local project aliases are never sent over the network or stored in cached snapshots', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(projectsJson()));
+      final aliases = ProjectAliasStore(h.prefs);
+      final hashA = 'a3f9c1${'0' * 58}';
+      final hashB = 'b7d2e4${'0' * 58}';
+      const aliasA = '个人博客重构';
+      const aliasB = '内部实验-秘密';
+      await aliases.setAlias(hashA, aliasA);
+      await aliases.setAlias(hashB, aliasB);
+
+      await h.repository.fetchProjects(range: 'today');
+      final request = h.last.options;
+      final wire = <String>[
+        request.uri.toString(),
+        ...request.uri.queryParameters.entries.map((e) => '${e.key}=${e.value}'),
+        ...request.headers.entries.map((e) => '${e.key}: ${e.value}'),
+        request.data?.toString() ?? '',
+      ].join('\n');
+      expect(wire, isNot(contains(aliasA)));
+      expect(wire, isNot(contains(aliasB)));
+      expect(wire, isNot(contains(Uri.encodeComponent(aliasA))));
+      expect(request.uri.queryParameters.keys, <String>['range', 'tz_offset_minutes', 'limit']);
+
+      // Every persisted preference except the dedicated local alias key must be free of aliases.
+      for (final key in h.prefs.getKeys()) {
+        final value = h.prefs.get(key)?.toString() ?? '';
+        if (key == AppConstants.uiProjectAliasesKey) {
+          expect(value, contains(aliasA));
+        } else {
+          expect(value, isNot(contains(aliasA)), reason: key);
+          expect(value, isNot(contains(aliasB)), reason: key);
+          expect(value, isNot(contains('project_alias')), reason: key);
+        }
+      }
+
+      // Clearing snapshots keeps the local-only aliases.
+      await h.repository.clearCache();
+      expect(aliases.aliasFor(hashA), aliasA);
+      expect(aliases.aliasFor(hashB), aliasB);
+    });
+
+    test('fetchProjects falls back to the cached snapshot when the server is unreachable', () async {
+      final h = await _buildHarness(responder: (options, body) async => _json(projectsJson()));
+      final online = await h.repository.fetchProjects();
+      expect(online.stale, isFalse);
+
+      h.adapter.responder = (options, body) async => _json(<String, dynamic>{'error': <String, dynamic>{'code': 'internal_error', 'message': 'boom'}}, status: 500);
+      final offline = await h.repository.fetchProjects();
+      expect(offline.stale, isTrue);
+      expect(offline.data.projects, hasLength(3));
+      expect(offline.data.projects.first.anonymousLabel, 'PRJ · a3f9c1');
+      expect(offline.error, isNotNull);
     });
   });
 }

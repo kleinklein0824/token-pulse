@@ -93,6 +93,7 @@ class HarnessOverviewItem extends Aggregates {
     super.estimatedCostUsd,
     super.pricedEventCount,
     super.cacheHitRate,
+    super.cacheSavingsUsd,
     super.inputOutputRatio,
   });
 
@@ -119,6 +120,7 @@ class HarnessOverviewItem extends Aggregates {
       estimatedCostUsd: base.estimatedCostUsd,
       pricedEventCount: base.pricedEventCount,
       cacheHitRate: base.cacheHitRate,
+      cacheSavingsUsd: base.cacheSavingsUsd,
       inputOutputRatio: base.inputOutputRatio,
     );
   }

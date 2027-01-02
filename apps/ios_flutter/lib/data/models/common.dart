@@ -1,6 +1,6 @@
 import 'json_utils.dart';
 
-/// Aggregate counters shared by every matrix / summary payload (12 fields).
+/// Aggregate counters shared by every matrix / summary payload (13 fields).
 class Aggregates {
   const Aggregates({
     this.totalTokens = 0,
@@ -14,6 +14,7 @@ class Aggregates {
     this.estimatedCostUsd = 0,
     this.pricedEventCount = 0,
     this.cacheHitRate,
+    this.cacheSavingsUsd = 0,
     this.inputOutputRatio,
   });
 
@@ -30,6 +31,9 @@ class Aggregates {
 
   /// `cache_read_tokens / (input + cache_read + cache_write)`; null when empty.
   final double? cacheHitRate;
+
+  /// Net USD saved by prompt caching versus paying the input rate for cache reads.
+  final double cacheSavingsUsd;
 
   /// `input_tokens / output_tokens`; null when output is 0.
   final double? inputOutputRatio;
@@ -48,6 +52,7 @@ class Aggregates {
         estimatedCostUsd: asDouble(json['estimated_cost_usd']),
         pricedEventCount: asInt(json['priced_event_count']),
         cacheHitRate: asDoubleOrNull(json['cache_hit_rate']),
+        cacheSavingsUsd: asDouble(json['cache_savings_usd']),
         inputOutputRatio: asDoubleOrNull(json['input_output_ratio']),
       );
 
@@ -63,6 +68,7 @@ class Aggregates {
         'estimated_cost_usd': estimatedCostUsd,
         'priced_event_count': pricedEventCount,
         'cache_hit_rate': cacheHitRate,
+        'cache_savings_usd': cacheSavingsUsd,
         'input_output_ratio': inputOutputRatio,
       };
 

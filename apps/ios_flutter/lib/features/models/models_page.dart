@@ -19,6 +19,7 @@ import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
 import '../../widgets/theme_button.dart';
+import 'whatif_sheet.dart';
 
 /// Tab 3 — the same usage data in two exact perspectives:
 /// * 按模型统一统计: every canonical model with its real per-vendor token split
@@ -103,12 +104,64 @@ class _ModelsPageState extends ConsumerState<ModelsPage> {
               onChanged: (byVendor) => setState(() => _byVendor = byVendor),
               semanticsLabel: '统计视角',
             ),
+            const SizedBox(height: 10),
+            GlassCard(
+              key: const ValueKey<String>('models-whatif-entry'),
+              tier: GlassTier.inset,
+              borderRadius: 16,
+              padding: EdgeInsets.zero,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => showWhatIfSheet(context, initialModel: _topModel(ref)),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    child: Row(
+                      children: <Widget>[
+                        Container(
+                          width: 32,
+                          height: 32,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: palette.accent.withValues(alpha: context.isDark ? 0.18 : 0.10),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(Icons.swap_horiz_rounded, size: 18, color: palette.accent),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text('费率换算模拟（What-If）', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: palette.ink, letterSpacing: -0.2, height: 1.2)),
+                              const SizedBox(height: 2),
+                              Text('把当前周期用量按其他模型 / 厂商费率重算，对比原等效费用与 Top 3 替代方案', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: palette.onMuted, height: 1.3)),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.chevron_right_rounded, size: 20, color: palette.onMuted),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
             const SizedBox(height: 14),
             if (_byVendor) _buildVendorView(context, vendorAsync) else _buildModelView(context, modelAsync),
           ],
         ),
       ),
     );
+  }
+
+  String? _topModel(WidgetRef ref) {
+    final result = ref.read(modelOverviewProvider).value;
+    if (result == null) return null;
+    final models = result.data.models;
+    if (models.isEmpty) return null;
+    final sorted = List<ModelOverviewItem>.of(models)..sort((a, b) => b.totalTokens.compareTo(a.totalTokens));
+    return sorted.first.canonicalModel;
   }
 
   Widget _buildModelView(BuildContext context, AsyncValue<RepositoryResult<ModelOverviewResponse>> async) {

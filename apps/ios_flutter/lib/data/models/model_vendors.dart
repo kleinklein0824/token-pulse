@@ -37,6 +37,7 @@ class ModelVendorCell extends Aggregates {
     super.estimatedCostUsd,
     super.pricedEventCount,
     super.cacheHitRate,
+    super.cacheSavingsUsd,
     super.inputOutputRatio,
   });
 
@@ -67,6 +68,7 @@ class ModelVendorCell extends Aggregates {
       estimatedCostUsd: base.estimatedCostUsd,
       pricedEventCount: base.pricedEventCount,
       cacheHitRate: base.cacheHitRate,
+      cacheSavingsUsd: base.cacheSavingsUsd,
       inputOutputRatio: base.inputOutputRatio,
     );
   }

@@ -121,6 +121,36 @@ void main() {
     expect(find.byKey(const ValueKey<String>('settings-list')), findsOneWidget);
   });
 
+  testWidgets('harnesses ranking card opens /projects full-screen and projects-back returns to the tab', (tester) async {
+    final repo = await pumpApp(tester);
+
+    await tester.tap(find.byKey(const ValueKey<String>('tab-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('harnesses-list')), findsOneWidget);
+
+    final viewAll = find.byKey(const ValueKey<String>('projects-view-all'));
+    await scrollTo(tester, viewAll);
+    expect(find.byKey(const ValueKey<String>('project-ranking-card')), findsOneWidget);
+    await tester.tap(viewAll);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey<String>('projects-list')), findsOneWidget);
+    expect(find.text('项目效率排行'), findsOneWidget);
+    expect(find.text('项目排行'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('harnesses-list')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('tab-0')), findsNothing, reason: 'projects route is full-screen');
+    // The projects provider is shared with the ranking card, so opening the page reuses the loaded data.
+    expect(repo.projectsCalls, 1);
+    expect(repo.projectsRanges, ['today']);
+
+    await tester.tap(find.byKey(const ValueKey<String>('projects-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('harnesses-list')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('projects-list')), findsNothing);
+    expect(find.byKey(const ValueKey<String>('tab-1')), findsOneWidget);
+    expect(repo.projectsCalls, 1);
+  });
+
   testWidgets('theme follows ThemeMode.system for light and dark', (tester) async {
     setPhoneViewport(tester);
     final prefs = await mockPrefs();

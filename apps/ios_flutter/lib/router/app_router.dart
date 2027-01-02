@@ -7,6 +7,7 @@ import '../features/harnesses/harnesses_page.dart';
 import '../features/models/model_vendor_matrix_page.dart';
 import '../features/models/models_page.dart';
 import '../features/overview/overview_page.dart';
+import '../features/projects/projects_page.dart';
 import '../features/settings/budget_editor_page.dart';
 import '../features/settings/catalog_editor_page.dart';
 import '../features/settings/settings_page.dart';
@@ -95,6 +96,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/models/:canonicalModel',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => ModelVendorMatrixPage(canonicalModel: _pathParam(state, 'canonicalModel')),
+      ),
+      GoRoute(
+        path: '/projects',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const ProjectsPage(),
       ),
     ],
   );

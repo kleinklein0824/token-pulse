@@ -53,6 +53,9 @@ class CacheKeys {
   static const String catalog = 'catalog';
   static const String heatmapYears = 'heatmap_years';
   static const String budgetStatus = 'budget_status';
+
+  static String projects(String range, {String? device, int limit = 20}) =>
+      'projects:$range:${device ?? '*'}:$limit';
 }
 
 /// Persistent last-known-good snapshots stored as JSON in SharedPreferences

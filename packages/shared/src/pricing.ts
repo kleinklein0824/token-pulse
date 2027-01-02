@@ -204,6 +204,31 @@ export function cacheHitRate(input: number, cacheRead: number, cacheWrite: numbe
   return cacheRead / denominator;
 }
 
+/** Minimal rate shape needed to audit cache savings; cache_read rate may be absent on custom rows. */
+export interface CacheSavingsRates {
+  input_per_mtok?: number | null;
+  cache_read_per_mtok?: number | null;
+}
+
+/**
+ * Net USD saved by prompt caching for `cacheReadTokens` read tokens:
+ *   max(0, cache_read_tokens * (input_rate - cache_read_rate) / 1_000_000)
+ * Returns 0 when no rate row matched (rates null/undefined), when `cache_read_per_mtok` is
+ * missing or non-finite, or when the cache-read rate is not cheaper than the input rate.
+ * Result is rounded to 6 decimal places.
+ */
+export function cacheSavingsUsd(rates: CacheSavingsRates | null | undefined, cacheReadTokens: number): number {
+  if (!rates) return 0;
+  const inputRate = rates.input_per_mtok;
+  const cacheReadRate = rates.cache_read_per_mtok;
+  if (typeof inputRate !== 'number' || typeof cacheReadRate !== 'number') return 0;
+  if (!Number.isFinite(inputRate) || !Number.isFinite(cacheReadRate)) return 0;
+  if (!Number.isFinite(cacheReadTokens) || cacheReadTokens <= 0) return 0;
+  const delta = inputRate - cacheReadRate;
+  if (delta <= 0) return 0;
+  return round6(Math.max(0, (cacheReadTokens * delta) / 1_000_000));
+}
+
 /** Input/output ratio = input / output; null when output is 0. */
 export function inputOutputRatio(input: number, output: number): number | null {
   if (output <= 0) return null;

@@ -21,6 +21,7 @@ import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
 import '../../widgets/theme_button.dart';
+import '../projects/project_ranking_card.dart';
 
 /// Tab 2 — harness consumption ranking for the selected global range.
 class HarnessesPage extends ConsumerWidget {
@@ -29,6 +30,7 @@ class HarnessesPage extends ConsumerWidget {
   Future<void> _refresh(WidgetRef ref) async {
     ref.invalidate(harnessOverviewProvider);
     ref.invalidate(devicesProvider);
+    ref.invalidate(projectsProvider);
     try {
       await ref.read(harnessOverviewProvider.future);
     } catch (_) {
@@ -76,6 +78,8 @@ class HarnessesPage extends ConsumerWidget {
               skeleton: const SkeletonList(count: 4, height: 104),
               builder: (context, result) => _HarnessRanking(result: result),
             ),
+            const SizedBox(height: 14),
+            const ProjectRankingCard(),
           ],
         ),
       ),

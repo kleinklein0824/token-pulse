@@ -5,6 +5,7 @@ import 'package:token_pulse/data/models/harness_overview.dart';
 import 'package:token_pulse/data/models/heatmap.dart';
 import 'package:token_pulse/data/models/model_overview.dart';
 import 'package:token_pulse/data/models/model_vendors.dart';
+import 'package:token_pulse/data/models/projects.dart';
 import 'package:token_pulse/data/models/summary.dart';
 
 /// Shared JSON fixtures shaped exactly like the Phase 1 API responses
@@ -23,6 +24,7 @@ Map<String, dynamic> aggregatesJson({
   double estimatedCostUsd = 1.23,
   int pricedEventCount = 40,
   double? cacheHitRate = 0.64,
+  double cacheSavingsUsd = 0.75,
   double? inputOutputRatio = 3.75,
 }) =>
     <String, dynamic>{
@@ -37,6 +39,7 @@ Map<String, dynamic> aggregatesJson({
       'estimated_cost_usd': estimatedCostUsd,
       'priced_event_count': pricedEventCount,
       'cache_hit_rate': cacheHitRate,
+      'cache_savings_usd': cacheSavingsUsd,
       'input_output_ratio': inputOutputRatio,
     };
 
@@ -575,6 +578,97 @@ Map<String, dynamic> heatmapJson({int year = 2026}) => <String, dynamic>{
         <String, dynamic>{'date': '$year-01-04', 'total_tokens': 38000, 'estimated_cost_usd': 0.38, 'event_count': 12},
         <String, dynamic>{'date': '$year-01-05', 'total_tokens': 50000, 'estimated_cost_usd': 0.5, 'event_count': 16},
       ],
+};
+
+Map<String, dynamic> projectUsageJson({
+  required String hashPrefix,
+  required int totalTokens,
+  required double tokenShare,
+  required double estimatedCostUsd,
+  required int eventCount,
+  required String primaryHarness,
+  required String primaryModel,
+  required String primaryVendor,
+  int sessionCount = 4,
+  double avgTokensPerCall = 1200,
+  double avgTokensPerSession = 4800,
+  double? cacheHitRate = 0.64,
+  double cacheSavingsUsd = 0.5,
+}) =>
+    <String, dynamic>{
+      ...aggregatesJson(
+        totalTokens: totalTokens,
+        inputTokens: (totalTokens * 0.25).round(),
+        outputTokens: (totalTokens * 0.1).round(),
+        cacheReadTokens: (totalTokens * 0.6).round(),
+        cacheWriteTokens: (totalTokens * 0.05).round(),
+        eventCount: eventCount,
+        estimatedCostUsd: estimatedCostUsd,
+        cacheHitRate: cacheHitRate,
+        cacheSavingsUsd: cacheSavingsUsd,
+      ),
+      'project_hash': '$hashPrefix${'0' * (64 - hashPrefix.length)}',
+      'short_label': 'PRJ · $hashPrefix',
+      'token_share': tokenShare,
+      'avg_tokens_per_call': avgTokensPerCall,
+      'session_count': sessionCount,
+      'avg_tokens_per_session': avgTokensPerSession,
+      'primary_harness': primaryHarness,
+      'primary_model': primaryModel,
+      'primary_vendor': primaryVendor,
+    };
+
+Map<String, dynamic> projectsJson({String preset = 'today'}) => <String, dynamic>{
+      'range': rangeJson(preset: preset),
+      'overall': aggregatesJson(totalTokens: 128000, estimatedCostUsd: 1.23, eventCount: 42, cacheSavingsUsd: 0.75),
+      'projects': <Map<String, dynamic>>[
+        projectUsageJson(
+          hashPrefix: 'a3f9c1',
+          totalTokens: 76800,
+          tokenShare: 0.6,
+          estimatedCostUsd: 0.9,
+          eventCount: 28,
+          sessionCount: 5,
+          avgTokensPerCall: 2742.857143,
+          avgTokensPerSession: 15360,
+          cacheSavingsUsd: 0.55,
+          primaryHarness: 'claude-code',
+          primaryModel: 'claude-sonnet-4',
+          primaryVendor: 'anthropic',
+        ),
+        projectUsageJson(
+          hashPrefix: 'b7d2e4',
+          totalTokens: 32000,
+          tokenShare: 0.25,
+          estimatedCostUsd: 0.25,
+          eventCount: 9,
+          sessionCount: 3,
+          avgTokensPerCall: 3555.555556,
+          avgTokensPerSession: 10666.666667,
+          cacheHitRate: 0.5,
+          cacheSavingsUsd: 0.12,
+          primaryHarness: 'codex',
+          primaryModel: 'gpt-5.2',
+          primaryVendor: 'openai',
+        ),
+        projectUsageJson(
+          hashPrefix: 'c9e0f1',
+          totalTokens: 19200,
+          tokenShare: 0.15,
+          estimatedCostUsd: 0.08,
+          eventCount: 5,
+          sessionCount: 2,
+          avgTokensPerCall: 3840,
+          avgTokensPerSession: 9600,
+          cacheHitRate: 0.4,
+          cacheSavingsUsd: 0.08,
+          primaryHarness: 'gemini-cli',
+          primaryModel: 'gemini-2.5-pro',
+          primaryVendor: 'google',
+        ),
+      ],
+      'total_projects': 3,
+      'generated_at': kGeneratedAt,
     };
 
 Map<String, dynamic> devicesJson() => <String, dynamic>{
@@ -682,6 +776,8 @@ class RepositoryResultFactory {
   DevicesResponse devices() => DevicesResponse.fromJson(devicesJson());
 
   CatalogConfig catalog({int version = 3}) => CatalogConfig.fromJson(catalogJson(version: version));
+
+  ProjectOverviewResponse projects({String preset = 'today'}) => ProjectOverviewResponse.fromJson(projectsJson(preset: preset));
 
   Aggregates aggregates({int totalTokens = 128000}) => Aggregates.fromJson(aggregatesJson(totalTokens: totalTokens));
 }

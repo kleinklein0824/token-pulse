@@ -14,6 +14,7 @@ import 'package:token_pulse/data/models/heatmap.dart';
 import 'package:token_pulse/data/models/local_lan.dart';
 import 'package:token_pulse/data/models/model_overview.dart';
 import 'package:token_pulse/data/models/model_vendors.dart';
+import 'package:token_pulse/data/models/projects.dart';
 import 'package:token_pulse/data/models/summary.dart';
 import 'package:token_pulse/data/repository.dart';
 import 'package:token_pulse/providers/core_providers.dart';
@@ -160,6 +161,7 @@ class FakeRepository implements Repository {
     RepositoryResult<DevicesResponse>? devices,
     RepositoryResult<CatalogConfig>? catalog,
     RepositoryResult<BudgetStatusResponse>? budgetStatus,
+    RepositoryResult<ProjectOverviewResponse>? projects,
     DateTime? fetchedAt,
   })  : summary = summary ?? RepositoryResult<SummaryResponse>(data: results.summary(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         overview = overview ?? RepositoryResult<HarnessOverviewResponse>(data: results.overview(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
@@ -171,6 +173,7 @@ class FakeRepository implements Repository {
             RepositoryResult<HeatmapYearsResponse>(data: const HeatmapYearsResponse(years: <int>[2026, 2025, 2024]), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         devices = devices ?? RepositoryResult<DevicesResponse>(data: results.devices(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         catalog = catalog ?? RepositoryResult<CatalogConfig>(data: results.catalog(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
+        projects = projects ?? RepositoryResult<ProjectOverviewResponse>(data: results.projects(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         budgetStatus = budgetStatus ?? RepositoryResult<BudgetStatusResponse>(data: const BudgetStatusResponse(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10));
 
   RepositoryResult<SummaryResponse> summary;
@@ -184,6 +187,7 @@ class FakeRepository implements Repository {
   RepositoryResult<DevicesResponse> devices;
   RepositoryResult<CatalogConfig> catalog;
   RepositoryResult<BudgetStatusResponse> budgetStatus;
+  RepositoryResult<ProjectOverviewResponse> projects;
 
   final List<String> calls = <String>[];
   final List<String> summaryRanges = <String>[];
@@ -202,6 +206,10 @@ class FakeRepository implements Repository {
   int heatmapYearsCalls = 0;
   final List<int> heatmapRequestedYears = <int>[];
   int devicesCalls = 0;
+  int projectsCalls = 0;
+  final List<String> projectsRanges = <String>[];
+  final List<int> projectsLimits = <int>[];
+  Object? projectsError;
   int catalogCalls = 0;
   int clearCacheCalls = 0;
   int validateCalls = 0;
@@ -365,6 +373,17 @@ class FakeRepository implements Repository {
     final error = catalogError;
     if (error != null) throw error;
     return catalog;
+  }
+
+  @override
+  Future<RepositoryResult<ProjectOverviewResponse>> fetchProjects({String range = 'today', String? device, int limit = 20}) async {
+    calls.add('projects');
+    projectsCalls++;
+    projectsRanges.add(range);
+    projectsLimits.add(limit);
+    final error = projectsError;
+    if (error != null) throw error;
+    return projects;
   }
 
   @override

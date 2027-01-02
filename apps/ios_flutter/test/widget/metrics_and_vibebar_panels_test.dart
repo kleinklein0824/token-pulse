@@ -61,6 +61,11 @@ void main() {
     expect(card, findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('每小时 Cache 命中率')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('平均 66.7%')), findsOneWidget);
+    final savings = find.byKey(const ValueKey<String>('overview-cache-savings'));
+    expect(savings, findsOneWidget);
+    expect(find.descendant(of: savings, matching: find.text('缓存已节省')), findsOneWidget);
+    expect(find.descendant(of: savings, matching: find.text(r'$0.75')), findsOneWidget);
+    expect(find.descendant(of: savings, matching: find.text('按输入价差估算')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('cache-rate-bar-2026-03-15T00')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('cache-rate-bar-2026-03-15T03')), findsOneWidget);
 

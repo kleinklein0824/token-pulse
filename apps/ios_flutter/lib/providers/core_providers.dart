@@ -7,6 +7,7 @@ import '../core/network/sse.dart';
 import '../core/storage/config_store.dart';
 import '../data/cache/snapshot_cache.dart';
 import '../data/repository.dart';
+import '../data/storage/project_alias_store.dart';
 import '../services/local_backend.dart';
 import '../services/local_discovery.dart';
 
@@ -24,6 +25,9 @@ final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
 final configStoreProvider = Provider<ConfigStore>((ref) => SecureConfigStore(ref.watch(secureStorageProvider)));
 
 final snapshotCacheProvider = Provider<SnapshotCache>((ref) => SnapshotCache(ref.watch(sharedPreferencesProvider)));
+
+/// Local-only project aliases; no networking layer depends on this store.
+final projectAliasStoreProvider = Provider<ProjectAliasStore>((ref) => ProjectAliasStore(ref.watch(sharedPreferencesProvider)));
 
 final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
 

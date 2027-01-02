@@ -22,6 +22,7 @@ class ModelVendorBreakdown extends ModelVendorCell {
     super.estimatedCostUsd,
     super.pricedEventCount,
     super.cacheHitRate,
+    super.cacheSavingsUsd,
     super.inputOutputRatio,
   });
 
@@ -42,6 +43,7 @@ class ModelVendorBreakdown extends ModelVendorCell {
         estimatedCostUsd: asDouble(json['estimated_cost_usd']),
         pricedEventCount: asInt(json['priced_event_count']),
         cacheHitRate: asDoubleOrNull(json['cache_hit_rate']),
+        cacheSavingsUsd: asDouble(json['cache_savings_usd']),
         inputOutputRatio: asDoubleOrNull(json['input_output_ratio']),
       );
 }
@@ -65,6 +67,7 @@ class ModelOverviewItem extends Aggregates {
     super.estimatedCostUsd,
     super.pricedEventCount,
     super.cacheHitRate,
+    super.cacheSavingsUsd,
     super.inputOutputRatio,
   });
 
@@ -100,6 +103,7 @@ class ModelOverviewItem extends Aggregates {
         estimatedCostUsd: asDouble(json['estimated_cost_usd']),
         pricedEventCount: asInt(json['priced_event_count']),
         cacheHitRate: asDoubleOrNull(json['cache_hit_rate']),
+        cacheSavingsUsd: asDouble(json['cache_savings_usd']),
         inputOutputRatio: asDoubleOrNull(json['input_output_ratio']),
       );
 
@@ -164,6 +168,7 @@ class VendorModelBreakdown extends Aggregates {
     super.estimatedCostUsd,
     super.pricedEventCount,
     super.cacheHitRate,
+    super.cacheSavingsUsd,
     super.inputOutputRatio,
   });
 
@@ -190,6 +195,7 @@ class VendorModelBreakdown extends Aggregates {
         estimatedCostUsd: asDouble(json['estimated_cost_usd']),
         pricedEventCount: asInt(json['priced_event_count']),
         cacheHitRate: asDoubleOrNull(json['cache_hit_rate']),
+        cacheSavingsUsd: asDouble(json['cache_savings_usd']),
         inputOutputRatio: asDoubleOrNull(json['input_output_ratio']),
       );
 
@@ -223,6 +229,7 @@ class VendorOverviewItem extends Aggregates {
     super.estimatedCostUsd,
     super.pricedEventCount,
     super.cacheHitRate,
+    super.cacheSavingsUsd,
     super.inputOutputRatio,
   });
 
@@ -258,6 +265,7 @@ class VendorOverviewItem extends Aggregates {
         estimatedCostUsd: asDouble(json['estimated_cost_usd']),
         pricedEventCount: asInt(json['priced_event_count']),
         cacheHitRate: asDoubleOrNull(json['cache_hit_rate']),
+        cacheSavingsUsd: asDouble(json['cache_savings_usd']),
         inputOutputRatio: asDoubleOrNull(json['input_output_ratio']),
       );
 

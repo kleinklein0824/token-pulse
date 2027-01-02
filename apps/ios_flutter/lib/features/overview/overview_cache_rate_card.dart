@@ -12,6 +12,7 @@ import '../../providers/ui_state_providers.dart';
 import '../../widgets/charts/cache_hit_bars.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/state_views.dart';
+import '../../widgets/tabular_number.dart';
 
 /// VibeBar-style per-hour (today) or per-day Cache hit-rate bar panel.
 /// Reuses the already-fetched summary provider; never introduces an extra
@@ -99,6 +100,42 @@ class _OverviewCacheHitRateCardState extends ConsumerState<OverviewCacheHitRateC
               const SizedBox(width: 8),
               InfoChip(label: '平均 $rateLabel', color: palette.chartSeries[2], icon: Icons.cached_rounded),
             ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            key: const ValueKey<String>('overview-cache-savings'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: palette.insetFill,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: palette.hairline, width: 0.8),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(Icons.savings_outlined, size: 13, color: palette.chartSeries[2]),
+                const SizedBox(width: 6),
+                Text(
+                  '缓存已节省',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: palette.onMuted, height: 1.2),
+                ),
+                const SizedBox(width: 6),
+                TabularNumber(
+                  formatUsd(data.totals.cacheSavingsUsd),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: palette.chartSeries[2], height: 1.2),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '按输入价差估算',
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: palette.onMuted, height: 1.2),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           if (points.isEmpty)

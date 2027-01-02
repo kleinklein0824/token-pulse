@@ -50,6 +50,10 @@ class AppConstants {
   static const String uiFeedbackHapticKey = 'tp_ui_haptic';
   static const String uiFeedbackHapticStrengthKey = 'tp_ui_haptic_strength';
 
+  /// Persisted local-only aliases for anonymous project hashes
+  /// (`project_hash -> alias`). Never sent to any server.
+  static const String uiProjectAliasesKey = 'tp_ui_project_aliases';
+
   // ---- Desktop (Windows) tray / auto-start / update check (non-sensitive) ----
   /// Whether closing the main window hides it to the system tray (default true).
   static const String uiMinimizeToTrayKey = 'tp_desktop_minimize_to_tray';

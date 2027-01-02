@@ -26,6 +26,8 @@ export interface Aggregates {
   priced_event_count: number;
   /** cache_read / (input + cache_read + cache_write); null when the denominator is 0. */
   cache_hit_rate: number | null;
+  /** Net USD saved by prompt caching versus paying the input rate for cache-read tokens. */
+  cache_savings_usd: number;
   /** input / output; null when output is 0. */
   input_output_ratio: number | null;
 }
@@ -218,6 +220,51 @@ export interface HarnessOverviewResponse {
   range: RangeInfo;
   overall: Aggregates;
   harnesses: HarnessOverviewItem[];
+  generated_at: string;
+}
+
+/** Query parameters accepted by GET /api/v1/matrix/projects. */
+export interface ProjectOverviewQuery {
+  range?: TimeRange;
+  from?: string;
+  to?: string;
+  tz_offset_minutes?: number;
+  harness?: string;
+  model?: string;
+  vendor?: string;
+  device?: string;
+  /** Maximum projects to return (1..100, default 20). */
+  limit?: number;
+}
+
+/** One anonymized project (salted project_hash) ranked by total tokens. */
+export interface ProjectUsageItem extends Aggregates {
+  /** Salted SHA-256 of the project / working directory; never a path. */
+  project_hash: string;
+  /** Anonymous short label derived from the hash, e.g. "PRJ · a3f9c1". */
+  short_label: string;
+  /** Project total_tokens / overall total_tokens (0..1). */
+  token_share: number;
+  /** Average total tokens per call/event. */
+  avg_tokens_per_call: number;
+  /** Distinct session hashes seen for this project (count only). */
+  session_count: number;
+  /** Average total tokens per distinct session. */
+  avg_tokens_per_session: number;
+  /** Harness id with the largest token total for this project. */
+  primary_harness: string;
+  /** Canonical model with the largest token total for this project. */
+  primary_model: string;
+  /** Provider vendor with the largest token total for this project. */
+  primary_vendor: string;
+}
+
+export interface ProjectOverviewResponse {
+  range: RangeInfo;
+  overall: Aggregates;
+  projects: ProjectUsageItem[];
+  /** Distinct projects in the range before the limit is applied. */
+  total_projects: number;
   generated_at: string;
 }
 

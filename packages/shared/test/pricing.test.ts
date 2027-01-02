@@ -3,6 +3,7 @@ import {
   DEFAULT_CATALOG,
   DEFAULT_PRICING,
   cacheHitRate,
+  cacheSavingsUsd,
   calculateTokenCost,
   effectiveCostPerMillion,
   estimateUsageCost,
@@ -215,5 +216,57 @@ describe('catalog validation', () => {
     expect(result.ok).toBe(false);
     expect(result.errors.some((e) => e.includes('input_per_mtok'))).toBe(true);
     expect(result.errors.some((e) => e.includes('invalid regex'))).toBe(true);
+  });
+});
+
+describe('cache savings audit', () => {
+  it('computes net savings from the default rate row (3 -> 0.3 per MTok)', () => {
+    const rates = resolveRates(DEFAULT_CATALOG, 'claude-sonnet-4', 'anthropic')!.rates;
+    expect(cacheSavingsUsd(rates, 1_000_000)).toBe(2.7);
+    expect(cacheSavingsUsd(rates, 250_000)).toBe(0.675);
+  });
+
+  it('uses vendor override and time-tier rates when resolved', () => {
+    const custom: CatalogConfig = structuredClone(DEFAULT_CATALOG);
+    custom.pricing['claude-sonnet-4']!.vendors = {
+      relay: { input_per_mtok: 3.3, output_per_mtok: 16.5, cache_read_per_mtok: 0.33, cache_write_per_mtok: 4.125 },
+    };
+    const override = resolveRatesForTier(custom, 'claude-sonnet-4', 'relay')!.rates;
+    expect(cacheSavingsUsd(override, 1_000_000)).toBe(2.97);
+
+    const peak = resolveRatesForTier(DEFAULT_CATALOG, 'deepseek-v4-pro', 'deepseek', 'peak')!.rates;
+    const offPeak = resolveRatesForTier(DEFAULT_CATALOG, 'deepseek-v4-pro', 'deepseek', 'off-peak')!.rates;
+    expect(peak.input_per_mtok).toBe(1.32);
+    expect(cacheSavingsUsd(peak, 1_000_000)).toBeCloseTo(1.32 - peak.cache_read_per_mtok, 6);
+    expect(cacheSavingsUsd(offPeak, 1_000_000)).toBeLessThan(cacheSavingsUsd(peak, 1_000_000));
+  });
+
+  it('returns 0 when no rate row matches or cache_read_rate is undefined', () => {
+    expect(resolveRates(DEFAULT_CATALOG, 'no-such-model', 'anthropic')).toBeNull();
+    expect(cacheSavingsUsd(null, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd(undefined, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3 }, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: undefined }, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: null }, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: Number.NaN, cache_read_per_mtok: 0.3 }, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: Number.POSITIVE_INFINITY }, 1_000_000)).toBe(0);
+  });
+
+  it('clamps at 0 when cache reads are not cheaper than input and handles invalid tokens', () => {
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 3 }, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 4 }, 1_000_000)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 0.3 }, 0)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 0.3 }, -100)).toBe(0);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 0.3 }, Number.NaN)).toBe(0);
+  });
+
+  it('rounds to 6 decimals and stays finite at very high cache hit volumes', () => {
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 0.3 }, 1)).toBe(0.000003);
+    expect(cacheSavingsUsd({ input_per_mtok: 3, cache_read_per_mtok: 0.3 }, 1_234_567)).toBe(3.333331);
+    const rates = resolveRates(DEFAULT_CATALOG, 'claude-sonnet-4', 'anthropic')!.rates;
+    // 99.9% of prompt-side traffic served from cache.
+    const highHit = cacheSavingsUsd(rates, 999_000_000);
+    expect(highHit).toBe(2_697.3);
+    expect(Number.isFinite(highHit)).toBe(true);
   });
 });

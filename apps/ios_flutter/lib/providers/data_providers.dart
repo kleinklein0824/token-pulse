@@ -11,6 +11,7 @@ import '../data/models/harness_overview.dart';
 import '../data/models/heatmap.dart';
 import '../data/models/model_overview.dart';
 import '../data/models/model_vendors.dart';
+import '../data/models/projects.dart';
 import '../data/models/summary.dart';
 import '../data/repository.dart';
 import 'core_providers.dart';
@@ -254,6 +255,16 @@ final devicesProvider = FutureProvider<RepositoryResult<DevicesResponse>>((ref) 
   requireConfig(ref);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchDevices();
+});
+
+/// Anonymized project ranking for the selected range/device.
+final projectsProvider = FutureProvider<RepositoryResult<ProjectOverviewResponse>>((ref) async {
+  requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
+  final range = ref.watch(rangeProvider);
+  final filters = ref.watch(filtersProvider);
+  final repository = ref.watch(repositoryProvider);
+  return repository.fetchProjects(range: range, device: filters.device, limit: 20);
 });
 
 /// Catalog configuration for the online editor.

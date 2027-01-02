@@ -34,6 +34,7 @@ import type {
   LiveUsageEvent,
   ModelOverviewResponse,
   ModelVendorsResponse,
+  ProjectOverviewResponse,
   SummaryResponse,
   TokenListResponse,
   TrendPoint,
@@ -45,6 +46,7 @@ import {
   buildHarnessOverview,
   buildModelOverview,
   buildModelVendors,
+  buildProjectOverview,
   buildVendorOverview,
   queryGroups,
   trendsFromGroups,
@@ -202,6 +204,7 @@ const ROUTE_METHODS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/model-overview$/ },
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/vendor-overview$/ },
   { method: 'GET', pattern: /^\/api\/v1\/matrix\/harness-overview$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/matrix\/projects$/ },
   { method: 'GET', pattern: /^\/api\/v1\/heatmap$/ },
   { method: 'GET', pattern: /^\/api\/v1\/heatmap\/years$/ },
   { method: 'GET', pattern: /^\/api\/v1\/config\/catalog$/ },
@@ -846,6 +849,51 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       range: parsed.range,
       overall: comp.overall,
       models: comp.models,
+      generated_at: now.toISOString(),
+    };
+    return c.json(response);
+  });
+
+  app.get('/api/v1/matrix/projects', (c) => {
+    authorize(c, authDeps, 'read');
+    const now = deps.now();
+    const query = c.req.query();
+    const parsed = parseRange(query, now);
+    const filters = parseFilters(query);
+    const limitRaw = (query.limit ?? '').trim();
+    let limit = 20;
+    if (limitRaw.length > 0) {
+      if (!/^[0-9]+$/.test(limitRaw) || Number(limitRaw) < 1 || Number(limitRaw) > 100) {
+        throw new ApiError(422, 'validation_error', 'limit query parameter must be an integer between 1 and 100', [
+          { path: 'limit', message: 'integer 1..100 required' },
+        ]);
+      }
+      limit = Number(limitRaw);
+    }
+    const where = buildFilterSql(filters, parsed.range.from_date, parsed.range.to_date, parsed.range.tz_offset_minutes);
+    const catalog = loadCatalog(deps.sqlite);
+    const rows = queryGroups(deps.sqlite, {
+      selectExtra: 'project_hash AS project_hash, harness_id AS harness_id',
+      whereClause: where.clause,
+      whereParams: where.params,
+      groupBy: 'project_hash, harness_id, canonical_model, provider_vendor, pricing_tier',
+    });
+    // Session hashes never leave SQLite: only the distinct count per project is selected.
+    const sessionRows = deps.sqlite
+      .prepare(
+        'SELECT project_hash AS project_hash, COUNT(DISTINCT session_hash) AS session_count FROM usage_events WHERE ' +
+          where.clause +
+          ' GROUP BY project_hash',
+      )
+      .all(...where.params) as Array<{ project_hash: string; session_count: number }>;
+    const sessionCounts = new Map<string, number>();
+    for (const row of sessionRows) sessionCounts.set(row.project_hash, Number(row.session_count));
+    const comp = buildProjectOverview(rows, catalog, sessionCounts, limit);
+    const response: ProjectOverviewResponse = {
+      range: parsed.range,
+      overall: comp.overall,
+      projects: comp.projects,
+      total_projects: comp.total_projects,
       generated_at: now.toISOString(),
     };
     return c.json(response);

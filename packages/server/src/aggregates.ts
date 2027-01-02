@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import {
+  cacheSavingsUsd,
   cacheHitRate,
   effectiveCostPerMillion,
   inputOutputRatio,
@@ -12,6 +13,7 @@ import {
   type ModelOverviewItem,
   type ModelVendorBreakdown,
   type ModelVendorCell,
+  type ProjectUsageItem,
   type VendorModelBreakdown,
   type VendorOverviewItem,
   type TrendPoint,
@@ -28,6 +30,7 @@ export interface GroupRow {
   provider_type: string | null;
   model_family: string | null;
   harness_id?: string | null;
+  project_hash?: string | null;
   bucket?: string | null;
   input_tokens: number;
   output_tokens: number;
@@ -85,9 +88,10 @@ export function queryGroups(sqlite: Database.Database, query: GroupQuery): Group
 export function groupCost(catalog: CatalogConfig, row: Pick<GroupRow, 'canonical_model' | 'provider_vendor' | 'c_input' | 'c_output' | 'c_cache_read' | 'c_cache_write' | 'unclassified_tokens' | 'pricing_tier'>): {
   cost: number;
   priced: boolean;
+  savings: number;
 } {
   const resolved = resolveRatesForTier(catalog, row.canonical_model, row.provider_vendor, row.pricing_tier ?? 'default');
-  if (!resolved) return { cost: 0, priced: false };
+  if (!resolved) return { cost: 0, priced: false, savings: 0 };
   const r = resolved.rates;
   const usd =
     (row.c_input * r.input_per_mtok +
@@ -96,7 +100,7 @@ export function groupCost(catalog: CatalogConfig, row: Pick<GroupRow, 'canonical
       row.c_cache_write * r.cache_write_per_mtok +
       row.unclassified_tokens * r.input_per_mtok) /
     1_000_000;
-  return { cost: Math.max(0, usd), priced: true };
+  return { cost: Math.max(0, usd), priced: true, savings: cacheSavingsUsd(r, row.c_cache_read) };
 }
 
 export function emptyAggregates(): Aggregates {
@@ -112,6 +116,7 @@ export function emptyAggregates(): Aggregates {
     estimated_cost_usd: 0,
     priced_event_count: 0,
     cache_hit_rate: null,
+    cache_savings_usd: 0,
     input_output_ratio: null,
   };
 }
@@ -126,6 +131,7 @@ interface Sums {
   unclassified_tokens: number;
   event_count: number;
   costRaw: number;
+  cacheSavingsRaw: number;
   priced_event_count: number;
 }
 
@@ -140,6 +146,7 @@ function emptySums(): Sums {
     unclassified_tokens: 0,
     event_count: 0,
     costRaw: 0,
+    cacheSavingsRaw: 0,
     priced_event_count: 0,
   };
 }
@@ -153,8 +160,9 @@ function addRowToSums(catalog: CatalogConfig, sums: Sums, row: GroupRow): void {
   sums.reasoning_tokens += row.reasoning_tokens;
   sums.unclassified_tokens += row.unclassified_tokens;
   sums.event_count += row.event_count;
-  const { cost, priced } = groupCost(catalog, row);
+  const { cost, priced, savings } = groupCost(catalog, row);
   sums.costRaw += cost;
+  sums.cacheSavingsRaw += savings;
   if (priced) sums.priced_event_count += row.event_count;
 }
 
@@ -173,6 +181,7 @@ function sumsToAggregates(sums: Sums): Aggregates {
     estimated_cost_usd: round6(sums.costRaw),
     priced_event_count: sums.priced_event_count,
     cache_hit_rate: hit === null ? null : round6(hit),
+    cache_savings_usd: round6(Math.max(0, sums.cacheSavingsRaw)),
     input_output_ratio: ratio === null ? null : round6(ratio),
   };
 }
@@ -545,4 +554,71 @@ export function buildModelVendors(
     })
     .sort((a, b) => b.total_tokens - a.total_tokens || a.provider_vendor.localeCompare(b.provider_vendor));
   return { overall, vendors, model_family: dominantModelFamily(rows) };
+}
+
+export interface ProjectOverviewComputation {
+  overall: Aggregates;
+  projects: ProjectUsageItem[];
+  total_projects: number;
+}
+
+/** Anonymous display label derived from a project hash; never exposes the full hash. */
+export function projectShortLabel(projectHash: string): string {
+  return 'PRJ · ' + projectHash.slice(0, 6);
+}
+
+function pickDominantKey(weights: Map<string, number>): string {
+  let best = 'unknown';
+  let bestWeight = -1;
+  for (const [key, weight] of weights) {
+    if (weight > bestWeight || (weight === bestWeight && key.localeCompare(best) < 0)) {
+      best = key;
+      bestWeight = weight;
+    }
+  }
+  return best;
+}
+
+/**
+ * Project-first ranking. Expects rows grouped by (project_hash, harness_id, canonical_model,
+ * provider_vendor, pricing_tier). Only anonymized project hashes and aggregate numbers leave this
+ * function: raw session hashes are reduced to a per-project distinct count by the caller.
+ */
+export function buildProjectOverview(
+  rows: GroupRow[],
+  catalog: CatalogConfig,
+  sessionCounts: Map<string, number>,
+  limit: number,
+): ProjectOverviewComputation {
+  const overall = aggregatesFromGroups(rows, catalog);
+  const byProject = groupRowsBy(rows, (row) => row.project_hash ?? '');
+  const all: ProjectUsageItem[] = [];
+  for (const [projectHash, projectRows] of byProject) {
+    if (!projectHash) continue;
+    const agg = aggregatesFromGroups(projectRows, catalog);
+    const harnessWeights = new Map<string, number>();
+    const modelWeights = new Map<string, number>();
+    const vendorWeights = new Map<string, number>();
+    for (const row of projectRows) {
+      const harness = row.harness_id && row.harness_id.length > 0 ? row.harness_id : 'unknown';
+      harnessWeights.set(harness, (harnessWeights.get(harness) ?? 0) + row.total_tokens);
+      modelWeights.set(row.canonical_model, (modelWeights.get(row.canonical_model) ?? 0) + row.total_tokens);
+      vendorWeights.set(row.provider_vendor, (vendorWeights.get(row.provider_vendor) ?? 0) + row.total_tokens);
+    }
+    const sessionCount = sessionCounts.get(projectHash) ?? 0;
+    all.push({
+      project_hash: projectHash,
+      short_label: projectShortLabel(projectHash),
+      ...agg,
+      token_share: overall.total_tokens > 0 ? round6(agg.total_tokens / overall.total_tokens) : 0,
+      avg_tokens_per_call: agg.event_count > 0 ? round6(agg.total_tokens / agg.event_count) : 0,
+      session_count: sessionCount,
+      avg_tokens_per_session: sessionCount > 0 ? round6(agg.total_tokens / sessionCount) : 0,
+      primary_harness: pickDominantKey(harnessWeights),
+      primary_model: pickDominantKey(modelWeights),
+      primary_vendor: pickDominantKey(vendorWeights),
+    });
+  }
+  all.sort((a, b) => b.total_tokens - a.total_tokens || a.project_hash.localeCompare(b.project_hash));
+  return { overall, projects: all.slice(0, limit), total_projects: all.length };
 }
