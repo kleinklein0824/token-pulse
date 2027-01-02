@@ -4,7 +4,7 @@
   <p><strong>AI Token 用量脉搏 · 跨端计量与多维分析系统</strong></p>
   <p>本地采集器（Collector） · 自托管云端聚合服务（Server） · Flutter 看板（iOS / Web / Windows） · WidgetKit 小组件</p>
   <p>
-    <a href="https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.4"><img src="https://img.shields.io/badge/release-v0.3.4-FF2E93?style=flat-square" alt="Release v0.3.4" /></a>
+    <a href="https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/release-v0.3.5-FF2E93?style=flat-square" alt="Release v0.3.5" /></a>
     <img src="https://img.shields.io/badge/theme-Obsidian%20Neon-0C0812?style=flat-square&labelColor=1E0A1B" alt="Obsidian Neon Theme" />
     <img src="https://img.shields.io/badge/platform-iOS%20%7C%20Windows%20%7C%20Web-6C4BD8?style=flat-square" alt="Platforms" />
     <img src="https://img.shields.io/badge/privacy-Zero--OAuth%20%7C%20Local--First-45E6B0?style=flat-square" alt="Zero-OAuth Privacy" />
@@ -24,17 +24,16 @@
 - 宝塔面板逐步部署指南：[`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)
 - GitHub 仓库：[`kleinklein0824/token-pulse`](https://github.com/kleinklein0824/token-pulse)（`main` 分支）
 
-## v0.3.4 更新亮点
+## v0.3.5 更新亮点
 
-- **全新主题品牌 Logo 图标（Obsidian Neon × 琉璃棱镜脉冲）**：以项目标志性的黑曜石玻璃底色（`#050509` / `#0C0812`）、荧光粉实时脉冲波（`#FF2E93` → `#FF6EB8`）与琉璃棱镜六边形 Token 晶匣为视觉核心，重绘 1024×1024 主视觉图并全量替换多端原生图标。
-- **全端图标与安装包视觉同步**：
-  - **iOS / iPadOS**：补齐并刷新 `AppIcon.appiconset` 全部 19 个尺寸（修复旧脚本遗漏 `Icon-App-20x20@1x.png` 的问题），全出血不透明 RGB 适配苹果系统圆角裁切。
-  - **Windows 桌面版与安装向导**：重构多分辨率 `app_icon.ico`（16–256 px 超椭圆圆角 + 透明边缘 + 细腻玻璃描边），同步生效于主程序图标、任务栏与 Inno Setup 安装向导。
-  - **Web / PWA**：同步刷新浏览器 `favicon.png`（小尺寸锐化）、`Icon-192/512`、Maskable 图标、`apple-touch-icon-180` 及 Web 启动页品牌徽标。
-- **可复现图标管线与 README 品牌展示升级**：升级 `apps/ios_flutter/tool/generate_brand_icons.py` 基于 `logo_master.png` 一键派生全部多端图标与品牌展示图；README 顶部新增居中 Logo Hero 与多端图标展示卡片。
-- **云端零侵入升级**：本版服务端仅同步版本号（`0.3.4`），无 API 或数据库迁移变更；**已在运行 v0.3.3 的宝塔云端无需重新上传压缩包或重新配置**。
+- **Windows 系统托盘常驻**：点击窗口右上角关闭按钮时，默认隐藏到系统托盘而不是退出，内置本机后端（本机服务 / 混合同步 / 局域网模式）继续在后台运行；托盘图标直接复用 `app_icon.ico`，悬停 Tooltip 实时显示今日用量摘要（如 `TokenPulse · 今日 12.4M tokens · $1.85`）。
+- **托盘右键菜单**：打开主看板（单击 / 双击托盘图标同样唤起并置顶）、今日用量速览（只读）、打开用量灵动岛、局域网访问开关（与设置页共用本机模式局域网接口）、退出 TokenPulse（先停止内置 `local-backend` 子进程再退出，避免残留 `node.exe`）。
+- **Windows 开机自动启动**：设置页新增「桌面常驻」玻璃卡片，可开关「关闭窗口时最小化到托盘」（默认开启，持久化到 SharedPreferences）与「Windows 开机自动启动」——写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，无需管理员权限，以 `--minimized` 静默启动到托盘，界面与注册表状态保持同步。
+- **应用内新版本检测（iOS / Web / Windows 全端）**：设置页底部新增「关于 TokenPulse」卡片，展示品牌 Logo、当前版本与「检查更新」按钮；冷启动最多每日自动检查一次（超时 5 秒，断网或限流静默忽略，绝不阻塞主流程），检测到新版本时显示克制的霓虹粉徽章、版本号与一键打开 Release 页面的入口。仅匿名读取 GitHub Releases 公开信息，不上传任何本地数据。
+- **平台隔离与云端零侵入**：Windows 托盘 / 窗口拦截通过原生 Win32 通道与平台条件导入 / stub 实现，iOS 无签名 IPA 与 Web 构建不受影响；服务端自 v0.3.4 起无代码变更，仅同步版本号 `0.3.5`，**已在运行 v0.3.4 的宝塔云端无需重新上传压缩包或重新配置**。
+- **视觉与主题保持不变**：Obsidian Neon 与 5 套内置 / 自定义主题、琉璃光效完全沿用；新增卡片与徽章全部复用 `context.palette`、`GlassCard`、`TabularNumber`、`SectionHeader` 等现有设计 Token。
 
-> 完整升级说明（含 v0.3.x 功能演进汇总与各端升级指南）见 [v0.3.4 Release Notes](.github/release-notes/v0.3.4.md)。
+> 完整升级说明（含托盘 / 自启动 / 更新检测细节与各端升级指南）见 [v0.3.5 Release Notes](.github/release-notes/v0.3.5.md)。
 
 ## 品牌视觉与界面预览
 
@@ -77,23 +76,31 @@
   <tr>
     <td colspan="2" align="center"><sub>局域网模式（示意图，地址与 Token 均为示例）：电脑端开启访问并展示局域网地址，手机端手动填写同一 Wi‑Fi 下的地址与 Read Token</sub></td>
   </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/desktop-experience.png" alt="设置页：桌面常驻开关（关闭窗口最小化到托盘 / Windows 开机自动启动）与关于 TokenPulse 检查更新卡片" width="100%" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>桌面常驻与关于 TokenPulse（Obsidian Neon）：关闭窗口最小化到托盘、Windows 开机自动启动、应用内检查更新</sub></td>
+  </tr>
 </table>
 
 ## 下载安装（Windows 桌面版）
 
-[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.4) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
+[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.5) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
 
 | 下载文件 | 适用场景 | 使用方式 |
 | --- | --- | --- |
-| `TokenPulse-v0.3.4-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
-| `TokenPulse-v0.3.4-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
+| `TokenPulse-v0.3.5-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
+| `TokenPulse-v0.3.5-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
 
 **安装后直接使用本机模式**：
 
-1. 启动 `TokenPulse`：桌面端会自动拉起随包内置的本机后端（`token_pulse.exe` 的子进程 `local-backend\node.exe`，监听 `127.0.0.1:8787`），无需手动执行任何命令；关闭应用时后端随之退出。
+1. 启动 `TokenPulse`：桌面端会自动拉起随包内置的本机后端（`token_pulse.exe` 的子进程 `local-backend\node.exe`，监听 `127.0.0.1:8787`），无需手动执行任何命令。关闭窗口时默认最小化到系统托盘，后端继续运行；需要彻底退出时右键托盘图标选择「退出 TokenPulse」（或先在设置中关闭「关闭窗口时最小化到托盘」再关闭窗口），后端随之退出，不残留 `node.exe` 进程。
 2. 打开「设置 → 数据来源 → 本机模式」，点「自动发现本机服务」完成配对；若尚未连接，可点「一键拉起本机服务」。
 3. 回到概览页即可看到本机真实用量；首次扫描日志需要数秒，之后默认每 30 秒增量刷新。
 
+- **桌面常驻与开机自动启动**：在「设置 → 桌面常驻」可关闭「关闭窗口时最小化到托盘」（默认开启）、开启「Windows 开机自动启动」（写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，无需管理员权限，以 `--minimized` 静默启动到托盘）。托盘右键菜单还可打开主看板、今日用量速览、用量灵动岛、切换局域网访问与退出应用。
+- **应用内检查更新**：设置页底部「关于 TokenPulse」展示品牌 Logo 与当前版本，点击「检查更新」匿名读取 GitHub Releases（冷启动每日最多自动检查一次，超时 5 秒，断网或限流静默忽略）；发现新版本时显示更新徽章与 Release 页面入口，不会上传任何本地数据。
 - **数据位置**：本机数据库与 Token 在 `%USERPROFILE%\.token-pulse\local\`（`server.sqlite`、`collector-state.sqlite`、`local.json`），界面偏好（主题、琉璃光效）在 `%APPDATA%\com.example\token_pulse`。安装目录内不含任何运行数据；升级或卸载不会删除 `%USERPROFILE%\.token-pulse\local\` 中的历史数据，卸载后如需彻底清除请手动删除该目录。
 - **不携带开发者数据**：打包脚本会审计产物，拒绝 `.env`、`config.json`、`local.json`、SQLite、日志、密钥文件与机器特定引用；所有运行数据都在首次启动时由用户本机生成。
 - **云端模式**：同样在「设置 → 数据来源 → 云端模式」填入自建服务器地址与 Read Token 即可，详见下文「云端联动部署」。
@@ -339,16 +346,16 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 1. **云服务器**：安装宝塔面板，并在软件商店安装 **Docker 管理器** 与 **Compose 插件**，确认 `docker compose version` 可用（首次构建拉取 `node:22-bookworm-slim` 并编译 `better-sqlite3`，约 3–10 分钟）。
 2. **域名与 HTTPS**：域名（示例 `pulse.example.com`）添加 A 记录指向服务器公网 IP；iOS ATS 与浏览器 SSE 都要求 HTTPS。
 3. **安全组 / 防火墙**：只放行 `80`、`443`；**不要**放行 `8787`。
-4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.4.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.4.zip`。解压后是 `token-pulse-server/` 目录。
+4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.5.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.5.zip`。解压后是 `token-pulse-server/` 目录。
 5. **各台电脑**：安装 Node.js 22 与 pnpm，并已在仓库根目录执行 `pnpm install` 与 `pnpm build`。看板端安装 iOS 无签名 IPA（自行重签）或 Windows 桌面版；Web 端可本地调试或 `flutter build web --release` 托管。
 
 ### 3. 第一步：部署云端 Server（宝塔）
 
-把 `tokenpulse-server-baota-v0.3.4.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
+把 `tokenpulse-server-baota-v0.3.5.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
 
 ```bash
 cd /www/wwwroot
-unzip tokenpulse-server-baota-v0.3.4.zip      # 得到 /www/wwwroot/token-pulse-server/
+unzip tokenpulse-server-baota-v0.3.5.zip      # 得到 /www/wwwroot/token-pulse-server/
 cd token-pulse-server
 bash deploy.sh                                # 首次生成 .env、构建镜像并启动容器
 ```
@@ -374,7 +381,7 @@ bash deploy.sh                                # 首次生成 .env、构建镜像
 cd /www/wwwroot/token-pulse-server
 docker compose ps
 curl -s http://127.0.0.1:8787/health
-# 期望：{"ok":true,"name":"token-pulse","version":"0.3.4","time":"..."}
+# 期望：{"ok":true,"name":"token-pulse","version":"0.3.5","time":"..."}
 docker compose logs --tail=80 token-pulse-server
 ```
 
@@ -485,7 +492,7 @@ curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1
 
 | # | 检查 | 命令 / 位置 | 通过标准 |
 | --- | --- | --- | --- |
-| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.4",...}` |
+| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.5",...}`（未重建的 v0.3.4 容器仍返回 `0.3.4`，不影响客户端使用） |
 | 2 | HTTPS 与反代 | 任意机器 `curl -s https://pulse.example.com/health` | 返回同上 JSON（不是 502/504） |
 | 3 | Read Token 有效 | `curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices` | `200`（401 = Token 错/被吊销；403 = 误用了 device Token） |
 | 4 | SSE 不断流 | `curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"` | 立即输出 `retry: 5000` 与 `event: hello` 并保持连接 |
@@ -634,8 +641,8 @@ journalctl -u token-pulse-collector -f
 
 - **无签名 IPA**：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)，推送到 `main` 且改动 `apps/ios_flutter/**` 时自动运行，或在 Actions 页手动触发；产物为 Actions Artifacts 中的 `TokenPulse-unsigned-ipa`（保留 30 天）。这是未签名 IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号 7 天有效），或用自有证书重签。
 - **IPA 不内置云端预设**：App 默认 `baseUrl` / `readToken` 为空，工作流不注入任何 `--dart-define` 或 Secrets，打包后还会扫描 `Runner.app` 确认不含 `tp_rd_` / `tp_dev_` Token 或云端环境变量。你在手机上已经填好的地址与 Token 保存在 iOS 本地安全存储中（升级或重装时可能被系统保留），不属于安装包；新用户首次打开需自行填写自己的服务器地址与 Read Token。
-- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.4 && git push origin v0.3.4`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
-- **当前版本**：`v0.3.4`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.4`，Flutter 应用 `pubspec.yaml` 为 `1.3.3+7`），说明见 `.github/release-notes/v0.3.4.md`。
+- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.5 && git push origin v0.3.5`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
+- **当前版本**：`v0.3.5`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.5`，Flutter 应用 `pubspec.yaml` 为 `1.3.4+8`），说明见 `.github/release-notes/v0.3.5.md`。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费。
 
 ## 安全与隐私边界

@@ -16,6 +16,7 @@ import '../../providers/core_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/feedback_provider.dart';
 import '../../providers/liuli_provider.dart';
+import '../../providers/ui_state_providers.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/rim_wave.dart';
 import '../usage_island/usage_island.dart';
@@ -53,7 +54,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     ),
   ];
 
-  bool _expanded = false;
   UsageIslandTab _tab = UsageIslandTab.day;
   LiuliEffectStyle? _previewStyle;
   int _previewToken = 0;
@@ -103,8 +103,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _onIslandInteraction() {}
 
   void _onExpandedChanged(bool expanded) {
-    if (_expanded == expanded) return;
-    setState(() => _expanded = expanded);
+    if (ref.read(usageIslandOpenProvider) == expanded) return;
+    ref.read(usageIslandOpenProvider.notifier).setOpen(expanded);
     final FeedbackController feedback = ref.read(feedbackControllerProvider);
     if (expanded) {
       final LiuliEffectStyle style = ref.read(liuliStyleProvider);
@@ -157,7 +157,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     final monthStart = DateTime(now.year, now.month, 1);
     final monthRangeLabel = '${formatDate(monthStart)} 至 ${formatDate(now)}';
     final todayLabel = formatDate(now);
-    final overlayOpen = showIsland && _expanded;
+    final expanded = ref.watch(usageIslandOpenProvider);
+    final overlayOpen = showIsland && expanded;
     final LiuliEffectStyle liuliStyle = ref.watch(liuliStyleProvider);
     final int previewTick = ref.watch(liuliPreviewTickProvider);
     if (previewTick != _previewTickSeen) {
@@ -182,7 +183,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 if (showIsland)
                   SafeArea(
                     bottom: false,
-                    child: _expanded
+                    child: expanded
                         // Keep the compact pill's footprint while the modal is open so
                         // the page behind the blurred mask never jumps.
                         ? const SizedBox(height: 48)

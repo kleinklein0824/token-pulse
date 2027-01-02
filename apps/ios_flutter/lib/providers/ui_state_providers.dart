@@ -64,3 +64,19 @@ class FiltersNotifier extends Notifier<Filters> {
 }
 
 final filtersProvider = NotifierProvider<FiltersNotifier, Filters>(FiltersNotifier.new);
+
+/// Whether the usage island overlay is expanded. Lifted into a provider so
+/// the Windows tray menu can open the usage island directly.
+class UsageIslandOpenNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setOpen(bool open) {
+    if (state != open) state = open;
+  }
+
+  void open() => setOpen(true);
+  void close() => setOpen(false);
+}
+
+final usageIslandOpenProvider = NotifierProvider<UsageIslandOpenNotifier, bool>(UsageIslandOpenNotifier.new);

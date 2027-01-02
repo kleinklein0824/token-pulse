@@ -4,6 +4,20 @@ class AppConstants {
 
   static const String appName = 'TokenPulse';
 
+  /// Product release version shown in Settings → About and compared against
+  /// GitHub release tags. Keep in sync with the repository root package.json
+  /// (`pnpm run test` includes a version consistency test).
+  static const String appVersion = '0.3.5';
+
+  /// Public GitHub repository used for the in-app release check (read-only,
+  /// anonymous API; no tokens, prompts or local paths are ever sent).
+  static const String githubRepository = 'kleinklein0824/token-pulse';
+  static const String latestReleaseApiUrl =
+      'https://api.github.com/repos/$githubRepository/releases/latest';
+  static const String releasesPageUrl =
+      'https://github.com/$githubRepository/releases';
+  static const String updateCheckTimeoutSeconds = '5';
+
   /// Placeholder App Group shared with the WidgetKit extension.
   /// Replace together with the bundle id and the entitlements files (see ios/WIDGET_SETUP.md).
   static const String appGroupId = 'group.com.example.tokenpulse';
@@ -35,6 +49,18 @@ class AppConstants {
   static const String uiFeedbackSoundKey = 'tp_ui_sound';
   static const String uiFeedbackHapticKey = 'tp_ui_haptic';
   static const String uiFeedbackHapticStrengthKey = 'tp_ui_haptic_strength';
+
+  // ---- Desktop (Windows) tray / auto-start / update check (non-sensitive) ----
+  /// Whether closing the main window hides it to the system tray (default true).
+  static const String uiMinimizeToTrayKey = 'tp_desktop_minimize_to_tray';
+
+  /// Epoch milliseconds of the last update check (successful or not), used to
+  /// throttle the automatic cold-start check to at most once per day.
+  static const String updateLastCheckKey = 'tp_update_last_check_ms';
+
+  /// Cached JSON of the last seen GitHub release (version, tag, url) so the
+  /// update badge can render immediately before the next daily check.
+  static const String updateLatestReleaseKey = 'tp_update_latest_release';
 
   // ---- Secure storage keys (Keychain via flutter_secure_storage) ----
   static const String serverUrlKey = 'server_url';

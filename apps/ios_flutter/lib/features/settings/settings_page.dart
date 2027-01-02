@@ -32,6 +32,8 @@ import '../../widgets/state_views.dart';
 import '../../widgets/theme_button.dart';
 import '../theme/theme_workbench.dart';
 import 'settings_cards.dart';
+import 'desktop_card.dart';
+import 'about_card.dart';
 
 /// Tab 4 — connection settings, global range, devices and maintenance actions.
 class SettingsPage extends ConsumerStatefulWidget {
@@ -937,6 +939,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          const DesktopCard(),
+          const SizedBox(height: 16),
+          const AboutCard(),
           const SizedBox(height: 16),
           Center(
             child: Text(

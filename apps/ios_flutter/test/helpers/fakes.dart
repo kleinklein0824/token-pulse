@@ -17,6 +17,8 @@ import 'package:token_pulse/data/models/summary.dart';
 import 'package:token_pulse/data/repository.dart';
 import 'package:token_pulse/providers/core_providers.dart';
 import 'package:token_pulse/providers/live_stream_provider.dart';
+import 'package:token_pulse/providers/tray_provider.dart';
+import 'package:token_pulse/services/tray_platform.dart';
 import 'package:token_pulse/services/widget_bridge.dart';
 import 'package:token_pulse/services/local_discovery.dart';
 import 'package:token_pulse/services/local_backend.dart';
@@ -406,6 +408,7 @@ List<Override> testOverrides({
   Stream<LiveEvent>? liveEvents,
   LocalDiscovery? localDiscovery,
   LocalBackendSupervisor? localBackend,
+  TrayPlatform? trayPlatform,
 }) =>
     <Override>[
       sharedPreferencesProvider.overrideWithValue(prefs),
@@ -415,4 +418,92 @@ List<Override> testOverrides({
       liveEventsProvider.overrideWith((ref) => liveEvents ?? const Stream<LiveEvent>.empty()),
       localDiscoveryProvider.overrideWithValue(localDiscovery ?? FakeLocalDiscovery()),
       localBackendProvider.overrideWithValue(localBackend ?? NoopLocalBackendSupervisor()),
+      if (trayPlatform != null) trayPlatformProvider.overrideWithValue(trayPlatform),
     ];
+
+/// Recording test double for the Windows tray channel.
+class FakeTrayPlatform implements TrayPlatform {
+  FakeTrayPlatform({
+    this.isSupported = true,
+    this.initializeResult = true,
+    this.autoStart = false,
+    this.autoStartSucceeds = true,
+  });
+
+  @override
+  final bool isSupported;
+  bool initializeResult;
+  bool autoStart;
+  bool autoStartSucceeds;
+  TrayActionHandler? handler;
+  final List<String> calls = <String>[];
+  final List<bool> closeToTrayValues = <bool>[];
+  final List<String> tooltips = <String>[];
+  final List<String> summaries = <String>[];
+  final List<({bool available, bool enabled})> lanStates = <({bool available, bool enabled})>[];
+  int showWindowCalls = 0;
+  int quitCalls = 0;
+
+  @override
+  void setActionHandler(TrayActionHandler? handler) {
+    this.handler = handler;
+  }
+
+  @override
+  Future<bool> initialize() async {
+    calls.add('initialize');
+    return initializeResult;
+  }
+
+  @override
+  Future<void> setCloseToTray(bool enabled) async {
+    calls.add('setCloseToTray');
+    closeToTrayValues.add(enabled);
+  }
+
+  @override
+  Future<void> setTooltip(String tooltip) async {
+    calls.add('setTooltip');
+    tooltips.add(tooltip);
+  }
+
+  @override
+  Future<void> setSummary(String summary) async {
+    calls.add('setSummary');
+    summaries.add(summary);
+  }
+
+  @override
+  Future<void> setLanState({required bool available, required bool enabled}) async {
+    calls.add('setLanState');
+    lanStates.add((available: available, enabled: enabled));
+  }
+
+  @override
+  Future<void> showWindow() async {
+    calls.add('showWindow');
+    showWindowCalls++;
+  }
+
+  @override
+  Future<void> quit() async {
+    calls.add('quit');
+    quitCalls++;
+  }
+
+  @override
+  Future<bool> getAutoStart() async {
+    calls.add('getAutoStart');
+    return autoStart;
+  }
+
+  @override
+  Future<bool> setAutoStart(bool enabled) async {
+    calls.add('setAutoStart');
+    if (autoStartSucceeds) autoStart = enabled;
+    return autoStartSucceeds;
+  }
+
+  /// Simulates a native tray click/menu action arriving from Win32.
+  void emit(String action) => handler?.call(action);
+}

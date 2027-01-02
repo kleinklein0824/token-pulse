@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,8 @@ import 'core/constants/app_constants.dart';
 import 'core/theme/theme_presets.dart';
 import 'providers/core_providers.dart';
 import 'providers/theme_provider.dart';
+import 'providers/tray_provider.dart';
+import 'providers/update_provider.dart';
 import 'router/app_router.dart';
 
 /// Root widget: Material 3 with the TokenPulse built-in palettes and the
@@ -35,6 +38,13 @@ class _TokenPulseAppState extends ConsumerState<TokenPulseApp> {
         return AppExitResponse.exit;
       },
     );
+    // After the first frame, wire up the Windows tray (no-op elsewhere) and
+    // run the throttled daily update check without blocking startup.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(trayControllerProvider.notifier).initialize());
+      unawaited(ref.read(updateCheckControllerProvider.notifier).maybeCheckOnStartup());
+    });
   }
 
   @override
