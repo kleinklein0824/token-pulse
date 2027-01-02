@@ -643,6 +643,7 @@ journalctl -u token-pulse-collector -f
 - **IPA 不内置云端预设**：App 默认 `baseUrl` / `readToken` 为空，工作流不注入任何 `--dart-define` 或 Secrets，打包后还会扫描 `Runner.app` 确认不含 `tp_rd_` / `tp_dev_` Token 或云端环境变量。你在手机上已经填好的地址与 Token 保存在 iOS 本地安全存储中（升级或重装时可能被系统保留），不属于安装包；新用户首次打开需自行填写自己的服务器地址与 Read Token。
 - **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.5 && git push origin v0.3.5`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
 - **当前版本**：`v0.3.5`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.5`，Flutter 应用 `pubspec.yaml` 为 `1.3.4+8`），说明见 `.github/release-notes/v0.3.5.md`。
+- **本地发布归档**：`dist/` 已被 `.gitignore` 忽略、不提交到仓库。需要留存历史安装包时运行 `python scripts/backup_releases.py`：脚本会把所有已发布 Release 的附件镜像到 `dist/archive/<tag>/` 并生成 `SHA256SUMS.txt`，同时把 `dist/` 根目录的历史本地构建按版本归入 `local-builds/` 或 `local-misc/`。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费。
 
 ## 安全与隐私边界
