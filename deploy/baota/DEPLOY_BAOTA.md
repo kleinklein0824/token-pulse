@@ -1,8 +1,10 @@
-# TokenPulse 云端部署指南（阿里云 + 宝塔面板）
+# TokenPulse 云端部署指南（云服务器 + 宝塔面板）
 
 这个压缩包只包含 **TokenPulse 云端 Server（Hono + SQLite WAL）**、Docker Compose 配置、一键部署/在线升级/签发 Token 脚本和本指南。它**不包含**你电脑上的 Collector，也不包含 iOS App / IPA；也不包含任何真实密钥或域名。
 
 > 文档里的 `pulse.example.com` 是占位示例，请全部替换成你自己的域名。
+>
+> 不想用宝塔面板？可以按通用教程 [`deploy/DEPLOY_CLOUD.md`](../DEPLOY_CLOUD.md) 在 Ubuntu / Debian 上用 Docker Compose + Nginx + Let's Encrypt 部署，步骤与本指南等价。
 
 ## 0. 先理解数据流
 
@@ -10,7 +12,7 @@
 电脑 Collector（token-pulse daemon，扫描 ~/.claude、~/.codex、~/.dsh、opencode 等本机日志）
         │  HTTPS + gzip 上报
         ▼
-阿里云服务器（本压缩包部署的 Server：归一化、厂商归因、定价、聚合、SSE）
+云服务器（本压缩包部署的 Server：归一化、厂商归因、定价、聚合、SSE）
         │  HTTPS + Read Token 只读
         ▼
 手机 App（IPA）/ Flutter Web / Windows 看板 + WidgetKit 小组件
@@ -22,7 +24,7 @@
 
 ## 1. 部署前准备
 
-- 一台 Linux 云服务器（阿里云 ECS）并已安装宝塔面板；域名 A 记录已解析到服务器公网 IP。
+- 一台 Linux 云服务器（阿里云 ECS、腾讯云 CVM、华为云等均可）并已安装宝塔面板；域名 A 记录已解析到服务器公网 IP。
 - **安全组**与宝塔「安全 → 防火墙」只放行 `80`、`443`（以及你登录宝塔面板用的端口）。**不要放行 `8787`**：本包默认只把它绑定在服务器 `127.0.0.1`，公网只能通过 HTTPS 域名访问。
 - 在宝塔面板「软件商店」安装 **Docker 管理器**。装好后在宝塔「终端」执行：
 
@@ -94,7 +96,7 @@ bash create-token.sh read "Web"
 
 1. 宝塔 → **网站** → **添加站点**：域名填你的域名（如 `pulse.example.com`），根目录保持默认即可，PHP 版本选「纯静态」，不创建数据库。
 2. 站点设置 → **SSL** → **Let's Encrypt** → 勾选域名 → 申请；签发成功后开启 **强制 HTTPS**。
-3. 确认阿里云安全组和宝塔防火墙都放行 80、443。
+3. 确认云服务器安全组和宝塔防火墙都放行 80、443。
 
 ### 4.2 加入反向代理配置
 
@@ -334,7 +336,7 @@ docker compose start token-pulse-server
 - **终端**：执行 `bash deploy.sh`、`bash create-token.sh ...`、`docker compose ...` 等命令。
 - **Docker**：查看 `token-pulse-server` 容器状态与日志（若你的宝塔 Docker 管理器显示容器名）。
 - **网站 / SSL / 配置文件**：建站、申请证书、粘贴反代片段。
-- **安全 → 防火墙 / 阿里云安全组**：只放行 80、443。
+- **安全 → 防火墙 / 云服务器安全组**：只放行 80、443。
 
 `deploy.sh` 与 `create-token.sh` 依赖命令行，宝塔文件管理器无法完全替代；在宝塔「终端」里粘贴执行即可。
 

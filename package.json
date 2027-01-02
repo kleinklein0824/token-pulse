@@ -19,7 +19,8 @@
     "build:server": "pnpm --filter @token-pulse/server build",
     "test:server": "pnpm --filter @token-pulse/server test",
     "dev:server": "pnpm --filter @token-pulse/server dev",
-    "seed:mock": "pnpm --filter @token-pulse/server seed-mock --"
+    "seed:mock": "pnpm --filter @token-pulse/server seed-mock --",
+    "scan:secrets": "node scripts/check_secrets.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

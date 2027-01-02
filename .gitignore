@@ -27,3 +27,16 @@ local-secrets/
 backups/
 .dsh-*
 **/.vscode/settings.json
+
+# private one-off diagnostic scripts (may contain personal paths or read local-secrets/)
+scripts/local-debug/
+
+# personal notes / drafts — never publish
+idea.md
+not finish poccess.md
+优化提示词方案.md
+AI models技术框架learning app/
+
+# python caches
+__pycache__/
+*.pyc

@@ -22,7 +22,10 @@
 
 - 完整架构、数据契约、归一化规则、定价表与安全清单：[`docs/DESIGN.md`](docs/DESIGN.md)
 - 日常运行、令牌保存位置（每个客户端只填一次）、电脑 / iPhone 启动方式与排障：[`docs/RUNBOOK.md`](docs/RUNBOOK.md)
+- 启动、打包与发布教程（Windows EXE / iOS / Android）：[`docs/BUILD_AND_PACKAGING.md`](docs/BUILD_AND_PACKAGING.md)
+- 通用云服务器部署指南（Ubuntu/Debian + Docker Compose + Nginx + HTTPS）：[`deploy/DEPLOY_CLOUD.md`](deploy/DEPLOY_CLOUD.md)
 - 宝塔面板逐步部署指南：[`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)
+- 安全策略、漏洞报告与密钥自检：[`SECURITY.md`](SECURITY.md)；开源许可证：[`LICENSE`](LICENSE)（MIT）
 - GitHub 仓库：[`kleinklein0824/token-pulse`](https://github.com/kleinklein0824/token-pulse)（`main` 分支）
 
 ## v0.4.0 更新亮点
@@ -218,17 +221,23 @@ Dev machine (Windows / macOS / Linux)                     Self-hosted cloud (Doc
 ```text
 token-pulse/
 ├── docs/DESIGN.md                # 架构、协议、采集器调研、安全清单
+├── docs/RUNBOOK.md               # 日常运行、令牌保存位置、启动与排障
+├── docs/BUILD_AND_PACKAGING.md   # Windows / iOS / Android 启动、打包与版本发布教程
 ├── packages/
 │   ├── shared/                   # 共享 TS 类型、Zod Schema、归一化/定价引擎与默认表
 │   ├── collector/                # 本地采集器：适配器、游标、离线队列、CLI/daemon、SKILL.md
 │   └── server/                   # 云端服务：Hono + Drizzle + SQLite WAL、REST/SSE、seed-mock、Dockerfile
 ├── apps/
 │   └── ios_flutter/              # Flutter 看板（iOS / Web / Windows 目标 + home_widget + WidgetKit 模板）
+├── deploy/DEPLOY_CLOUD.md        # 通用云服务器部署（Ubuntu/Debian + Docker Compose + Nginx + Let's Encrypt）
 ├── deploy/baota/                 # 宝塔面板一键部署包源文件（deploy.sh / upgrade.sh / create-token.sh / 指南 / Nginx 片段）
-├── scripts/                      # 运维脚本（build_baota_bundle.py 生成宝塔部署 zip；build_windows_bundle.py + windows/tokenpulse.iss 生成 Windows 包）
+├── scripts/                      # 运维脚本（build_baota_bundle.py、build_windows_bundle.py + windows/tokenpulse.iss、check_secrets.mjs 密钥自检）
 ├── .github/workflows/            # ios-ipa.yml（无签名 IPA）、release.yml（v* 标签发布）
+├── docs/ci/secret-scan.yml       # 可选密钥扫描 CI 模板（复制到 .github/workflows/ 后启用）
 ├── docker-compose.yml            # 一键部署（SQLite WAL 命名卷 + healthcheck）
 ├── .env.example                  # 环境变量样例（无任何真实密钥）
+├── SECURITY.md                   # 安全策略、漏洞报告与泄露处置
+├── LICENSE                       # MIT 许可证
 └── README.md
 ```
 
@@ -388,7 +397,7 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 
 ## 云端联动部署：Server ↔ Collector ↔ 看板 全链路
 
-> 在一台云服务器上部署自托管 Server，让多台电脑上的 Collector 自动上报用量，iOS / Windows / Web 看板随时查看。下面按联动顺序给出完整步骤；宝塔面板逐步细节见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)，日常操作与排障见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
+> 在一台云服务器上部署自托管 Server，让多台电脑上的 Collector 自动上报用量，iOS / Windows / Web 看板随时查看。下面按联动顺序给出完整步骤；不用宝塔面板的通用云服务器教程（Ubuntu/Debian + Docker Compose + Nginx + Let's Encrypt HTTPS）见 [`deploy/DEPLOY_CLOUD.md`](deploy/DEPLOY_CLOUD.md)，宝塔面板逐步细节见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)，日常操作与排障见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。
 
 ### 1. 链路总览与角色分工
 
@@ -737,9 +746,13 @@ journalctl -u token-pulse-collector -f
 - 绝不读取系统 Keychain / Credential Manager；不采集或上传 API Key、OAuth Token、Cookie、邮箱。
 - 不采集 Prompt、模型回复、代码片段、项目绝对路径；`session_hash` / `project_hash` / `device_id` 均由每设备独立 Salt（`~/.token-pulse/config.json`，永不上报）做 SHA-256 后使用。项目排行仅展示 `project_hash` 的匿名短标签，本机备注永不上报。
 - Collector 不向任何 AI 厂商发起 HTTP 请求，只访问用户配置的自有云端 `server_url`。
-- 服务端仅保存 Token 的 SHA-256 哈希；Admin Key 只存在于环境变量；仓库不包含任何真实域名、密钥或个人路径。
+- 服务端仅保存 Token 的 SHA-256 哈希；Admin Key 只存在于环境变量；仓库当前受控文件与发布物不包含任何真实域名、服务器地址、密码、Token 或密钥。部署时请把自己的域名、IP、Admin Key、Device/Read Token 只保存在服务器 `.env` 或本地私有笔记中，不要写进 README、截图、Issue 或 PR。
 - Web 端 `EventSource` 无法自定义请求头，只读 Token 会以 `?token=` 出现在 SSE URL 中；请通过 HTTPS 访问，为 Web 单独签发可吊销的 Read Token，并避免在反向代理访问日志中记录查询串。
 - 自动化测试会向测试日志注入模拟 `sk-ant-...` Key、Prompt 文本与敏感路径，断言 Collector 的待上报 Payload 与本地状态绝不包含上述敏感串（`packages/collector/test`）。
+- **提交前自检**：运行 `pnpm scan:secrets`（即 `node scripts/check_secrets.mjs`），同时扫描全部已跟踪文件与 Git 历史 blob；加 `--no-history` 只扫当前工作树。它会拦截 `.env`、`local-secrets/`、`scripts/local-debug/`、数据库/私钥/个人笔记等禁止入库的路径，以及私钥块、`tp_*`/`sk-*` Token、云厂商 Key、URL 内嵌密码与 Windows 个人路径；只报告位置与规则，不回显匹配内容。可选 CI 模板见 [`docs/ci/secret-scan.yml`](docs/ci/secret-scan.yml)：复制为 `.github/workflows/secret-scan.yml` 后，会在 push 到 `main`、Pull Request 与手动触发时自动运行。
+- **仅本地生效的私有拒绝词表**：在仓库根目录新建被忽略的 `local-secrets/denylist.txt`（每行一个字面词条，`#` 开头为注释），可加入自己的真实域名、服务器 IP、用户名等；扫描器命中时仅输出条目编号，该文件永不上传。
+- **`.gitignore` 已排除** `.env` / `.env.*`（保留 `.env.example`）、`local-secrets/`、`scripts/local-debug/`、`*.sqlite*`、`*.db`、`backups/`、`*.log`、`__pycache__/` 与本地个人笔记草稿。
+- **怀疑泄露时**：按 [`SECURITY.md`](SECURITY.md) 立即轮换对应的 Admin Key / Device Token / Read Token / SSH 密钥，并把已推送过的密钥视为已泄露；清理 Git 历史不能替代轮换。
 
 ## 常用验证命令
 
@@ -768,7 +781,7 @@ cd apps/ios_flutter && flutter analyze && flutter test
 服务端启动时会自动替换未改动过的旧默认 catalog，并按事件时间档重算历史事件的计价档位与金额；通过 API/App 编辑过的目录会保留，`PUT /api/v1/config/catalog` 更新后同样重算金额。**厂商归因与事件解析结果不会随服务端升级自动改变**：需要删除服务器上的用量事件，再让 Collector 从本地日志全量重扫上传（事件 `event_id` 不变）。
 
 ```bash
-# 在云服务器 /www/wwwroot/token-pulse-server 解压新部署包并 bash deploy.sh 重建启动后
+# 在云服务器上进入部署目录（发布包解压目录 / 宝塔站点目录）并执行 bash deploy.sh 重建启动后
 bash repair-history.sh                 # 重置内置 catalog + 删除所有设备的 usage_events（保留设备、Token、审计日志）
 # 只处理某台设备：bash repair-history.sh --device <device_id>
 # 保留当前 catalog，只删事件重扫：bash repair-history.sh --keep-catalog

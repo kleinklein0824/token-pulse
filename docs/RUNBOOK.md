@@ -65,7 +65,7 @@ bash create-token.sh read "Chrome-Web"                            # 给电脑浏
 ### 2.3 电脑 Collector（Windows 示例，只需一次）
 
 ```powershell
-cd "E:\AI Token 计量系统"
+cd "<repo>"
 node packages/collector/dist/cli.js init --server-url https://<你的域名> --device-token <DEVICE_TOKEN> --device-name Workstation-Win
 node packages/collector/dist/cli.js doctor
 node packages/collector/dist/cli.js daemon start
@@ -83,7 +83,7 @@ node packages/collector/dist/cli.js status
 
 ### 3.1 推荐方式：VS Code 具名配置
 
-1. 用 VS Code 打开仓库根目录 `E:\AI Token 计量系统`（或 `apps/ios_flutter`）。
+1. 用 VS Code 打开仓库根目录 `<repo>`（或 `apps/ios_flutter`）。
 2. 左侧「运行和调试」下拉选择具名配置，按 F5：
    - **`TokenPulse · Chrome (Web)`**：固定端口 5273 启动 Chrome，并使用持久化浏览器配置目录 `.dart_tool/tp-chrome-profile`（保持来源与站点存储不变，令牌只填一次）。
    - **`TokenPulse · Edge (Web)`**：同上，使用 Edge（配置目录 `.dart_tool/tp-edge-profile`）。
@@ -94,7 +94,7 @@ node packages/collector/dist/cli.js status
 ### 3.2 命令行启动（需要手动时）
 
 ```powershell
-cd "E:\AI Token 计量系统\apps\ios_flutter"
+cd "<repo>\apps\ios_flutter"
 flutter pub get
 
 # Web：必须显式固定 5273，且用 localhost 打开
@@ -122,7 +122,7 @@ flutter run -d windows
 ### 3.4 把 Web 版部署到自己的 HTTPS 域名（可选）
 
 ```powershell
-cd "E:\AI Token 计量系统\apps\ios_flutter"
+cd "<repo>\apps\ios_flutter"
 flutter build web --release       # 产物在 build/web
 ```
 
