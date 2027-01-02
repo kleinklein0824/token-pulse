@@ -27,26 +27,71 @@ class CacheKeys {
     String? from,
     String? to,
   }) {
-    final base = 'summary:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
+    final base =
+        'summary:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
     final hasFrom = from != null && from.isNotEmpty;
     final hasTo = to != null && to.isNotEmpty;
     if (!hasFrom && !hasTo) return base;
     return '$base:from=${from ?? ''}:to=${to ?? ''}';
   }
 
-  static String harnessOverview(String range, {String? device}) =>
-      'harness_overview:$range:${device ?? '*'}';
+  static String harnessOverview(
+    String range, {
+    String? device,
+    String? from,
+    String? to,
+  }) {
+    final base = 'harness_overview:$range:${device ?? '*'}';
+    return _appendWindow(base, from, to);
+  }
 
-  static String modelVendors(String canonicalModel, String range, {String? harness, String? device}) =>
+  static String modelVendors(
+    String canonicalModel,
+    String range, {
+    String? harness,
+    String? device,
+  }) =>
       'model_vendors:$canonicalModel:$range:${harness ?? '*'}:${device ?? '*'}';
 
-  static String modelOverview(String range, {String? harness, String? model, String? vendor, String? device}) =>
-      'model_overview:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
+  static String modelOverview(
+    String range, {
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+    String? from,
+    String? to,
+  }) {
+    final base =
+        'model_overview:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
+    return _appendWindow(base, from, to);
+  }
 
-  static String vendorOverview(String range, {String? harness, String? model, String? vendor, String? device}) =>
+  /// Custom windows append `:from=<from>:to=<to>`; preset ranges keep the
+  /// original key shape so existing cached snapshots stay valid.
+  static String _appendWindow(String base, String? from, String? to) {
+    final hasFrom = from != null && from.isNotEmpty;
+    final hasTo = to != null && to.isNotEmpty;
+    if (!hasFrom && !hasTo) return base;
+    return '$base:from=${from ?? ''}:to=${to ?? ''}';
+  }
+
+  static String vendorOverview(
+    String range, {
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) =>
       'vendor_overview:$range:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
 
-  static String heatmap(int year, {String? harness, String? model, String? vendor, String? device}) =>
+  static String heatmap(
+    int year, {
+    String? harness,
+    String? model,
+    String? vendor,
+    String? device,
+  }) =>
       'heatmap:$year:${harness ?? '*'}:${model ?? '*'}:${vendor ?? '*'}:${device ?? '*'}';
 
   static const String devices = 'devices';
@@ -67,7 +112,11 @@ class SnapshotCache {
 
   String _storageKey(String key) => '${AppConstants.cacheKeyPrefix}$key';
 
-  Future<void> write(String key, Map<String, dynamic> data, {DateTime? fetchedAt}) async {
+  Future<void> write(
+    String key,
+    Map<String, dynamic> data, {
+    DateTime? fetchedAt,
+  }) async {
     final payload = jsonEncode(<String, dynamic>{
       'fetched_at': (fetchedAt ?? DateTime.now()).toUtc().toIso8601String(),
       'data': data,
@@ -77,7 +126,10 @@ class SnapshotCache {
 
   /// Returns null when the entry is missing or corrupted (corrupt entries are
   /// ignored rather than crashing the offline start-up).
-  CachedSnapshot<T>? read<T>(String key, T Function(Map<String, dynamic>) parser) {
+  CachedSnapshot<T>? read<T>(
+    String key,
+    T Function(Map<String, dynamic>) parser,
+  ) {
     final raw = _prefs.getString(_storageKey(key));
     if (raw == null) return null;
     try {
@@ -86,7 +138,10 @@ class SnapshotCache {
       final fetchedAt = DateTime.tryParse(asString(decoded['fetched_at']));
       final data = decoded['data'];
       if (fetchedAt == null || data is! Map) return null;
-      return CachedSnapshot<T>(data: parser(data.cast<String, dynamic>()), fetchedAt: fetchedAt.toLocal());
+      return CachedSnapshot<T>(
+        data: parser(data.cast<String, dynamic>()),
+        fetchedAt: fetchedAt.toLocal(),
+      );
     } catch (_) {
       return null;
     }
@@ -96,12 +151,18 @@ class SnapshotCache {
 
   /// Removes every TokenPulse snapshot, leaving other preferences untouched.
   Future<int> clear() async {
-    final keys = _prefs.getKeys().where((key) => key.startsWith(AppConstants.cacheKeyPrefix)).toList(growable: false);
+    final keys = _prefs
+        .getKeys()
+        .where((key) => key.startsWith(AppConstants.cacheKeyPrefix))
+        .toList(growable: false);
     for (final key in keys) {
       await _prefs.remove(key);
     }
     return keys.length;
   }
 
-  int get entryCount => _prefs.getKeys().where((key) => key.startsWith(AppConstants.cacheKeyPrefix)).length;
+  int get entryCount => _prefs
+      .getKeys()
+      .where((key) => key.startsWith(AppConstants.cacheKeyPrefix))
+      .length;
 }

@@ -4,7 +4,7 @@
   <p><strong>AI Token 用量脉搏 · 跨端计量与多维分析系统</strong></p>
   <p>本地采集器（Collector） · 自托管云端聚合服务（Server） · Flutter 看板（iOS / Web / Windows） · WidgetKit 小组件</p>
   <p>
-    <a href="https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.8"><img src="https://img.shields.io/badge/release-v0.3.8-FF2E93?style=flat-square" alt="Release v0.3.8" /></a>
+    <a href="https://github.com/kleinklein0824/token-pulse/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-FF2E93?style=flat-square" alt="Release v0.4.0" /></a>
     <img src="https://img.shields.io/badge/adapters-12%20built--in-FF6EB8?style=flat-square&labelColor=1E0A1B" alt="12 Built-in Adapters" />
     <img src="https://img.shields.io/badge/theme-Obsidian%20Neon-0C0812?style=flat-square&labelColor=1E0A1B" alt="Obsidian Neon Theme" />
     <img src="https://img.shields.io/badge/platform-iOS%20%7C%20Windows%20%7C%20Web-6C4BD8?style=flat-square" alt="Platforms" />
@@ -25,21 +25,21 @@
 - 宝塔面板逐步部署指南：[`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)
 - GitHub 仓库：[`kleinklein0824/token-pulse`](https://github.com/kleinklein0824/token-pulse)（`main` 分支）
 
-## v0.3.8 更新亮点
+## v0.4.0 更新亮点
 
-- **宝塔云端一键在线升级**：新增 `deploy/baota/upgrade.sh`，自动探测当前版本与 GitHub Releases 最新版本（或指定 tag），一条命令完成下载、校验、停写备份、覆盖重建与 `/health` 目标版本确认；支持 `--dry-run` 预览、`--force` 强制重建与 `GITHUB_PROXY` 加速。
-- **安全留退路**：下载与 zip 校验（必需文件、目录穿越 / 绝对路径 / 符号链接拒绝）全部在停容器前完成；停写后以只读方式挂载 `token-pulse-data`，将 `tokenpulse.sqlite*` 备份到 `./backups/tokenpulse-<旧版本>-<时间>.tar.gz` 并自动保留最近 7 份；覆盖时跳过 `.env` / `.env.*` 与 `backups/`，失败自动打印回滚命令。
-- **一次引导，之后无需再传 zip**：`v0.3.7` 及更早部署包尚不含 `upgrade.sh`，本次请先上传一次 `tokenpulse-server-baota-v0.3.8.zip` 解压覆盖并执行 `bash deploy.sh`；之后可在服务器执行 `bash upgrade.sh` 在线升级，**无需重新配置** Nginx、SSL、`.env`、数据卷或已签发 Token。
-- **服务端与视觉保持不变**：服务端仅同步版本号为 `0.3.8`，无接口、业务逻辑或数据库迁移变更；Obsidian Neon（`#050509` / `#0C0812` / `#FF2E93` / `#FF6EB8` / `#6C4BD8`）、5 套内置 / 自定义主题与琉璃光效原样保留，Flutter UI 无改动。
-- **工程校验**：新增 `deploy/baota/upgrade.test.sh`（77 项断言）；`scripts/build_baota_bundle.py` 在构建时自检包内 `upgrade.sh` 为 `0755` 可执行文件。
+- **回执海报工作室**：保留原有「干净回执版」为默认导出模板（日卡 / 月卡，新增周卡；右上角可选小尺寸 TokenPulse 琉璃棱镜 Logo），并新增「汇总海报」模板：同一张黑曜玻璃回执内整合品牌 Logo、周期总 Token 与估算费用、迷你 PulseTrace 趋势、Top 3 Harness 与 Top 3 Model 占比细条、Cache 命中率与省钱金额，支持周报（近 7 天）与月报（本月 1 日至今）。两种模板均可一键复制或下载 3× 透明圆角 PNG（桌面 / Web / iOS）。
+- **iOS WidgetKit 新视觉**：Small / Medium 主屏幕与 StandBy 组件采用 **Obsidian Neon** 深黑曜渐变（`#050509` → `#0C0812`）、荧光粉关键指标（`#FF2E93` / `#FF6EB8`）、紫罗兰微光（`#6C4BD8`）、1px 玻璃边框与微弱脉冲装饰线；浅色自动切换 Porcelain Frost 配色，保持清晰可读。
+- **锁屏与 StandBy 新形态**：新增 `accessoryCircular`（环形进度显示今日 Cache 命中率，命中率缺失时显示今日 Token 简写、不伪造进度）与 `accessoryRectangular`（两行：今日总 Token · 估算费用 / Top 1 模型）；关键数值使用 `.widgetAccentable()` 适配系统着色与单色渲染，组件只读 App Group 快照、零网络请求。
+- **设计体系不变，服务端零业务变更**：Obsidian Neon（`#050509` / `#0C0812` / `#FF2E93` / `#FF6EB8` / `#6C4BD8`）、5 套内置 / 自定义主题与琉璃光效原样保留；新增 UI 沿用现有设计 Token 与组件（`context.palette`、`_IslandChrome` 玻璃质感、`TabularNumber`、`PulseTrace`、`ShareBar` 等），不使用脱离主题体系的独立纯色，在浅色 Porcelain Frost、深色 Obsidian Glass、Obsidian Neon 与自定义主题下均清晰可读。服务端仅同步版本号为 `0.4.0`，无接口、业务逻辑或数据库迁移变更。
+- **工程校验**：Node 工作区 `build` / `typecheck` / `test` 全绿（shared 202 / server 70 / collector 107 = 379 项）；Flutter `analyze --no-fatal-infos` 0 error / 0 warning、`flutter test` 406 项全部通过（含海报模板渲染 / 导出与既有安全脱敏测试）；iOS Widget 为 Swift 模板，Swift 完成结构检查，真机编译需在 macOS Xcode 配置签名与 App Group。
 
-> 完整升级说明（含在线升级参数、安全流程、备份恢复、一次引导与各端升级指南）见 [v0.3.8 Release Notes](.github/release-notes/v0.3.8.md)。
+> 完整发布说明（本版新增与优化、下载清单、宝塔云端是否需要升级及操作步骤、各端升级指南与验证结果）见 [v0.4.0 Release Notes](.github/release-notes/v0.4.0.md)。
 
 ## 品牌视觉与界面预览
 
 > 以下图标与界面统一使用内置主题 **霓虹黑曜（Obsidian Neon）** + 琉璃光效 **流光溢彩**：黑曜石底 + 荧光粉强调色与无框柔光。主题与光效可在 App 设置页随时切换。
 >
-> 新增 **v0.3.8 云端一键在线升级信息图**（流程示意，非 App 截图）：展示 `upgrade.sh` 从版本探测到校验、备份、覆盖重建与健康检查的完整安全流程。
+> 新增 **v0.4.0 回执海报工作室 × iOS WidgetKit 新视觉信息图**（示意数据，非真机截图）：展示默认干净回执、周报 / 月报汇总海报与 Small / Medium / 锁屏两种组件在 Obsidian Neon 下的效果。
 
 <table>
   <tr>
@@ -47,6 +47,12 @@
   </tr>
   <tr>
     <td colspan="2" align="center"><sub>品牌图标体系：黑曜琉璃六棱 Token 晶匣 × 荧光粉脉冲波，覆盖 iOS AppIcon / Windows .ico / Web PWA / Favicon</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/v040-poster-widgets.png" alt="TokenPulse v0.4.0 回执海报工作室与 iOS WidgetKit 新视觉信息图：干净回执、周报/月报汇总海报、Small/Medium 桌面组件、锁屏 Circular/Rectangular 组件，Obsidian Neon 配色" width="100%" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>v0.4.0 回执海报工作室 × iOS WidgetKit：默认干净回执保留（日 / 周 / 月），汇总海报整合趋势、Top 3 占比与 Cache 省钱；Widget 提供主屏幕 Small / Medium 与锁屏 Circular / Rectangular（示意数据，非真机截图）</sub></td>
   </tr>
   <tr>
     <td colspan="2" align="center"><img src="docs/images/v038-upgrade.png" alt="TokenPulse v0.3.8 宝塔云端一键在线升级信息图：版本探测、下载校验、停写备份、覆盖重建四个步骤，Obsidian Neon 配色" width="100%" /></td>
@@ -128,12 +134,12 @@
 
 ## 下载安装（Windows 桌面版）
 
-[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.8) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
+[GitHub Release](https://github.com/kleinklein0824/token-pulse/releases/tag/v0.4.0) 提供两种 Windows x64 安装包。包内已内置 Flutter 看板、Node 运行时、本机后端（Server + Collector + SQLite）与生产依赖，**无需安装 Node.js / pnpm / Flutter，也不依赖仓库源码**：
 
 | 下载文件 | 适用场景 | 使用方式 |
 | --- | --- | --- |
-| `TokenPulse-v0.3.8-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
-| `TokenPulse-v0.3.8-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
+| `TokenPulse-v0.4.0-windows-x64-setup.exe`（推荐） | 日常使用 | 双击安装（无需管理员权限，默认装到 `%LOCALAPPDATA%\Programs\TokenPulse`），完成后自动启动 |
+| `TokenPulse-v0.4.0-windows-x64-portable.zip` | 免安装 / 放 U 盘 | 解压后运行 `TokenPulse\token_pulse.exe`；不要只拷贝单个 exe，需保留同目录的 DLL、`data\` 与 `local-backend\` |
 
 **安装后直接使用本机模式**：
 
@@ -203,7 +209,7 @@ Dev machine (Windows / macOS / Linux)                     Self-hosted cloud (Doc
                                                        ┌────────────────────────────────────────────┐
                                                        │ Flutter 看板（iOS / Web / Windows 桌面）     │
                                                        │ Overview · Harnesses · Models×Vendors ·     │
-                                                       │ Settings & Devices · WidgetKit Small/Medium │
+                                                        │ Settings & Devices · WidgetKit 主屏/锁屏组件 │
                                                        └────────────────────────────────────────────┘
 ```
 
@@ -408,16 +414,16 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 1. **云服务器**：安装宝塔面板，并在软件商店安装 **Docker 管理器** 与 **Compose 插件**，确认 `docker compose version` 可用（首次构建拉取 `node:22-bookworm-slim` 并编译 `better-sqlite3`，约 3–10 分钟）。
 2. **域名与 HTTPS**：域名（示例 `pulse.example.com`）添加 A 记录指向服务器公网 IP；iOS ATS 与浏览器 SSE 都要求 HTTPS。
 3. **安全组 / 防火墙**：只放行 `80`、`443`；**不要**放行 `8787`。
-4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.3.8.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.3.8.zip`。解压后是 `token-pulse-server/` 目录。
+4. **部署包**：本地执行 `python scripts/build_baota_bundle.py` 生成 `dist/tokenpulse-server-baota-v0.4.0.zip`（同时生成 `tokenpulse-server-baota.zip`），或从 GitHub Release 下载 `tokenpulse-server-baota-v0.4.0.zip`。解压后是 `token-pulse-server/` 目录。
 5. **各台电脑**：安装 Node.js 22 与 pnpm，并已在仓库根目录执行 `pnpm install` 与 `pnpm build`。看板端安装 iOS 无签名 IPA（自行重签）或 Windows 桌面版；Web 端可本地调试或 `flutter build web --release` 托管。
 
 ### 3. 第一步：部署云端 Server（宝塔）
 
-把 `tokenpulse-server-baota-v0.3.8.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
+把 `tokenpulse-server-baota-v0.4.0.zip` 上传到 `/www/wwwroot/` 并解压（宝塔「文件」里上传解压，或 SSH）：
 
 ```bash
 cd /www/wwwroot
-unzip tokenpulse-server-baota-v0.3.8.zip      # 得到 /www/wwwroot/token-pulse-server/
+unzip tokenpulse-server-baota-v0.4.0.zip      # 得到 /www/wwwroot/token-pulse-server/
 cd token-pulse-server
 bash deploy.sh                                # 首次生成 .env、构建镜像并启动容器
 ```
@@ -443,7 +449,7 @@ bash deploy.sh                                # 首次生成 .env、构建镜像
 cd /www/wwwroot/token-pulse-server
 docker compose ps
 curl -s http://127.0.0.1:8787/health
-# 期望：{"ok":true,"name":"token-pulse","version":"0.3.8","time":"..."}
+# 期望：{"ok":true,"name":"token-pulse","version":"0.4.0","time":"..."}
 docker compose logs --tail=80 token-pulse-server
 ```
 
@@ -554,7 +560,7 @@ curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1
 
 | # | 检查 | 命令 / 位置 | 通过标准 |
 | --- | --- | --- | --- |
-| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.3.8",...}`（v0.3.8 服务端与 v0.3.7 业务代码一致，仅版本号同步；运行中的 v0.3.7 容器仍返回 `0.3.7` 且功能正常，无需重建。预算与项目排行接口及迁移 `0005_budget.sql` 自 v0.3.6 引入） |
+| 1 | 容器与健康检查 | 服务器 `docker compose ps`、`curl -s http://127.0.0.1:8787/health` | 容器 Up，返回 `{"ok":true,"version":"0.4.0",...}`（v0.4.0 服务端与 v0.3.8 业务代码一致，仅版本号同步；运行中的旧容器仍返回旧版本号且功能正常，无需重建。预算与项目排行接口及迁移 `0005_budget.sql` 自 v0.3.6 引入） |
 | 2 | HTTPS 与反代 | 任意机器 `curl -s https://pulse.example.com/health` | 返回同上 JSON（不是 502/504） |
 | 3 | Read Token 有效 | `curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1/devices` | `200`（401 = Token 错/被吊销；403 = 误用了 device Token） |
 | 4 | SSE 不断流 | `curl -N "https://pulse.example.com/api/v1/stream/live?token=<READ_TOKEN>"` | 立即输出 `retry: 5000` 与 `event: hello` 并保持连接 |
@@ -567,10 +573,10 @@ curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1
 
 **升级顺序：先 Server，再 Collector，最后看板 App/Web。** 若版本说明要求「服务端 + App 同时更新」，请两端一起升级。
 
-> **v0.3.8 升级提示**：本版新增宝塔一键在线升级 `upgrade.sh`。旧部署目录（`v0.3.7` 及更早）还没有该脚本，**需要先手动上传一次** `tokenpulse-server-baota-v0.3.8.zip` 解压覆盖并执行 `bash deploy.sh` 作为引导；Nginx、SSL、`.env`、数据卷与 Token **无需重新配置**，但不要删除或覆盖 `.env` 与 `backups/`。完成这次引导后，后续版本直接 `bash upgrade.sh` 在线升级，无需再上传 zip。v0.3.8 服务端无接口、业务逻辑或迁移变更，仅版本号同步；Windows 桌面版 / iOS / Web 看板本版无功能与界面变化，均可选更新。
+> **v0.4.0 升级提示**：本版新增回执海报工作室与 iOS WidgetKit 新视觉，属于**看板端（Windows / iOS / Web）可选升级**；服务端仅同步版本号为 `0.4.0`，无接口、业务逻辑或迁移变更。云服务器若已运行 `v0.3.8` 或完成过一次 `upgrade.sh` 引导，直接执行 `bash upgrade.sh --dry-run` → `bash upgrade.sh` 即可在线升级，**无需重传 zip 或重新配置** Nginx、SSL、`.env`、数据卷与 Token。仍在 `v0.3.7` 及更早版本的部署目录尚无 `upgrade.sh`，如需版本一致请先手动上传一次 `tokenpulse-server-baota-v0.4.0.zip` 解压覆盖并执行 `bash deploy.sh`（不要删除或覆盖 `.env` 与 `backups/`），之后即可在线升级；暂不升级的旧容器继续正常工作，仅 `/health` 版本号不同。
 
 1. **云端 Server（一键在线升级，推荐）**：
-   - 部署包已包含 `upgrade.sh` 时（新装 v0.3.8，或已完成一次引导上传），在服务器执行：
+   - 部署包已包含 `upgrade.sh` 时（新装 v0.4.0，或已运行 v0.3.8 及完成过引导上传），在服务器执行：
 
      ```bash
      cd /www/wwwroot/token-pulse-server
@@ -582,9 +588,9 @@ curl -s -H "Authorization: Bearer <READ_TOKEN>" https://pulse.example.com/api/v1
      ```
 
      脚本会读取 `.env` 的 `TOKEN_PULSE_PORT` 查询 `/health`（当前已是目标版本且未传 `--force` 时友好退出），下载并校验 `tokenpulse-server-baota-<tag>.zip`（结构 + 路径安全，拒绝目录穿越），停写并用只读数据卷将 SQLite 备份到 `backups/tokenpulse-<old_version>-YYYYMMDD-HHMMSS.tar.gz`（只保留最近 7 份），覆盖文件时**绝不覆盖 `.env` 与 `backups/`**，最后自动执行 `bash deploy.sh` 并等待 `/health` 返回目标版本；失败时打印恢复上一份备份的回滚命令。详见 [宝塔部署指南](deploy/baota/DEPLOY_BAOTA.md)。
-   - **首次引导 / 备选：手动上传 zip**（`v0.3.7` 及更早部署目录还没有 `upgrade.sh`，首次升级到 `v0.3.8` 需执行一次；或服务器无法访问 GitHub 时）：上传新 zip 解压覆盖 `/www/wwwroot/token-pulse-server/`（**不要删除或覆盖 `.env`**，也不要删除 `backups/`）→ `bash deploy.sh`。本版包内已带可执行 `upgrade.sh`，之后即可改用上面的在线升级命令。数据卷 `token-pulse-data` 不受影响，已签发的 Token 继续有效，看板与 Collector 无需重填，也不需要修改 Nginx / SSL 配置。
+   - **首次引导 / 备选：手动上传 zip**（`v0.3.7` 及更早部署目录还没有 `upgrade.sh`，首次升级到 `v0.3.8` 或更新版本需执行一次；或服务器无法访问 GitHub 时）：上传 `tokenpulse-server-baota-v0.4.0.zip` 解压覆盖 `/www/wwwroot/token-pulse-server/`（**不要删除或覆盖 `.env`**，也不要删除 `backups/`）→ `bash deploy.sh`。本版包内已带可执行 `upgrade.sh`，之后即可改用上面的在线升级命令。数据卷 `token-pulse-data` 不受影响，已签发的 Token 继续有效，看板与 Collector 无需重填，也不需要修改 Nginx / SSL 配置。
 2. **每台电脑的 Collector**：拉取新代码后重新执行 `pnpm install` 与 `pnpm build`，再 `token-pulse daemon stop` → `token-pulse daemon start`。
-3. **看板（v0.3.8 可选）**：iOS 重装新 IPA（保持同一 Bundle ID 与签名可保留 Keychain 中的 Token）；Windows 替换新版；Web 重新 `flutter build web --release` 并覆盖静态站点。
+3. **看板（v0.4.0 推荐，体验回执海报与 Widget 新视觉）**：iOS 重装新 IPA（保持同一 Bundle ID 与签名可保留 Keychain 中的 Token）；Widget 为 Swift 模板，需按 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md) 在 macOS Xcode 中添加 Widget Extension 并配置同一 App Group 后真机编译；Windows 替换新版安装包；Web 重新 `flutter build web --release` 并覆盖静态站点。
 4. **仅当版本说明涉及归因/解析口径或官方定价目录升级**，才需在服务器执行 `bash repair-history.sh`，再在每台电脑执行 `token-pulse rescan --json`（详见下文「历史数据重刷」）。
 5. **备份与恢复**（在服务器 `/www/wwwroot/token-pulse-server`，备份 `tokenpulse.sqlite` 及 `-wal` / `-shm`）：
 
@@ -712,16 +718,17 @@ journalctl -u token-pulse-collector -f
 
 - 看板支持 5 种外观：跟随系统、Porcelain Frost（浅色）、Obsidian Glass（深色）、Obsidian Neon（黑曜石黑 + 荧光粉）与自定义调色盘；偏好持久化到 `tp_ui_theme`，琉璃光效持久化到 `tp_ui_liuli`，动效尊重系统「减弱动态效果」。
 - **灵动岛声效与 iPhone 触感**：展开/收起用量灵动岛、切换日卡/月卡、导出卡片成功时播放克制的轻提示音；5 种琉璃光效各自对应一段专属音色与 **Core Haptics** 定制节奏（瞬态轻点 + 连续振动，与水滴/极光/星云/日曜/霓虹的音效节拍对齐）。iPhone 上可在「设置 → 声效与触感」分别开关声效/触感、选择轻柔/标准/沉浸三档强度并试听；偏好持久化到 `tp_ui_sound` / `tp_ui_haptic` / `tp_ui_haptic_strength`。声效使用 `AVAudioSession.ambient`，遵循系统静音开关并与其他音频混播；Core Haptics 不可用时回退系统 UIImpact/UISelection/UINotification 反馈。Web 端在支持的浏览器使用系统振动，Windows 仅播放声效。
+- **用量回执海报工作室**：保留原有「干净回执版」为默认模板（日卡 / 月卡，新增周卡，右上角带小尺寸 TokenPulse 琉璃棱镜 Logo），并新增「汇总海报」模板：同一张黑曜玻璃回执内整合新品牌 Logo、周期总 Token 与估算费用、迷你 PulseTrace 趋势、Top 3 Harness 与 Top 3 Model 占比细条、Cache 命中率与省钱金额，支持周报（近 7 天）与月报（本月 1 日至今）。两种模板均可一键复制或下载 3× 透明圆角 PNG（桌面 / Web / iOS）；导出瞬间自动隐藏按钮与模板切换控件，快照不出现设备名、域名、Token 等敏感信息。海报仅使用 `context.palette` 与现有琉璃设计 Token，在 5 套主题下保持清晰可读。
 - 真机调试：用 Xcode 打开 `apps/ios_flutter/ios/Runner.xcworkspace`，在 Runner target 的 Signing & Capabilities 选择自己的 Team 并修改唯一 Bundle ID（如 `com.example.tokenpulse`），连接 iPhone 后 `flutter run --release`。
-- 桌面小组件：Flutter 每次刷新后通过 `home_widget` 写入 App Group 共享快照（今日总 Token、今日费用、Top 1 Harness、Top 1 Model）；`ios/TokenPulseWidget/` 提供 SwiftUI WidgetKit Small & Medium 模板。主 App 与 Widget Extension 需使用同一个 App Group ID，步骤见 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
+- 桌面与锁屏小组件：Flutter 每次刷新后通过 `home_widget` 写入 App Group 共享快照（今日总 Token、今日费用、Cache 命中率、Top 1 Harness、Top 1 Model）；`ios/TokenPulseWidget/TokenPulseWidget.swift` 提供 SwiftUI WidgetKit 模板：Small / Medium 采用 **Obsidian Neon** 深黑曜渐变（#050509 → #0C0812）、荧光粉指标（#FF2E93 / #FF6EB8）、紫罗兰微光（#6C4BD8）、1px 玻璃边框与微弱脉冲装饰线，浅色下自动切换 Porcelain Frost 对应配色；锁屏与 StandBy 新增 **accessoryCircular**（环形显示今日 Cache 命中率，命中率缺失时显示今日 Token 简写，不伪造进度）与 **accessoryRectangular**（两行：今日总 Token · 估算费用 / Top 1 模型），关键数值随系统着色与单色渲染保持清晰。组件只读 App Group 快照、不发网络请求。主 App 与 Widget Extension 需使用同一个 App Group ID，步骤见 [`apps/ios_flutter/ios/WIDGET_SETUP.md`](apps/ios_flutter/ios/WIDGET_SETUP.md)。
 - iOS ATS 默认拦截明文 HTTP（非 localhost），云端请配置 HTTPS。
 
 ## GitHub Actions 与版本发布
 
 - **无签名 IPA**：[`.github/workflows/ios-ipa.yml`](.github/workflows/ios-ipa.yml)，推送到 `main` 且改动 `apps/ios_flutter/**` 时自动运行，或在 Actions 页手动触发；产物为 Actions Artifacts 中的 `TokenPulse-unsigned-ipa`（保留 30 天）。这是未签名 IPA，可用 AltStore / Sideloadly 以个人 Apple ID 重签安装（免费账号 7 天有效），或用自有证书重签。
 - **IPA 不内置云端预设**：App 默认 `baseUrl` / `readToken` 为空，工作流不注入任何 `--dart-define` 或 Secrets，打包后还会扫描 `Runner.app` 确认不含 `tp_rd_` / `tp_dev_` Token 或云端环境变量。你在手机上已经填好的地址与 Token 保存在 iOS 本地安全存储中（升级或重装时可能被系统保留），不属于安装包；新用户首次打开需自行填写自己的服务器地址与 Read Token。
-- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.3.8 && git push origin v0.3.8`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
-- **当前版本**：`v0.3.8`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.3.8`，Flutter 应用 `pubspec.yaml` 为 `1.3.6+10`），说明见 `.github/release-notes/v0.3.8.md`。
+- **版本发布**：[`.github/workflows/release.yml`](.github/workflows/release.yml)，推送 `v*` 标签（如 `git tag v0.4.0 && git push origin v0.4.0`）自动触发：Node 构建与全部测试 → 无签名 IPA → 宝塔部署包 → Windows 免安装 ZIP 与 Setup exe（`windows-latest` 上由 `scripts/build_windows_bundle.py` 构建）→ 发布 GitHub Release，上传 `TokenPulse-unsigned-<tag>.ipa`、`tokenpulse-server-baota-<tag>.zip`、`TokenPulse-v<version>-windows-x64-portable.zip` 与 `TokenPulse-v<version>-windows-x64-setup.exe`。Release 说明来自 `.github/release-notes/<tag>.md`。
+- **当前版本**：`v0.4.0`（根 `package.json` 与 `packages/{shared,server,collector}/package.json` 为 `0.4.0`，Flutter 应用 `pubspec.yaml` 为 `0.4.0+11`），说明见 `.github/release-notes/v0.4.0.md`。
 - **本地发布归档**：`dist/` 已被 `.gitignore` 忽略、不提交到仓库。需要留存历史安装包时运行 `python scripts/backup_releases.py`：脚本会把所有已发布 Release 的附件镜像到 `dist/archive/<tag>/` 并生成 `SHA256SUMS.txt`，同时把 `dist/` 根目录的历史本地构建按版本归入 `local-builds/` 或 `local-misc/`。
 - 计费提示：公开仓库的 GitHub-hosted 标准 runner 免费；私有仓库使用 `macos-*` runner 按 10 倍分钟数计费。
 

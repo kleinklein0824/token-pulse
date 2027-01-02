@@ -17,19 +17,29 @@ import 'models/summary.dart';
 /// previously cached snapshot was returned instead; [error] then carries the
 /// failure so the UI can show an offline banner while keeping the data.
 class RepositoryResult<T> {
-  const RepositoryResult({required this.data, required this.stale, required this.fetchedAt, this.error});
+  const RepositoryResult({
+    required this.data,
+    required this.stale,
+    required this.fetchedAt,
+    this.error,
+  });
 
   final T data;
   final bool stale;
   final DateTime fetchedAt;
   final ApiException? error;
 
-  RepositoryResult<T> copyWith({T? data, bool? stale, DateTime? fetchedAt, ApiException? error}) => RepositoryResult<T>(
-        data: data ?? this.data,
-        stale: stale ?? this.stale,
-        fetchedAt: fetchedAt ?? this.fetchedAt,
-        error: error ?? this.error,
-      );
+  RepositoryResult<T> copyWith({
+    T? data,
+    bool? stale,
+    DateTime? fetchedAt,
+    ApiException? error,
+  }) => RepositoryResult<T>(
+    data: data ?? this.data,
+    stale: stale ?? this.stale,
+    fetchedAt: fetchedAt ?? this.fetchedAt,
+    error: error ?? this.error,
+  );
 }
 
 /// Data access layer: talks to the TokenPulse API, persists every successful
@@ -41,8 +51,8 @@ class Repository {
     required this._cache,
     DateTime Function()? clock,
     int Function()? timezoneOffsetMinutes,
-  })  : _clock = clock ?? DateTime.now,
-        _tzOverride = timezoneOffsetMinutes;
+  }) : _clock = clock ?? DateTime.now,
+       _tzOverride = timezoneOffsetMinutes;
 
   final ApiClient _client;
   final ConfigStore _configStore;
@@ -52,7 +62,8 @@ class Repository {
 
   SnapshotCache get cache => _cache;
 
-  int get _tzOffsetMinutes => _tzOverride?.call() ?? _clock().timeZoneOffset.inMinutes;
+  int get _tzOffsetMinutes =>
+      _tzOverride?.call() ?? _clock().timeZoneOffset.inMinutes;
 
   /// Time-bucketed responses depend on the viewer's timezone; keep separate
   /// snapshots per offset so a timezone/VPN switch never falls back to data
@@ -75,15 +86,17 @@ class Repository {
     final fromValue = custom && from != null && from.isNotEmpty ? from : null;
     final toValue = custom && to != null && to.isNotEmpty ? to : null;
     return _load<SummaryResponse>(
-      cacheKey: _tzKey(CacheKeys.summary(
-        range,
-        harness: harness,
-        model: model,
-        vendor: vendor,
-        device: device,
-        from: fromValue,
-        to: toValue,
-      )),
+      cacheKey: _tzKey(
+        CacheKeys.summary(
+          range,
+          harness: harness,
+          model: model,
+          vendor: vendor,
+          device: device,
+          from: fromValue,
+          to: toValue,
+        ),
+      ),
       path: '/summary',
       query: <String, dynamic>{
         'range': range,
@@ -102,13 +115,27 @@ class Repository {
   Future<RepositoryResult<HarnessOverviewResponse>> fetchHarnessOverview({
     String range = 'today',
     String? device,
+    String? from,
+    String? to,
   }) {
+    final custom = range == 'custom';
+    final fromValue = custom && from != null && from.isNotEmpty ? from : null;
+    final toValue = custom && to != null && to.isNotEmpty ? to : null;
     return _load<HarnessOverviewResponse>(
-      cacheKey: _tzKey(CacheKeys.harnessOverview(range, device: device)),
+      cacheKey: _tzKey(
+        CacheKeys.harnessOverview(
+          range,
+          device: device,
+          from: fromValue,
+          to: toValue,
+        ),
+      ),
       path: '/matrix/harness-overview',
       query: <String, dynamic>{
         'range': range,
         'tz_offset_minutes': _tzOffsetMinutes,
+        if (fromValue != null) 'from': fromValue,
+        if (toValue != null) 'to': toValue,
         if (device != null && device.isNotEmpty) 'device': device,
       },
       parser: HarnessOverviewResponse.fromJson,
@@ -122,7 +149,14 @@ class Repository {
     String? device,
   }) {
     return _load<ModelVendorsResponse>(
-      cacheKey: _tzKey(CacheKeys.modelVendors(canonicalModel, range, harness: harness, device: device)),
+      cacheKey: _tzKey(
+        CacheKeys.modelVendors(
+          canonicalModel,
+          range,
+          harness: harness,
+          device: device,
+        ),
+      ),
       path: '/matrix/model-vendors',
       query: <String, dynamic>{
         'canonical_model': canonicalModel,
@@ -141,13 +175,30 @@ class Repository {
     String? model,
     String? vendor,
     String? device,
+    String? from,
+    String? to,
   }) {
+    final custom = range == 'custom';
+    final fromValue = custom && from != null && from.isNotEmpty ? from : null;
+    final toValue = custom && to != null && to.isNotEmpty ? to : null;
     return _load<ModelOverviewResponse>(
-      cacheKey: _tzKey(CacheKeys.modelOverview(range, harness: harness, model: model, vendor: vendor, device: device)),
+      cacheKey: _tzKey(
+        CacheKeys.modelOverview(
+          range,
+          harness: harness,
+          model: model,
+          vendor: vendor,
+          device: device,
+          from: fromValue,
+          to: toValue,
+        ),
+      ),
       path: '/matrix/model-overview',
       query: <String, dynamic>{
         'range': range,
         'tz_offset_minutes': _tzOffsetMinutes,
+        if (fromValue != null) 'from': fromValue,
+        if (toValue != null) 'to': toValue,
         if (harness != null && harness.isNotEmpty) 'harness': harness,
         if (model != null && model.isNotEmpty) 'model': model,
         if (vendor != null && vendor.isNotEmpty) 'vendor': vendor,
@@ -165,7 +216,15 @@ class Repository {
     String? device,
   }) {
     return _load<VendorOverviewResponse>(
-      cacheKey: _tzKey(CacheKeys.vendorOverview(range, harness: harness, model: model, vendor: vendor, device: device)),
+      cacheKey: _tzKey(
+        CacheKeys.vendorOverview(
+          range,
+          harness: harness,
+          model: model,
+          vendor: vendor,
+          device: device,
+        ),
+      ),
       path: '/matrix/vendor-overview',
       query: <String, dynamic>{
         'range': range,
@@ -188,7 +247,15 @@ class Repository {
     String? device,
   }) {
     return _load<HeatmapResponse>(
-      cacheKey: _tzKey(CacheKeys.heatmap(year, harness: harness, model: model, vendor: vendor, device: device)),
+      cacheKey: _tzKey(
+        CacheKeys.heatmap(
+          year,
+          harness: harness,
+          model: model,
+          vendor: vendor,
+          device: device,
+        ),
+      ),
       path: '/heatmap',
       query: <String, dynamic>{
         'year': year,
@@ -218,7 +285,10 @@ class Repository {
         parser: HeatmapYearsResponse.fromJson,
       );
     } on ApiException catch (error) {
-      if (error.kind == ApiErrorKind.http && (error.statusCode == 404 || error.statusCode == 405 || error.statusCode == 501)) {
+      if (error.kind == ApiErrorKind.http &&
+          (error.statusCode == 404 ||
+              error.statusCode == 405 ||
+              error.statusCode == 501)) {
         return RepositoryResult<HeatmapYearsResponse>(
           data: const HeatmapYearsResponse(),
           stale: false,
@@ -292,7 +362,10 @@ class Repository {
   }
 
   /// `PUT /admin/budget`; returns the saved configuration + alert history.
-  Future<BudgetAdminResponse> saveBudget(BudgetConfig budget, {String? adminKey}) async {
+  Future<BudgetAdminResponse> saveBudget(
+    BudgetConfig budget, {
+    String? adminKey,
+  }) async {
     final config = await _requireConfig();
     try {
       final json = await _client.putJson(
@@ -306,7 +379,11 @@ class Repository {
     } on ApiException {
       rethrow;
     } catch (error) {
-      throw ApiException(code: 'parse_error', message: 'Invalid budget payload: $error', kind: ApiErrorKind.parse);
+      throw ApiException(
+        code: 'parse_error',
+        message: 'Invalid budget payload: $error',
+        kind: ApiErrorKind.parse,
+      );
     }
   }
 
@@ -357,11 +434,19 @@ class Repository {
       final parsed = _parse(json, CatalogConfig.fromJson);
       final now = _clock();
       await _cache.write(CacheKeys.catalog, json, fetchedAt: now);
-      return RepositoryResult<CatalogConfig>(data: parsed, stale: false, fetchedAt: now);
+      return RepositoryResult<CatalogConfig>(
+        data: parsed,
+        stale: false,
+        fetchedAt: now,
+      );
     } on ApiException {
       rethrow;
     } catch (error) {
-      throw ApiException(code: 'parse_error', message: 'Invalid catalog payload: $error', kind: ApiErrorKind.parse);
+      throw ApiException(
+        code: 'parse_error',
+        message: 'Invalid catalog payload: $error',
+        kind: ApiErrorKind.parse,
+      );
     }
   }
 
@@ -372,11 +457,17 @@ class Repository {
     if (!config.isConfigured) {
       throw ApiException(
         code: 'not_configured',
-        message: config.isLocal ? '尚未连接本机服务，请在设置中自动发现本机服务' : '尚未配置云端服务地址与 Read Token',
+        message: config.isLocal
+            ? '尚未连接本机服务，请在设置中自动发现本机服务'
+            : '尚未配置云端服务地址与 Read Token',
         kind: ApiErrorKind.configuration,
       );
     }
-    final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: '/devices');
+    final json = await _client.getJson(
+      baseUrl: config.baseUrl,
+      token: config.readToken,
+      path: '/devices',
+    );
     _parse(json, DevicesResponse.fromJson);
   }
 
@@ -384,7 +475,11 @@ class Repository {
   /// loopback clients of the computer running `token-pulse local`.
   Future<LocalLanInfo> fetchLocalLanInfo() async {
     final config = await _requireConfig();
-    final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: '/local/pair');
+    final json = await _client.getJson(
+      baseUrl: config.baseUrl,
+      token: config.readToken,
+      path: '/local/pair',
+    );
     return LocalLanInfo.fromJson(json);
   }
 
@@ -408,7 +503,9 @@ class Repository {
     if (!config.isConfigured) {
       throw ApiException(
         code: 'not_configured',
-        message: config.isLocal ? '尚未连接本机服务，请在设置中自动发现本机服务' : '尚未配置云端服务地址与 Read Token',
+        message: config.isLocal
+            ? '尚未连接本机服务，请在设置中自动发现本机服务'
+            : '尚未配置云端服务地址与 Read Token',
         kind: ApiErrorKind.configuration,
       );
     }
@@ -423,7 +520,12 @@ class Repository {
   }) async {
     try {
       final config = await _requireConfig();
-      final json = await _client.getJson(baseUrl: config.baseUrl, token: config.readToken, path: path, query: query);
+      final json = await _client.getJson(
+        baseUrl: config.baseUrl,
+        token: config.readToken,
+        path: path,
+        query: query,
+      );
       final data = _parse(json, parser);
       final now = _clock();
       await _cache.write(cacheKey, json, fetchedAt: now);
@@ -432,20 +534,32 @@ class Repository {
       if (error.isFallbackEligible) {
         final cached = _cache.read<T>(cacheKey, parser);
         if (cached != null) {
-          return RepositoryResult<T>(data: cached.data, stale: true, fetchedAt: cached.fetchedAt, error: error);
+          return RepositoryResult<T>(
+            data: cached.data,
+            stale: true,
+            fetchedAt: cached.fetchedAt,
+            error: error,
+          );
         }
       }
       rethrow;
     }
   }
 
-  static T _parse<T>(Map<String, dynamic> json, T Function(Map<String, dynamic>) parser) {
+  static T _parse<T>(
+    Map<String, dynamic> json,
+    T Function(Map<String, dynamic>) parser,
+  ) {
     try {
       return parser(json);
     } on ApiException {
       rethrow;
     } catch (error) {
-      throw ApiException(code: 'parse_error', message: 'Invalid response payload: $error', kind: ApiErrorKind.parse);
+      throw ApiException(
+        code: 'parse_error',
+        message: 'Invalid response payload: $error',
+        kind: ApiErrorKind.parse,
+      );
     }
   }
 }

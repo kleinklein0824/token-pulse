@@ -195,8 +195,12 @@ class FakeRepository implements Repository {
   final List<String?> summaryFroms = <String?>[];
   final List<String?> summaryTos = <String?>[];
   final List<String> overviewRanges = <String>[];
+  final List<String?> overviewFroms = <String?>[];
+  final List<String?> overviewTos = <String?>[];
   final List<String> modelOverviewRanges = <String>[];
   final List<String?> modelOverviewHarnesses = <String?>[];
+  final List<String?> modelOverviewFroms = <String?>[];
+  final List<String?> modelOverviewTos = <String?>[];
   final List<String> vendorOverviewRanges = <String>[];
   final List<String?> vendorOverviewHarnesses = <String?>[];
   final List<String> modelVendorModels = <String>[];
@@ -282,9 +286,16 @@ class FakeRepository implements Repository {
   }
 
   @override
-  Future<RepositoryResult<HarnessOverviewResponse>> fetchHarnessOverview({String range = 'today', String? device}) async {
+  Future<RepositoryResult<HarnessOverviewResponse>> fetchHarnessOverview({
+    String range = 'today',
+    String? device,
+    String? from,
+    String? to,
+  }) async {
     calls.add('harnessOverview');
     overviewRanges.add(range);
+    overviewFroms.add(from);
+    overviewTos.add(to);
     final error = overviewError;
     if (error != null) throw error;
     return overview;
@@ -313,10 +324,14 @@ class FakeRepository implements Repository {
     String? model,
     String? vendor,
     String? device,
+    String? from,
+    String? to,
   }) async {
     calls.add('modelOverview');
     modelOverviewRanges.add(range);
     modelOverviewHarnesses.add(harness);
+    modelOverviewFroms.add(from);
+    modelOverviewTos.add(to);
     final error = modelOverviewError;
     if (error != null) throw error;
     return modelOverview;

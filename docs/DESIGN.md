@@ -1621,6 +1621,13 @@ Daemon 生命周期：`daemon run` 前台循环（`setTimeout` 链式调度，�
 
 - **SwiftUI WidgetKit 模板**（`ios/WidgetExtension/`）：Small（今日 Token + 费用）与 Medium（今日 Token/费用/缓存命中 + Top Harness + Top Model）；`TimelineProvider` 读 `UserDefaults(suiteName: appGroup)` 对应 key；`.widgetURL(URL(string: "tokenpulse://"))` 打开主应用。Xcode 配置：主 App 与 Widget Extension 的 Signing & Capabilities 均添加同一 App Group；Widget Bundle ID 为 `<主BundleId>.widget`；`Info.plist` 注册 Widget Extension。
 
+  > **实现现状**：SwiftUI 模板位于 `apps/ios_flutter/ios/TokenPulseWidget/TokenPulseWidget.swift`（Widget Extension target 需在 macOS 上按 `ios/WIDGET_SETUP.md` 添加），最低 iOS 16。支持四类 family：Small、Medium（主屏幕与 StandBy）、accessoryCircular、accessoryRectangular（锁屏与 StandBy）。深色采用 Obsidian Neon（背景 #050509 → #0C0812、关键指标 #FF2E93 / #FF6EB8、紫罗兰 #6C4BD8、1px 粉白紫渐变玻璃边框、标题行微弱脉冲装饰线），浅色采用 Porcelain Frost 且加深 accent 以保证 WCAG 对比度；accessory 关键数值使用 `.widgetAccentable()` 适配锁屏单色/着色渲染，StandBy 全彩沿用深色黑曜玻璃。accessoryCircular 以环形进度展示今日 Cache 命中率（`tp_today_cache_hit_rate` 缺失时仅在轨道内显示今日 Token 简写，不伪造进度）；accessoryRectangular 首行今日总 Token · 估算费用、次行 Top 1 模型（`tp_top_model` / `tp_top_model_tokens`）。扩展只读 App Group 快照，不发起网络请求、不读取任何密钥或设备标识；iOS 17+ 使用 `containerBackground(for: .widget)`，iOS 16 回退 `.background`。
+- **用量回执海报工作室**（`apps/ios_flutter/lib/features/usage_island/usage_island.dart`）：
+  - 面板支持 `UsageIslandTab`：日卡（今日）、周卡（近 7 天）、月卡（本月 1 日至今）；周卡与月报复用 `summaryRangeProvider('7d')` 及 `harnessOverviewForPeriodProvider` / `modelOverviewForPeriodProvider`（周期查询 `OverviewPeriodQuery`，月报为 `range:'custom', from: 本月 1 日, to: 今天`），不回退到全局筛选范围。
+  - 模板切换 `UsageIslandPosterTemplate.receipt | summary`：**默认干净回执版**保持既有日卡/月卡外观与「TOKEN PULSE」字标、右上角小尺寸 Logo（`assets/branding/logo-icon.png`，与 `docs/images/logo-icon.png` 同源）；**汇总海报版**整合大号 Logo、周期总 Token 与估算费用、迷你 `PulseTrace` 趋势、Top 3 Harness / Top 3 Model 占比 `ShareBar` 细条、Cache 命中率与 `Aggregates.cacheSavingsUsd` 省钱金额。全部颜色来自 `AppPalette` / 琉璃 Token 及白色透明度层级，无脱离主题的硬编码色。
+  - 导出：`RepaintBoundary` + `CardExporter.capturePng(pixelRatio: 3.0)` 生成透明圆角 PNG；快照模式（`_snapshotMode`）隐藏复制/下载/刷新/收起按钮与模板切换控件，仅保留品牌字标与内容；回执文件名 `tokenpulse-{day|month}-YYYYMMDD-HHmmss.png`，汇总海报文件名 `tokenpulse-poster-{week|month}-YYYYMMDD-HHmmss.png`。复制 / 下载提示文案保持兼容；导出内容仅含用量数字与模型/Harness 展示名，不包含设备名、域名、Token 或任何凭据。
+  - 测试：`test/widget/usage_island_poster_test.dart`（默认回执不新增汇总请求、切换后周期 provider 参数、四类模板切换、窄屏 + 1.3 倍字体无溢出）、`test/widget/usage_island_export_test.dart`（快照隐藏交互控件、海报文件名与导出提示、真实 3× PNG 渲染）。
+
 ---
 
 ## 14. 分阶段路线图、Phase 0 停顿点与 CI

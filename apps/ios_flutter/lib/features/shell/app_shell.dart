@@ -123,12 +123,17 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _onTabChanged(UsageIslandTab tab) {
     if (_tab == tab) return;
     setState(() => _tab = tab);
-    unawaited(ref.read(feedbackControllerProvider).play(FeedbackEvent.tabSwitch));
+    unawaited(
+      ref.read(feedbackControllerProvider).play(FeedbackEvent.tabSwitch),
+    );
   }
 
   void _refreshUsage() {
     ref.invalidate(todaySummaryProvider);
     ref.invalidate(monthSummaryProvider);
+    ref.invalidate(summaryRangeProvider('7d'));
+    ref.invalidate(harnessOverviewForPeriodProvider);
+    ref.invalidate(modelOverviewForPeriodProvider);
   }
 
   void _onTap(int index) {
@@ -153,9 +158,22 @@ class _AppShellState extends ConsumerState<AppShell> {
         AsyncValue<RepositoryResult<SummaryResponse>>.loading();
     final daySummary = showIsland ? ref.watch(todaySummaryProvider) : noData;
     final monthSummary = showIsland ? ref.watch(monthSummaryProvider) : noData;
+    // The weekly summary is fetched lazily: only when the weekly card is
+    // actually shown (summary poster template or the compact pill after
+    // closing it on the week tab). The default day/month view issues no
+    // extra request.
+    final weekSummary = showIsland && _tab == UsageIslandTab.week
+        ? ref.watch(summaryRangeProvider('7d'))
+        : noData;
     final now = ref.watch(nowProvider)();
     final monthStart = DateTime(now.year, now.month, 1);
     final monthRangeLabel = '${formatDate(monthStart)} 至 ${formatDate(now)}';
+    final weekStart = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(const Duration(days: 6));
+    final weekRangeLabel = '${formatDate(weekStart)} 至 ${formatDate(now)}';
     final todayLabel = formatDate(now);
     final expanded = ref.watch(usageIslandOpenProvider);
     final overlayOpen = showIsland && expanded;
@@ -191,6 +209,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                             key: const ValueKey<String>('usage-island'),
                             daySummary: daySummary,
                             monthSummary: monthSummary,
+                            weekSummary: weekSummary,
                             tab: _tab,
                             onOpen: () => _onExpandedChanged(true),
                             onInteraction: _onIslandInteraction,
@@ -292,8 +311,10 @@ class _AppShellState extends ConsumerState<AppShell> {
               key: const ValueKey<String>('usage-island-overlay-host'),
               daySummary: daySummary,
               monthSummary: monthSummary,
+              weekSummary: weekSummary,
               tab: _tab,
               monthRangeLabel: monthRangeLabel,
+              weekRangeLabel: weekRangeLabel,
               todayLabel: todayLabel,
               onTabChanged: _onTabChanged,
               onClose: () => _onExpandedChanged(false),

@@ -3,7 +3,7 @@
 TokenPulse 的桌面小组件由两部分组成：
 
 1. **Flutter 端桥接**（`lib/services/widget_bridge.dart` + `home_widget`）：每次 Overview 刷新成功且数据不是离线缓存时，把今日 Token、估算成本、Cache 命中率、Top Harness、Top Model 与更新时间写入 App Group 的 `UserDefaults`，然后调用 `HomeWidget.updateWidget` 让系统刷新时间线。
-2. **SwiftUI Widget Extension 模板**（`ios/TokenPulseWidget/TokenPulseWidget.swift`）：只读 App Group 快照，**不发任何网络请求**，提供 Small 与 Medium 两种尺寸，包含 `WidgetBundle`（唯一 `@main`）、`TimelineProvider` 与 `EntryView`。
+2. **SwiftUI Widget Extension 模板**（`ios/TokenPulseWidget/TokenPulseWidget.swift`）：只读 App Group 快照，**不发任何网络请求**，提供 Small、Medium（主屏幕与 StandBy）以及 accessoryCircular、accessoryRectangular（锁屏与 StandBy）四种尺寸，包含 `WidgetBundle`（唯一 `@main`）、`TimelineProvider` 与 `EntryView`。
 
 > 本仓库在 Windows 上生成 Flutter iOS 模板，无法运行 Xcode 编译 Swift；`ios/TokenPulseWidget/` 下的 Swift / plist / entitlements 是可直接加入 Xcode 工程的模板源码，首次在 macOS 上按下面步骤添加 Widget Extension target 后即可真机运行。
 
@@ -29,7 +29,7 @@ TokenPulse 的桌面小组件由两部分组成：
 - `ios/Runner/Info.plist`：新增 `NSAppTransportSecurity → NSAllowsLocalNetworking = YES` 与 `NSLocalNetworkUsageDescription`，用于开发阶段访问 `http://127.0.0.1:8787` 或局域网内的 TokenPulse 服务端（生产环境请使用 HTTPS）。
 - `ios/Runner/Runner.entitlements`：已声明 App Group `group.com.example.tokenpulse`。
 - `ios/TokenPulseWidget/`：Widget Extension 模板目录
-  - `TokenPulseWidget.swift`：完整 SwiftUI 源码（Small & Medium，单一 `@main` 入口 `TokenPulseWidgetBundle`）
+  - `TokenPulseWidget.swift`：完整 SwiftUI 源码（Small、Medium、accessoryCircular、accessoryRectangular，单一 `@main` 入口 `TokenPulseWidgetBundle`；深色 Obsidian Neon、浅色 Porcelain Frost）
   - `TokenPulseWidget.entitlements`：App Group 声明
   - `Info.plist`：`NSExtensionPointIdentifier = com.apple.widgetkit-extension`
 - `ios/WidgetConfig.xcconfig`：标识符参考值（默认未接入构建，供自行接入 xcconfig 时使用）。
@@ -56,7 +56,9 @@ TokenPulse 的桌面小组件由两部分组成：
    - 选择 **TokenPulseWidget** target → + Capability → **App Groups** → 勾选同一个 `group.com.example.tokenpulse`；*Code Signing Entitlements* 指向 `TokenPulseWidget/TokenPulseWidget.entitlements`。
    - 两个 target 的 App Group 必须**完全一致**（含大小写）。
 6. 签名：两个 target 的 Signing & Capabilities 选择同一个 Team，开启 *Automatically manage signing*。
-7. 运行 Runner scheme 到真机（`flutter run -d <device>` 或在 Xcode 选择真机 + Run），成功刷新一次 Overview 后，长按主屏幕 → 左上角「+」→ 搜索 **TokenPulse** → 添加 Small 或 Medium 小组件。
+7. 运行 Runner scheme 到真机（`flutter run -d <device>` 或在 Xcode 选择真机 + Run），成功刷新一次 Overview 后：
+   - 主屏幕 / StandBy：长按主屏幕 → 左上角「+」→ 搜索 **TokenPulse** → 添加 Small 或 Medium 小组件。
+   - 锁屏 / StandBy：长按锁屏 → 自定 → 锁定屏幕 → 添加小组件 → 搜索 **TokenPulse**，选择圆形（accessoryCircular）或矩形（accessoryRectangular）。
 
 ## 4. Entitlements 示例
 
@@ -106,7 +108,15 @@ await HomeWidget.updateWidget(name: 'TokenPulseWidget', iOSName: 'TokenPulseWidg
 - 小组件不能主动请求网络；它只读取最近一次 App 写入的快照，`getTimeline` 返回单个 entry 并设置 15 分钟后的 fallback 刷新（系统会根据预算调度）。
 - App 每次刷新成功并调用 `updateWidget` 时，系统会立即重载时间线。
 - Widget 在 iOS 16 上使用 `.background`，iOS 17+ 使用 `.containerBackground(for: .widget)` 与 `.contentMarginsDisabled()`；Small / Medium 两种 family 均已在 `supportedFamilies` 声明。
-- 模板内置 `#Preview`（Small / Medium），可在 Xcode Canvas 直接预览。
+- 支持的全部 family：`.systemSmall`、`.systemMedium`、`.accessoryCircular`、`.accessoryRectangular`。
+  - **Small**：今日 Token（大号等宽数字）、估算费用，右上角「更新于 HH:mm」。
+  - **Medium**：左侧今日 Token / 估算费用 / Cache 命中率，右侧玻璃卡片展示 Top Harness 与 Top Model。
+  - **accessoryCircular**：环形进度显示今日 Cache 命中率，圆心为百分比；当日命中率缺失时不伪造进度，仅在环形轨道内显示今日 Token 简写（如 `128K`）。
+  - **accessoryRectangular**：首行「今日总 Token · 估算费用」，次行 Top 1 模型（含其 Token 数）；未同步时提示打开 App 刷新。
+- 视觉：深色采用 **Obsidian Neon**（`#050509 → #0C0812` 深黑曜渐变、荧光粉 `#FF2E93` / `#FF6EB8` 关键指标、紫罗兰 `#6C4BD8` 微光、1px 粉白紫渐变玻璃边框、标题行微弱脉冲装饰线）；浅色采用 **Porcelain Frost** 对应配色并加深关键指标色以保证 WCAG 对比度。
+- 锁屏 / StandBy：accessory 组件关键数值标记 `.widgetAccentable()`，在锁屏单色 / 着色渲染模式下跟随系统调色板保持清晰；StandBy 全彩渲染沿用深色黑曜玻璃背景与粉色指标。iOS 16 的 accessory 组件背景由系统材质接管，iOS 17+ 使用 `containerBackground`。
+- 隐私：Widget 只读 App Group 中的用量快照键，不包含设备名、API 地址、API Key、Prompt 或本地路径，也不发起网络请求。
+- 模板内置 `#Preview`（Small / Medium / Lock Screen Circular / Lock Screen Rectangular），可在 Xcode Canvas 直接预览。
 
 ## 7. 真机签名注意事项
 
@@ -125,3 +135,4 @@ await HomeWidget.updateWidget(name: 'TokenPulseWidget', iOSName: 'TokenPulseWidg
 | 编译报 `containerBackground` / `contentMarginsDisabled` 不可用 | 检查 Widget target 的 Deployment Target 是否为 16.0 且 Xcode 15+（代码已用 `#available(iOS 17.0, *)` 分支，iOS 16 走 `.background`）。 |
 | 添加小组件时找不到 TokenPulse | 先真机运行一次主 App；确认 Widget Extension 已嵌入 Runner（Xcode 新建 target 时自动添加 Embed Foundation Extensions 构建阶段）。 |
 | 数据不更新 | Widget 刷新受系统预算限制；在 App 中下拉刷新 Overview 会触发 `updateWidget` 立即重载。 |
+| 锁屏组件显示「— / 未同步」或命中率显示「—」 | 先确认主屏幕小组件能显示数据（同一份 App Group 快照）；锁屏 accessory 由系统决定材质与着色，拒绝在深/浅色或 StandBy 中消失时，请在真机切换「显示为全彩 / 单色」核对是否为系统渲染所致。 |

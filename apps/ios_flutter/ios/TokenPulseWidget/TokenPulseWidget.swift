@@ -8,6 +8,14 @@
 // Group on both targets. There must be exactly one @main entry point in the
 // extension target — it lives at the bottom of this file (TokenPulseWidgetBundle).
 //
+// Families: systemSmall / systemMedium (Home Screen + StandBy) and
+// accessoryCircular / accessoryRectangular (Lock Screen + StandBy).
+//
+// Visual system: Obsidian Neon in dark mode (#050509 → #0C0812 backdrop, pink
+// #FF2E93 / #FF6EB8 metrics, violet #6C4BD8 whisper, 1px glass border and a
+// faint pulse line), with a readable Porcelain Frost counterpart in light mode.
+// No network work, API keys or device identifiers are read in the extension.
+//
 // Data contract (all keys snake_case, written by lib/services/widget_bridge.dart
 // through home_widget's saveWidgetData into UserDefaults(suiteName: appGroupId)):
 //   tp_today_tokens            Int     today's total tokens
@@ -161,34 +169,46 @@ private extension Color {
 }
 
 private struct WidgetTheme {
+    let isDark: Bool
     let background: [Color]
     let ink: Color
     let secondary: Color
     let accent: Color
     let accentBright: Color
+    let violet: Color
     let coral: Color
     let card: Color
+    let border: Color
 
     static func of(_ scheme: ColorScheme) -> WidgetTheme {
         if scheme == .dark {
+            // Obsidian Neon: #050509 → #0C0812, pink #FF2E93 / #FF6EB8, violet #6C4BD8.
             return WidgetTheme(
-                background: [Color(hex: 0x071016), Color(hex: 0x0A1A20), Color(hex: 0x081218)],
-                ink: Color(hex: 0xEAF6F8),
-                secondary: Color(hex: 0xA8BEC6),
-                accent: Color(hex: 0x3FE0D0),
-                accentBright: Color(hex: 0x56E8D6),
-                coral: Color(hex: 0xFF7A63),
-                card: Color.white.opacity(0.08)
+                isDark: true,
+                background: [Color(hex: 0x050509), Color(hex: 0x0C0812), Color(hex: 0x050408)],
+                ink: Color(hex: 0xF8F1F5),
+                secondary: Color(hex: 0xB9ACB5),
+                accent: Color(hex: 0xFF2E93),
+                accentBright: Color(hex: 0xFF6EB8),
+                violet: Color(hex: 0x6C4BD8),
+                coral: Color(hex: 0xFF7A59),
+                card: Color.white.opacity(0.06),
+                border: Color.white.opacity(0.14)
             )
         }
+        // Porcelain Frost light counterpart: same structure, darker accents so
+        // small figures keep WCAG contrast on the light glass background.
         return WidgetTheme(
+            isDark: false,
             background: [Color(hex: 0xEEF3F7), Color(hex: 0xE4EEF4), Color(hex: 0xF4F7F2)],
             ink: Color(hex: 0x0C1B26),
             secondary: Color(hex: 0x4A5D6B),
-            accent: Color(hex: 0x0A7F8C),
-            accentBright: Color(hex: 0x12B5C4),
-            coral: Color(hex: 0xE8492F),
-            card: Color.white.opacity(0.55)
+            accent: Color(hex: 0x086370),
+            accentBright: Color(hex: 0x0A7584),
+            violet: Color(hex: 0x5B3FC4),
+            coral: Color(hex: 0xC23A22),
+            card: Color.white.opacity(0.55),
+            border: Color(hex: 0x0C1B26).opacity(0.12)
         )
     }
 }
@@ -230,6 +250,94 @@ private enum WidgetFormat {
     }
 }
 
+// MARK: - Decoration
+
+/// Faint heartbeat line used in widget headers and as a whisper of the
+/// Obsidian Neon "pulse" identity. Pure vector, no assets required.
+private struct PulseDecorShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let w = rect.width
+        let h = rect.height
+        let mid = rect.midY
+        path.move(to: CGPoint(x: rect.minX, y: mid))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.32, y: mid))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.42, y: rect.minY + h * 0.08))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.52, y: rect.maxY - h * 0.08))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.62, y: rect.minY + h * 0.28))
+        path.addLine(to: CGPoint(x: rect.minX + w * 0.70, y: mid))
+        path.addLine(to: CGPoint(x: rect.maxX, y: mid))
+        return path
+    }
+}
+
+private struct BrandPulseLine: View {
+    let theme: WidgetTheme
+
+    var body: some View {
+        PulseDecorShape()
+            .stroke(
+                LinearGradient(
+                    colors: [
+                        theme.accent.opacity(0.0),
+                        theme.accent,
+                        theme.accentBright,
+                        theme.violet,
+                        theme.accent.opacity(0.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ),
+                style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+            )
+            .opacity(theme.isDark ? 0.9 : 0.75)
+    }
+}
+
+private struct WidgetBackdrop: View {
+    let theme: WidgetTheme
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: theme.background, startPoint: .topLeading, endPoint: .bottomTrailing)
+            Circle()
+                .fill(theme.accent.opacity(theme.isDark ? 0.16 : 0.08))
+                .frame(width: 190, height: 190)
+                .blur(radius: 62)
+                .offset(x: 96, y: -84)
+            Circle()
+                .fill(theme.violet.opacity(theme.isDark ? 0.26 : 0.10))
+                .frame(width: 170, height: 170)
+                .blur(radius: 70)
+                .offset(x: -96, y: 84)
+        }
+        .clipped()
+    }
+}
+
+/// 1px glass rim for Home Screen / StandBy widgets. Faintly pink at the top
+/// leading edge, white in the middle and violet at the bottom trailing edge.
+private struct WidgetGlassBorder: View {
+    let theme: WidgetTheme
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(
+                LinearGradient(
+                    colors: [
+                        theme.accent.opacity(theme.isDark ? 0.55 : 0.35),
+                        Color.white.opacity(theme.isDark ? 0.20 : 0.55),
+                        theme.violet.opacity(theme.isDark ? 0.55 : 0.30)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 1
+            )
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Views
 
 struct TokenPulseEntryView: View {
@@ -237,23 +345,38 @@ struct TokenPulseEntryView: View {
     @Environment(\.colorScheme) private var colorScheme
     let entry: TokenPulseEntry
 
+    private var isHomeWidget: Bool {
+        family == .systemSmall || family == .systemMedium
+    }
+
     var body: some View {
         let theme = WidgetTheme.of(colorScheme)
         Group {
-            if entry.snapshot.hasData {
-                switch family {
-                case .systemMedium:
+            switch family {
+            case .accessoryCircular:
+                AccessoryCircularWidgetView(snapshot: entry.snapshot, theme: theme)
+            case .accessoryRectangular:
+                AccessoryRectangularWidgetView(snapshot: entry.snapshot, theme: theme)
+            case .systemMedium:
+                if entry.snapshot.hasData {
                     MediumWidgetView(snapshot: entry.snapshot, theme: theme)
-                default:
-                    SmallWidgetView(snapshot: entry.snapshot, theme: theme)
+                } else {
+                    UnsyncedWidgetView(theme: theme)
                 }
-            } else {
-                UnsyncedWidgetView(theme: theme)
+            default:
+                if entry.snapshot.hasData {
+                    SmallWidgetView(snapshot: entry.snapshot, theme: theme)
+                } else {
+                    UnsyncedWidgetView(theme: theme)
+                }
             }
         }
-        .widgetBackground(
-            LinearGradient(colors: theme.background, startPoint: .topLeading, endPoint: .bottomTrailing)
-        )
+        .widgetBackground(WidgetBackdrop(theme: theme))
+        .overlay {
+            if isHomeWidget {
+                WidgetGlassBorder(theme: theme)
+            }
+        }
     }
 }
 
@@ -266,13 +389,18 @@ private struct WidgetHeader: View {
             Circle()
                 .fill(theme.accent)
                 .frame(width: 6, height: 6)
+                .shadow(color: theme.accent.opacity(theme.isDark ? 0.75 : 0), radius: 4)
             Text("TokenPulse")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(theme.secondary)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(1)
+            BrandPulseLine(theme: theme)
+                .frame(width: 26, height: 9)
             Spacer(minLength: 0)
             Text(caption)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(theme.secondary)
+                .lineLimit(1)
         }
     }
 }
@@ -297,7 +425,7 @@ private struct SmallWidgetView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(WidgetFormat.usd(snapshot.todayCostUsd))
                     .font(.system(size: 15, weight: .bold).monospacedDigit())
-                    .foregroundStyle(theme.accent)
+                    .foregroundStyle(theme.accentBright)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
@@ -328,15 +456,20 @@ private struct MediumWidgetView: View {
                     .minimumScaleFactor(0.55)
                 Text("tokens · \(WidgetFormat.usd(snapshot.todayCostUsd))")
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(theme.accent)
+                    .foregroundStyle(theme.accentBright)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 2)
-                Text("Cache 命中 \(WidgetFormat.percent(snapshot.todayCacheHitRate))")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(theme.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text("Cache 命中")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.secondary)
+                    Text(WidgetFormat.percent(snapshot.todayCacheHitRate))
+                        .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                        .foregroundStyle(theme.accentBright)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
@@ -351,7 +484,7 @@ private struct MediumWidgetView: View {
                     title: "Top Model",
                     name: snapshot.topModelName ?? "—",
                     tokens: snapshot.topModelTokens,
-                    tint: theme.coral,
+                    tint: theme.violet,
                     theme: theme
                 )
                 Spacer(minLength: 0)
@@ -364,6 +497,10 @@ private struct MediumWidgetView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
             .background(theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(theme.border, lineWidth: 1)
+            )
         }
         .padding(16)
     }
@@ -381,6 +518,7 @@ private struct TopRow: View {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(tint)
                 .frame(width: 3, height: 24)
+                .shadow(color: tint.opacity(theme.isDark ? 0.6 : 0), radius: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 9.5, weight: .semibold))
@@ -422,6 +560,148 @@ private struct UnsyncedWidgetView: View {
     }
 }
 
+// MARK: - Lock Screen / StandBy accessories
+
+/// accessoryCircular: a ring for today's Cache hit rate (or, when the rate is
+/// unknown, today's compact token total inside a plain track — no fabricated
+/// progress). Tapping opens the app via the system widget tap behaviour.
+private struct AccessoryCircularWidgetView: View {
+    let snapshot: TokenPulseSnapshot
+    let theme: WidgetTheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            let hasCacheHit = snapshot.todayCacheHitRate != nil
+            let hit = min(max(snapshot.todayCacheHitRate ?? 0, 0), 1)
+
+            ZStack {
+                Circle()
+                    .stroke(theme.border, lineWidth: 4.5)
+                if snapshot.hasData && hasCacheHit {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(hit))
+                        .stroke(
+                            AngularGradient(
+                                colors: [theme.accent, theme.accentBright, theme.violet],
+                                center: .center,
+                                startAngle: .degrees(0),
+                                endAngle: .degrees(360)
+                            ),
+                            style: StrokeStyle(lineWidth: 4.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .widgetAccentable()
+                }
+                VStack(spacing: 0) {
+                    if snapshot.hasData {
+                        if hasCacheHit {
+                            Text(WidgetFormat.percent(snapshot.todayCacheHitRate))
+                                .font(.system(size: side * 0.24, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .widgetAccentable()
+                            Text("命中")
+                                .font(.system(size: side * 0.12, weight: .semibold))
+                                .foregroundStyle(theme.secondary)
+                        } else {
+                            Text(WidgetFormat.compact(snapshot.todayTokens))
+                                .font(.system(size: side * 0.22, weight: .heavy).monospacedDigit())
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
+                                .widgetAccentable()
+                            Text("tokens")
+                                .font(.system(size: side * 0.12, weight: .semibold))
+                                .foregroundStyle(theme.secondary)
+                        }
+                    } else {
+                        Text("—")
+                            .font(.system(size: side * 0.30, weight: .heavy))
+                            .foregroundStyle(theme.ink)
+                            .widgetAccentable()
+                        Text("未同步")
+                            .font(.system(size: side * 0.12, weight: .semibold))
+                            .foregroundStyle(theme.secondary)
+                    }
+                }
+                .padding(side * 0.17)
+            }
+            .frame(width: side, height: side)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// accessoryRectangular: line 1 = today's total tokens and estimated cost,
+/// line 2 = Top 1 model (with its token count when available).
+private struct AccessoryRectangularWidgetView: View {
+    let snapshot: TokenPulseSnapshot
+    let theme: WidgetTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(theme.accent)
+                    .frame(width: 5, height: 5)
+                Text("TOKEN PULSE · 今日")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(theme.secondary)
+                    .lineLimit(1)
+            }
+            if snapshot.hasData {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(WidgetFormat.compact(snapshot.todayTokens))
+                        .font(.system(size: 16, weight: .heavy).monospacedDigit())
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .widgetAccentable()
+                    Text("tokens · \(WidgetFormat.usd(snapshot.todayCostUsd))")
+                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(theme.accentBright)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .widgetAccentable()
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Top 1")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(theme.accentBright)
+                        .lineLimit(1)
+                        .widgetAccentable()
+                    Text(snapshot.topModelName ?? "暂无模型数据")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                    if let tokens = snapshot.topModelTokens {
+                        Text(WidgetFormat.compact(tokens))
+                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(theme.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            } else {
+                Text("尚未同步")
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .widgetAccentable()
+                Text("打开 TokenPulse 刷新概览")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(theme.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
+    }
+}
+
 // MARK: - Widget configuration
 
 struct TokenPulseWidget: Widget {
@@ -430,8 +710,13 @@ struct TokenPulseWidget: Widget {
             TokenPulseEntryView(entry: entry)
         }
         .configurationDisplayName("TokenPulse 今日用量")
-        .description("今日 Token 消耗、估算成本与 Top Harness / 模型。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .description("今日 Token 消耗、估算成本、Cache 命中率与 Top 模型；支持主屏幕、锁屏与 StandBy。")
+        .supportedFamilies([
+            .systemSmall,
+            .systemMedium,
+            .accessoryCircular,
+            .accessoryRectangular
+        ])
     }
 
     var body: some WidgetConfiguration {
@@ -467,5 +752,13 @@ private extension View {
 }
 
 #Preview("Medium", as: .systemMedium) {
+    TokenPulseEntryView(entry: TokenPulseEntry(date: Date(), snapshot: .placeholder))
+}
+
+#Preview("Lock Screen Circular", as: .accessoryCircular) {
+    TokenPulseEntryView(entry: TokenPulseEntry(date: Date(), snapshot: .placeholder))
+}
+
+#Preview("Lock Screen Rectangular", as: .accessoryRectangular) {
     TokenPulseEntryView(entry: TokenPulseEntry(date: Date(), snapshot: .placeholder))
 }

@@ -22,6 +22,7 @@ class _FakeCardExporter extends CardExporter {
   GlobalKey? lastKey;
   Uint8List? lastBytes;
   String? lastFileName;
+  void Function()? onCapture;
 
   @override
   Future<Uint8List> capturePng(
@@ -30,6 +31,7 @@ class _FakeCardExporter extends CardExporter {
   }) async {
     captureCalls++;
     lastKey = boundaryKey;
+    onCapture?.call();
     if (failCapture) throw StateError('capture failed');
     lastBytes = Uint8List.fromList(<int>[137, 80, 78, 71, 13, 10, 26, 10]);
     return lastBytes!;
@@ -195,6 +197,97 @@ void main() {
     await tester.pump(const Duration(milliseconds: 2700));
   });
 
+  testWidgets(
+    'summary poster exports a clean weekly PNG with poster filename',
+    (WidgetTester tester) async {
+      final _FakeCardExporter exporter = _FakeCardExporter();
+      await pumpWithExporter(tester, exporter);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-compact')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-template-summary')),
+      );
+      await tester.pumpAndSettle();
+      var sawHiddenControls = false;
+      exporter.onCapture = () {
+        sawHiddenControls =
+            find
+                .byKey(const ValueKey<String>('usage-island-template-summary'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-template-receipt'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-copy'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-download'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-refresh'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-collapse'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-tab-week'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-tab-month'))
+                .evaluate()
+                .isEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-logo'))
+                .evaluate()
+                .isNotEmpty &&
+            find
+                .byKey(const ValueKey<String>('usage-island-poster-trend'))
+                .evaluate()
+                .isNotEmpty;
+      };
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-download')),
+      );
+      await tester.pumpAndSettle();
+      expect(sawHiddenControls, isTrue);
+      expect(exporter.downloadCalls, 1);
+      expect(exporter.lastFileName, startsWith('tokenpulse-poster-week-'));
+      expect(exporter.lastFileName, endsWith('.png'));
+      expect(find.textContaining('已保存卡片图片：'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 2700));
+      // After the snapshot the interactive controls come back.
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-template-summary')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('usage-island-copy')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-tab-month')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('usage-island-download')),
+      );
+      await tester.pumpAndSettle();
+      expect(exporter.downloadCalls, 2);
+      expect(exporter.lastFileName, startsWith('tokenpulse-poster-month-'));
+      await tester.pump(const Duration(milliseconds: 2700));
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('CardExporter renders a real PNG from a repaint boundary', (
     WidgetTester tester,
   ) async {
