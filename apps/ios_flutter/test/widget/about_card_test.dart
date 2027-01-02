@@ -84,7 +84,7 @@ void main() {
       expect(find.text('关于 TokenPulse'), findsOneWidget);
       final Finder versionFinder = find.byKey(versionKey);
       expect(versionFinder, findsOneWidget);
-      expect(textOf(tester, versionFinder), '当前版本 v0.3.4');
+      expect(textOf(tester, versionFinder), '当前版本 v${AppConstants.appVersion}');
 
       final Image logo = tester.widget<Image>(find.byKey(const ValueKey<String>('settings-about-logo')));
       expect(logo.width, 44);
@@ -109,7 +109,7 @@ void main() {
 
   testWidgets('tapping check update shows the update badge and release button', (tester) async {
     for (final ThemeMode mode in themes) {
-      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('0.3.5'));
+      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('99.0.0'));
       await _pumpAbout(tester, checker: checker, themeMode: mode);
 
       await tester.tap(find.byKey(checkKey));
@@ -118,7 +118,7 @@ void main() {
       expect(checker.calls, 1);
       final Finder badge = find.byKey(badgeKey);
       expect(badge, findsOneWidget);
-      expect(find.descendant(of: badge, matching: find.text('发现新版本 v0.3.5')), findsOneWidget);
+      expect(find.descendant(of: badge, matching: find.text('发现新版本 v99.0.0')), findsOneWidget);
 
       final Finder openFinder = find.byKey(openKey);
       expect(openFinder, findsOneWidget);
@@ -132,7 +132,7 @@ void main() {
   });
 
   testWidgets('checking disables the button and shows a small progress indicator', (tester) async {
-    final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('0.3.5'))..gate = Completer<void>();
+    final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('99.0.0'))..gate = Completer<void>();
     await _pumpAbout(tester, checker: checker, themeMode: ThemeMode.light);
 
     await tester.tap(find.byKey(checkKey));
@@ -162,7 +162,7 @@ void main() {
 
   testWidgets('tapping open release passes the release URL to the opener', (tester) async {
     for (final ThemeMode mode in themes) {
-      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('0.3.5'));
+      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('99.0.0'));
       final List<Uri> opened = <Uri>[];
       await _pumpAbout(
         tester,
@@ -180,7 +180,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(opened, <Uri>[
-        Uri.parse('https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.5'),
+        Uri.parse('https://github.com/kleinklein0824/token-pulse/releases/tag/v99.0.0'),
       ]);
       expect(find.text('无法打开浏览器，请手动访问 GitHub Releases'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -195,7 +195,7 @@ void main() {
       (Uri uri) async => throw Exception('no browser plugin'),
     ];
     for (final Future<bool> Function(Uri) opener in failingOpeners) {
-      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('0.3.5'));
+      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('99.0.0'));
       await _pumpAbout(tester, checker: checker, themeMode: ThemeMode.dark, opener: opener);
 
       await tester.tap(find.byKey(checkKey));
@@ -216,7 +216,7 @@ void main() {
 
   testWidgets('up to date shows a quiet success row', (tester) async {
     for (final ThemeMode mode in themes) {
-      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release('0.3.4'));
+      final _FakeUpdateChecker checker = _FakeUpdateChecker(_release(AppConstants.appVersion));
       await _pumpAbout(tester, checker: checker, themeMode: mode);
 
       await tester.tap(find.byKey(checkKey));
@@ -256,7 +256,7 @@ void main() {
   });
 
   testWidgets('cached newer release shows the badge immediately without network', (tester) async {
-    final AppRelease cached = _release('0.3.5');
+    final AppRelease cached = _release('99.0.0');
     final SharedPreferences prefs = await mockPrefs(<String, Object>{
       AppConstants.updateLastCheckKey: DateTime(2026, 4, 30, 12).millisecondsSinceEpoch,
       AppConstants.updateLatestReleaseKey: jsonEncode(cached.toJson()),
@@ -267,7 +267,7 @@ void main() {
 
       expect(checker.calls, 0, reason: '仅渲染卡片不会触发网络检查');
       expect(find.byKey(badgeKey), findsOneWidget);
-      expect(find.text('发现新版本 v0.3.5'), findsOneWidget);
+      expect(find.text('发现新版本 v99.0.0'), findsOneWidget);
       expect(find.byKey(openKey), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -277,7 +277,7 @@ void main() {
 
   testWidgets('cached release not newer than the app keeps the card idle', (tester) async {
     final SharedPreferences prefs = await mockPrefs(<String, Object>{
-      AppConstants.updateLatestReleaseKey: jsonEncode(_release('0.3.3').toJson()),
+      AppConstants.updateLatestReleaseKey: jsonEncode(_release('0.0.1').toJson()),
     });
     final _FakeUpdateChecker checker = _FakeUpdateChecker();
     await _pumpAbout(tester, checker: checker, themeMode: ThemeMode.dark, prefs: prefs);

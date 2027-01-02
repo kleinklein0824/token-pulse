@@ -64,7 +64,6 @@ void main() {
     final UpdateCheckState state = container.read(updateCheckControllerProvider);
     expect(state.status, UpdateCheckStatus.idle);
     expect(state.currentVersion, AppConstants.appVersion);
-    expect(state.currentVersion, '0.3.4');
     expect(state.latest, isNull);
     expect(state.lastCheckedAt, isNull);
     expect(state.error, isNull);
@@ -72,7 +71,7 @@ void main() {
   });
 
   test('缓存 release 版本更高时冷启动即 updateAvailable', () async {
-    final AppRelease cached = _release('0.3.5');
+    final AppRelease cached = _release('99.0.0');
     final DateTime last = DateTime(2026, 4, 30, 12);
     final SharedPreferences prefs = await mockPrefs(<String, Object>{
       AppConstants.updateLastCheckKey: last.millisecondsSinceEpoch,
@@ -91,7 +90,7 @@ void main() {
 
   test('缓存 release 不高于当前版本或缓存损坏时为 idle', () async {
     final SharedPreferences same = await mockPrefs(<String, Object>{
-      AppConstants.updateLatestReleaseKey: jsonEncode(_release('0.3.4').toJson()),
+      AppConstants.updateLatestReleaseKey: jsonEncode(_release(AppConstants.appVersion).toJson()),
     });
     expect(
       _container(prefs: same, checker: _FakeUpdateChecker(), clock: () => DateTime(2026, 5, 1))
@@ -101,7 +100,7 @@ void main() {
     );
 
     final SharedPreferences older = await mockPrefs(<String, Object>{
-      AppConstants.updateLatestReleaseKey: jsonEncode(_release('0.3.3').toJson()),
+      AppConstants.updateLatestReleaseKey: jsonEncode(_release('0.0.1').toJson()),
     });
     expect(
       _container(prefs: older, checker: _FakeUpdateChecker(), clock: () => DateTime(2026, 5, 1))
@@ -124,7 +123,7 @@ void main() {
 
   test('自动检查发现新版本：updateAvailable，缓存与时间戳写回 prefs', () async {
     final SharedPreferences prefs = await mockPrefs();
-    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('0.3.5');
+    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('99.0.0');
     final DateTime fixedNow = DateTime(2026, 5, 1, 9);
     final ProviderContainer container = _container(prefs: prefs, checker: checker, clock: () => fixedNow);
     final UpdateCheckController controller = container.read(updateCheckControllerProvider.notifier);
@@ -134,19 +133,19 @@ void main() {
     final UpdateCheckState state = container.read(updateCheckControllerProvider);
     expect(checker.calls, 1);
     expect(state.status, UpdateCheckStatus.updateAvailable);
-    expect(state.latest?.version, '0.3.5');
+    expect(state.latest?.version, '99.0.0');
     expect(state.error, isNull);
     expect(state.lastCheckedAt, fixedNow);
     expect(prefs.getInt(AppConstants.updateLastCheckKey), fixedNow.millisecondsSinceEpoch);
     final String? cachedRaw = prefs.getString(AppConstants.updateLatestReleaseKey);
     expect(cachedRaw, isNotNull);
     final AppRelease? cached = AppRelease.fromJson(jsonDecode(cachedRaw!));
-    expect(cached?.version, '0.3.5');
-    expect(cached?.htmlUrl, 'https://github.com/kleinklein0824/token-pulse/releases/tag/v0.3.5');
+    expect(cached?.version, '99.0.0');
+    expect(cached?.htmlUrl, 'https://github.com/kleinklein0824/token-pulse/releases/tag/v99.0.0');
   });
 
   test('自动检查已是最新：同版本或更低版本得到 upToDate', () async {
-    for (final String version in <String>['0.3.4', '0.3.3']) {
+    for (final String version in <String>[AppConstants.appVersion, '0.0.1']) {
       final SharedPreferences prefs = await mockPrefs();
       final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release(version);
       final DateTime fixedNow = DateTime(2026, 5, 1, 9);
@@ -208,7 +207,7 @@ void main() {
 
   test('每日节流：24 小时内自动检查不重复请求，跨天后再次检查', () async {
     final SharedPreferences prefs = await mockPrefs();
-    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('0.3.5');
+    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('99.0.0');
     DateTime now = DateTime(2026, 5, 1, 9);
     final ProviderContainer container = _container(prefs: prefs, checker: checker, clock: () => now);
     final UpdateCheckController controller = container.read(updateCheckControllerProvider.notifier);
@@ -235,7 +234,7 @@ void main() {
 
   test('手动检查绕过每日节流并更新缓存', () async {
     final SharedPreferences prefs = await mockPrefs();
-    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('0.3.5');
+    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('99.0.0');
     DateTime now = DateTime(2026, 5, 1, 9);
     final ProviderContainer container = _container(prefs: prefs, checker: checker, clock: () => now);
     final UpdateCheckController controller = container.read(updateCheckControllerProvider.notifier);
@@ -257,7 +256,7 @@ void main() {
 
   test('节流状态持久化：新容器在同一天内不重复自动请求，仍显示缓存徽章', () async {
     final SharedPreferences prefs = await mockPrefs();
-    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('0.3.5');
+    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('99.0.0');
     final DateTime fixedNow = DateTime(2026, 5, 1, 9);
     final ProviderContainer first = _container(prefs: prefs, checker: checker, clock: () => fixedNow);
     await first.read(updateCheckControllerProvider.notifier).maybeCheckOnStartup();
@@ -283,19 +282,19 @@ void main() {
     now = DateTime(2026, 5, 1, 9, 5);
     checker
       ..error = null
-      ..release = _release('0.3.5');
+      ..release = _release('99.0.0');
     await controller.checkForUpdates(manual: true);
     expect(checker.calls, 2);
     final UpdateCheckState state = container.read(updateCheckControllerProvider);
     expect(state.status, UpdateCheckStatus.updateAvailable);
     expect(state.error, isNull);
-    expect(state.latest?.version, '0.3.5');
+    expect(state.latest?.version, '99.0.0');
     expect(state.lastCheckedAt, now);
   });
 
   test('自动检查成功后再失败（跨天后）静默回到 idle 并清除旧徽章缓存', () async {
     final SharedPreferences prefs = await mockPrefs();
-    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('0.3.5');
+    final _FakeUpdateChecker checker = _FakeUpdateChecker()..release = _release('99.0.0');
     DateTime now = DateTime(2026, 5, 1, 9);
     final ProviderContainer container = _container(prefs: prefs, checker: checker, clock: () => now);
     final UpdateCheckController controller = container.read(updateCheckControllerProvider.notifier);
@@ -316,7 +315,7 @@ void main() {
   test('正在检查时重复调用不会并发重复请求', () async {
     final SharedPreferences prefs = await mockPrefs();
     final _FakeUpdateChecker checker = _FakeUpdateChecker()
-      ..release = _release('0.3.5')
+      ..release = _release('99.0.0')
       ..gate = Completer<void>();
     final DateTime fixedNow = DateTime(2026, 5, 1, 9);
     final ProviderContainer container = _container(prefs: prefs, checker: checker, clock: () => fixedNow);
@@ -336,7 +335,7 @@ void main() {
   });
 
   test('UpdateCheckState.copyWith 可显式清空可空字段', () async {
-    final AppRelease release = _release('0.3.5');
+    final AppRelease release = _release('99.0.0');
     final UpdateCheckState state = UpdateCheckState(
       status: UpdateCheckStatus.failed,
       latest: release,
