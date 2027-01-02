@@ -86,7 +86,7 @@ class LocalLauncherClient {
         );
       }
       throw const LocalLauncherException(
-        '未检测到本机启动助手：请在 VS Code 中打开本项目并允许自动任务（或运行 pnpm run local:helper），然后重试',
+        '未检测到本机启动助手：请在 VS Code 中打开本项目并允许自动任务，或运行 pnpm run local:helper / pnpm run dev:web 后重试',
       );
     } catch (error) {
       throw LocalLauncherException('调用本机启动助手失败：$error');
