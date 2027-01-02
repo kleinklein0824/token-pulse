@@ -3,6 +3,7 @@ import '../core/network/api_client.dart';
 import '../core/storage/config_store.dart';
 import 'models/local_lan.dart';
 import 'cache/snapshot_cache.dart';
+import 'models/budget.dart';
 import 'models/catalog.dart';
 import 'models/devices.dart';
 import 'models/harness_overview.dart';
@@ -243,6 +244,78 @@ class Repository {
       query: null,
       parser: CatalogConfig.fromJson,
     );
+  }
+
+  /// Read-only budget progress + burn rate (`GET /budget/status`). Never
+  /// contains webhook URLs or secrets, so it is safe to cache for offline view.
+  Future<RepositoryResult<BudgetStatusResponse>> fetchBudgetStatus() {
+    return _load<BudgetStatusResponse>(
+      cacheKey: _tzKey(CacheKeys.budgetStatus),
+      path: '/budget/status',
+      query: <String, dynamic>{'tz_offset_minutes': _tzOffsetMinutes},
+      parser: BudgetStatusResponse.fromJson,
+    );
+  }
+
+  /// Admin budget configuration + sanitized alert history. Never cached:
+  /// the payload contains webhook URLs/secrets.
+  Future<BudgetAdminResponse> fetchBudgetAdmin({String? adminKey}) async {
+    final config = await _requireConfig();
+    final json = await _client.getJson(
+      baseUrl: config.baseUrl,
+      token: config.readToken,
+      path: '/admin/budget',
+      headers: _adminHeaders(adminKey),
+    );
+    return _parse(json, BudgetAdminResponse.fromJson);
+  }
+
+  /// `PUT /admin/budget`; returns the saved configuration + alert history.
+  Future<BudgetAdminResponse> saveBudget(BudgetConfig budget, {String? adminKey}) async {
+    final config = await _requireConfig();
+    try {
+      final json = await _client.putJson(
+        baseUrl: config.baseUrl,
+        token: config.readToken,
+        path: '/admin/budget',
+        body: budget.toJson(),
+        headers: _adminHeaders(adminKey),
+      );
+      return _parse(json, BudgetAdminResponse.fromJson);
+    } on ApiException {
+      rethrow;
+    } catch (error) {
+      throw ApiException(code: 'parse_error', message: 'Invalid budget payload: $error', kind: ApiErrorKind.parse);
+    }
+  }
+
+  /// Sends a test notification to a saved webhook (by id) or an unsaved draft.
+  Future<BudgetTestResponse> testBudgetWebhook({
+    String? webhookId,
+    BudgetWebhookConfig? webhook,
+    String? adminKey,
+  }) async {
+    final config = await _requireConfig();
+    final body = <String, dynamic>{};
+    if (webhook != null) {
+      body['webhook'] = webhook.toJson();
+    } else if (webhookId != null) {
+      body['webhook_id'] = webhookId;
+    }
+    final json = await _client.postJson(
+      baseUrl: config.baseUrl,
+      token: config.readToken,
+      path: '/admin/budget/test',
+      body: body,
+      headers: _adminHeaders(adminKey),
+    );
+    return _parse(json, BudgetTestResponse.fromJson);
+  }
+
+  static Map<String, String>? _adminHeaders(String? adminKey) {
+    final key = adminKey?.trim() ?? '';
+    if (key.isEmpty) return null;
+    return <String, String>{'X-Admin-Key': key};
   }
 
   /// `PUT /config/catalog` with optimistic locking (`If-Match: "<version>"`).

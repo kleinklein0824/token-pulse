@@ -11,6 +11,8 @@ import {
   MAX_INGEST_BATCH_EVENTS,
   estimateUsageCost,
   normalizeModel,
+  parseBudgetConfig,
+  parseBudgetTestRequest,
   parseCreateTokenRequest,
   parseDeviceHeartbeatRequest,
   resolveHarnessId,
@@ -58,6 +60,8 @@ import {
   toApiTokenInfo,
 } from './auth.js';
 import type { AuthDeps } from './auth.js';
+import { findWebhookById } from './budget.js';
+import type { BudgetService } from './budget.js';
 import { applyCatalogUpdate, etagForVersion, loadCatalog, parseVersionHeader } from './catalog.js';
 import { SERVER_VERSION, type ServerConfig } from './config.js';
 import type { AppDb } from './db/client.js';
@@ -108,6 +112,7 @@ export interface RouteDeps {
   sqlite: Database;
   config: ServerConfig;
   hub: SseHub;
+  budget: BudgetService;
   now: () => Date;
   localPair?: LocalPairProvider;
   localLan?: LocalLanController;
@@ -203,6 +208,10 @@ const ROUTE_METHODS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'PUT', pattern: /^\/api\/v1\/config\/catalog$/ },
   { method: 'GET', pattern: /^\/api\/v1\/devices$/ },
   { method: 'POST', pattern: /^\/api\/v1\/devices\/heartbeat$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/budget\/status$/ },
+  { method: 'GET', pattern: /^\/api\/v1\/admin\/budget$/ },
+  { method: 'PUT', pattern: /^\/api\/v1\/admin\/budget$/ },
+  { method: 'POST', pattern: /^\/api\/v1\/admin\/budget\/test$/ },
   { method: 'GET', pattern: /^\/api\/v1\/admin\/tokens$/ },
   { method: 'POST', pattern: /^\/api\/v1\/admin\/tokens$/ },
   { method: 'DELETE', pattern: /^\/api\/v1\/admin\/tokens\/[^/]+$/ },
@@ -235,6 +244,27 @@ export function matchesOriginPattern(pattern: string, origin: string): boolean {
 
 export function registerRoutes(app: Hono, deps: RouteDeps): void {
   const authDeps = toAuthDeps(deps);
+
+  // Budget administration accepts an Admin Key everywhere. The desktop's local mode also lets
+  // loopback pages manage it without the random admin key, which the desktop client never sees.
+  const authorizeBudgetAdmin = (c: Context): void => {
+    if (c.req.header('x-admin-key')) {
+      authorize(c, authDeps, 'admin');
+      return;
+    }
+    if (deps.config.localMode === true) {
+      const env = c.env as unknown as { incoming?: { socket?: { remoteAddress?: string | null } } } | undefined;
+      const remoteAddress = env?.incoming?.socket?.remoteAddress ?? '';
+      if (!isLoopbackAddress(remoteAddress)) {
+        throw new ApiError(403, 'forbidden', 'Budget settings can only be managed from this computer');
+      }
+      if (!isAllowedLocalOrigin(c.req.header('origin'))) {
+        throw new ApiError(403, 'forbidden', 'Budget settings can only be managed from local pages');
+      }
+      return;
+    }
+    authorize(c, authDeps, 'admin');
+  };
 
   if (deps.config.corsOrigin) {
     const allowed = deps.config.corsOrigin
@@ -665,6 +695,9 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
           },
         };
       });
+      // Budget/spike evaluation runs after rows are committed; webhook delivery is
+      // fire-and-forget so ingest latency never depends on external endpoints.
+      deps.budget.evaluateAfterIngest(now);
     }
 
     const response: IngestBatchResponse = corrected > 0 ? { inserted, deduplicated, rejected, corrected } : { inserted, deduplicated, rejected };
@@ -1070,6 +1103,53 @@ export function registerRoutes(app: Hono, deps: RouteDeps): void {
       );
     const response: DeviceHeartbeatResponse = { ok: true, device_id: deviceId, server_time: nowIso };
     return c.json(response);
+  });
+
+  app.get('/api/v1/budget/status', (c) => {
+    authorize(c, authDeps, 'read');
+    const tzOffsetMinutes = parseTzOffset(c.req.query('tz_offset_minutes'));
+    const status = deps.budget.computeStatus(deps.now(), tzOffsetMinutes);
+    return c.json(status);
+  });
+
+  app.get('/api/v1/admin/budget', (c) => {
+    authorizeBudgetAdmin(c);
+    return c.json(deps.budget.getAdminResponse());
+  });
+
+  app.put('/api/v1/admin/budget', async (c) => {
+    authorizeBudgetAdmin(c);
+    const raw = await readJsonBody(c, { maxBytes: MAX_BODY_BYTES, malformedStatus: 422, malformedCode: 'validation_error' });
+    let config;
+    try {
+      config = parseBudgetConfig(raw);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        throw new ApiError(422, 'validation_error', 'Invalid budget configuration', zodIssueDetails(err));
+      }
+      throw err;
+    }
+    const response = deps.budget.saveConfig(config);
+    deps.budget.broadcastStatus(deps.now());
+    return c.json(response);
+  });
+
+  app.post('/api/v1/admin/budget/test', async (c) => {
+    authorizeBudgetAdmin(c);
+    const raw = await readJsonBody(c, { maxBytes: MAX_BODY_BYTES, malformedStatus: 422, malformedCode: 'validation_error' });
+    let request;
+    try {
+      request = parseBudgetTestRequest(raw);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        throw new ApiError(422, 'validation_error', 'Invalid budget webhook test request', zodIssueDetails(err));
+      }
+      throw err;
+    }
+    const webhook =
+      request.webhook ?? findWebhookById(deps.budget.getConfig().config, request.webhook_id ?? '');
+    const result = await deps.budget.testWebhook(webhook);
+    return c.json(result);
   });
 
   app.get('/api/v1/admin/tokens', (c) => {

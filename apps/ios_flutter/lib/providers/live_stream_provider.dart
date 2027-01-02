@@ -25,6 +25,7 @@ void refreshDashboardData(Ref ref) {
   ref.invalidate(heatmapYearsProvider);
   ref.invalidate(heatmapForYearProvider);
   ref.invalidate(devicesProvider);
+  ref.invalidate(budgetStatusProvider);
 }
 
 /// Tracks whether the app is in the foreground so the SSE stream can pause
@@ -113,6 +114,9 @@ class LiveRefreshController extends Notifier<LiveStatus> {
           ref.read(timezoneOffsetProvider.notifier).checkNow();
           state = state.copyWith(connected: true, clearMessage: true, lastEventAt: DateTime.now());
           _scheduleRefresh();
+        case LiveEventKind.budget:
+          state = state.copyWith(connected: true, clearMessage: true, lastEventAt: DateTime.now());
+          ref.invalidate(budgetStatusProvider);
         case LiveEventKind.reconnecting:
           final seconds = event.retryIn?.inSeconds ?? 1;
           state = LiveStatus(connected: false, message: '实时连接中断，$seconds 秒后重连');

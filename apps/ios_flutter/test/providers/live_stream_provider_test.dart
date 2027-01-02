@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:token_pulse/core/errors/api_exception.dart';
 import 'package:token_pulse/core/storage/config_store.dart';
 import 'package:token_pulse/core/network/sse.dart';
+import 'package:token_pulse/data/models/budget.dart';
 import 'package:token_pulse/providers/data_providers.dart';
 import 'package:token_pulse/providers/live_stream_provider.dart';
 
@@ -168,6 +169,31 @@ void main() {
     await tester.pump();
     expect(repo.summaryRanges.length, afterResume + 1);
     expect(repo.overviewRanges.length, overviewBefore + 2);
+  });
+
+  testWidgets('budget events mark the stream connected and refresh budget status without a debounce', (tester) async {
+    final prefs = await mockPrefs();
+    final repo = FakeRepository();
+    final controller = StreamController<LiveEvent>.broadcast();
+    addTearDown(controller.close);
+    final container = ProviderContainer(overrides: testOverrides(prefs: prefs, repository: repo, liveEvents: controller.stream), retry: (_, _) => null);
+    addTearDown(container.dispose);
+
+    container.listen<LiveStatus>(liveRefreshProvider, (_, _) {});
+    container.listen(budgetStatusProvider, (_, _) {});
+    await settle(tester);
+    final budgetBefore = repo.budgetStatusCalls;
+    final summaryBefore = repo.summaryRanges.length;
+
+    await emit(tester, controller, const LiveEvent(LiveEventKind.budget, budgetStatus: BudgetStatusResponse(configured: true, hasLimits: true, day: BudgetPeriodStatus(usedPct: 50, level: BudgetLevel.ok))));
+
+    final status = container.read(liveRefreshProvider);
+    expect(status.connected, isTrue);
+    expect(status.message, isNull);
+    expect(status.lastEventAt, isNotNull);
+    await settle(tester);
+    expect(repo.budgetStatusCalls, budgetBefore + 1, reason: 'budget event invalidates the budget status provider');
+    expect(repo.summaryRanges.length, summaryBefore, reason: 'budget events do not re-fetch usage summaries');
   });
 
   testWidgets('live events are not consumed when no server is configured', (tester) async {

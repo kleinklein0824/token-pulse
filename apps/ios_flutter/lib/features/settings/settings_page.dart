@@ -13,6 +13,7 @@ import '../../core/formatters/formatters.dart';
 import '../../core/storage/config_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/liuli_style.dart';
+import '../../data/models/budget.dart';
 import '../../data/models/catalog.dart';
 import '../../data/models/devices.dart';
 import '../../data/models/local_lan.dart';
@@ -30,6 +31,7 @@ import '../../widgets/section_header.dart';
 import '../../widgets/snapshot_view.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/theme_button.dart';
+import '../budget/budget_widgets.dart';
 import '../theme/theme_workbench.dart';
 import 'settings_cards.dart';
 import 'desktop_card.dart';
@@ -402,6 +404,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final localBackend = ref.watch(localBackendProvider);
     final range = ref.watch(rangeProvider);
     final catalogAsync = ref.watch(catalogProvider);
+    final budgetAsync = ref.watch(budgetStatusProvider);
     final themeState = ref.watch(themeProvider);
     final LiuliEffectStyle liuliStyle = ref.watch(liuliStyleProvider);
     final FeedbackSettings feedbackSettings = ref.watch(feedbackSettingsProvider);
@@ -889,6 +892,86 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     icon: const Icon(Icons.tune_rounded, size: 18),
                     label: const Text('编辑厂商别名与定价'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          const SectionHeader(
+            title: '预算与预警',
+            subtitle: '日/月限额、烧钱速率与 Webhook 通知',
+          ),
+          GlassCard(
+            key: const ValueKey<String>('settings-budget-card'),
+            tier: GlassTier.inset,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SnapshotView<BudgetStatusResponse>(
+                  value: budgetAsync,
+                  onRetry: () async {
+                    ref.invalidate(budgetStatusProvider);
+                    try {
+                      await ref.read(budgetStatusProvider.future);
+                    } catch (_) {
+                      // Surfaced through the AsyncValue error state.
+                    }
+                  },
+                  skeleton: const SkeletonCard(height: 64, lines: 2),
+                  builder: (context, result) {
+                    final status = result.data;
+                    final summary = status.showProgress
+                        ? '今日预算 ${formatBudgetPct(status.day.usedPct)} · 本月 ${formatBudgetPct(status.month.usedPct)} · 烧钱 ${formatCompact(status.burnRate.window15mTokensPerMin)} tok/min'
+                        : status.configured
+                        ? '已启用预算预警，尚未设置日/月限额'
+                        : '尚未配置预算限额与 Webhook 预警通知';
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.shield_outlined,
+                              size: 16,
+                              color: status.showProgress
+                                  ? budgetLevelColor(context, status.day.level)
+                                  : palette.onMuted,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                summary,
+                                style: context.texts.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (result.stale) ...<Widget>[
+                          const SizedBox(height: 8),
+                          OfflineBanner(lastSyncedAt: result.fetchedAt),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey<String>('settings-open-budget'),
+                    onPressed: () => context.push('/settings/budget'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(44, 46),
+                      foregroundColor: palette.accent,
+                      side: BorderSide(
+                        color: palette.accent.withValues(alpha: 0.40),
+                      ),
+                    ),
+                    icon: const Icon(Icons.shield_outlined, size: 18),
+                    label: const Text('预算与预警设置'),
                   ),
                 ),
               ],

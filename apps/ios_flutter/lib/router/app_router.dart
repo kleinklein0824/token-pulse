@@ -7,6 +7,7 @@ import '../features/harnesses/harnesses_page.dart';
 import '../features/models/model_vendor_matrix_page.dart';
 import '../features/models/models_page.dart';
 import '../features/overview/overview_page.dart';
+import '../features/settings/budget_editor_page.dart';
 import '../features/settings/catalog_editor_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/shell/app_shell.dart';
@@ -73,6 +74,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                     path: 'catalog',
                     parentNavigatorKey: _rootNavigatorKey,
                     builder: (context, state) => const CatalogEditorPage(),
+                  ),
+                  GoRoute(
+                    path: 'budget',
+                    parentNavigatorKey: _rootNavigatorKey,
+                    builder: (context, state) => const BudgetEditorPage(),
                   ),
                 ],
               ),

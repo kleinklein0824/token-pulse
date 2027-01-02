@@ -6,6 +6,7 @@ import 'package:token_pulse/core/errors/api_exception.dart';
 import 'package:token_pulse/core/network/sse.dart';
 import 'package:token_pulse/core/storage/config_store.dart';
 import 'package:token_pulse/data/cache/snapshot_cache.dart';
+import 'package:token_pulse/data/models/budget.dart';
 import 'package:token_pulse/data/models/catalog.dart';
 import 'package:token_pulse/data/models/devices.dart';
 import 'package:token_pulse/data/models/harness_overview.dart';
@@ -158,6 +159,7 @@ class FakeRepository implements Repository {
     RepositoryResult<HeatmapYearsResponse>? heatmapYears,
     RepositoryResult<DevicesResponse>? devices,
     RepositoryResult<CatalogConfig>? catalog,
+    RepositoryResult<BudgetStatusResponse>? budgetStatus,
     DateTime? fetchedAt,
   })  : summary = summary ?? RepositoryResult<SummaryResponse>(data: results.summary(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         overview = overview ?? RepositoryResult<HarnessOverviewResponse>(data: results.overview(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
@@ -168,7 +170,8 @@ class FakeRepository implements Repository {
         heatmapYears = heatmapYears ??
             RepositoryResult<HeatmapYearsResponse>(data: const HeatmapYearsResponse(years: <int>[2026, 2025, 2024]), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
         devices = devices ?? RepositoryResult<DevicesResponse>(data: results.devices(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
-        catalog = catalog ?? RepositoryResult<CatalogConfig>(data: results.catalog(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10));
+        catalog = catalog ?? RepositoryResult<CatalogConfig>(data: results.catalog(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10)),
+        budgetStatus = budgetStatus ?? RepositoryResult<BudgetStatusResponse>(data: const BudgetStatusResponse(), stale: false, fetchedAt: fetchedAt ?? DateTime(2026, 3, 15, 10));
 
   RepositoryResult<SummaryResponse> summary;
   RepositoryResult<SummaryResponse>? harnessSummary;
@@ -180,6 +183,7 @@ class FakeRepository implements Repository {
   RepositoryResult<HeatmapYearsResponse> heatmapYears;
   RepositoryResult<DevicesResponse> devices;
   RepositoryResult<CatalogConfig> catalog;
+  RepositoryResult<BudgetStatusResponse> budgetStatus;
 
   final List<String> calls = <String>[];
   final List<String> summaryRanges = <String>[];
@@ -202,6 +206,10 @@ class FakeRepository implements Repository {
   int clearCacheCalls = 0;
   int validateCalls = 0;
   int saveCatalogCalls = 0;
+  int budgetStatusCalls = 0;
+  int budgetAdminCalls = 0;
+  int saveBudgetCalls = 0;
+  int testWebhookCalls = 0;
   AppConfig? lastValidated;
   Object? validateError;
   Object? saveCatalogError;
@@ -218,6 +226,18 @@ class FakeRepository implements Repository {
   Object? heatmapYearsError;
   Object? devicesError;
   Object? catalogError;
+  Object? budgetStatusError;
+  Object? budgetAdminError;
+  Object? saveBudgetError;
+  Object? testWebhookError;
+  BudgetAdminResponse budgetAdmin = const BudgetAdminResponse();
+  BudgetConfig? savedBudget;
+  String? lastSavedAdminKey;
+  String? lastFetchedAdminKey;
+  BudgetTestResponse testWebhookResult = const BudgetTestResponse(ok: true, kind: 'generic', statusCode: 200, durationMs: 12);
+  Future<BudgetTestResponse> Function()? testWebhookHandler;
+  final List<({String? webhookId, BudgetWebhookConfig? webhook, String? adminKey})> testWebhookRequests =
+      <({String? webhookId, BudgetWebhookConfig? webhook, String? adminKey})>[];
   LocalLanInfo localLanInfo = const LocalLanInfo(
     serverUrl: 'http://127.0.0.1:8787',
     readToken: 'read-local',
@@ -357,6 +377,54 @@ class FakeRepository implements Repository {
     final updated = savedCatalog ?? catalog.data.copyWith(version: expectedVersion + 1);
     catalog = RepositoryResult<CatalogConfig>(data: updated, stale: false, fetchedAt: DateTime(2026, 3, 15, 10, 30));
     return catalog;
+  }
+
+  @override
+  Future<RepositoryResult<BudgetStatusResponse>> fetchBudgetStatus() async {
+    calls.add('budgetStatus');
+    budgetStatusCalls++;
+    final error = budgetStatusError;
+    if (error != null) throw error;
+    return budgetStatus;
+  }
+
+  @override
+  Future<BudgetAdminResponse> fetchBudgetAdmin({String? adminKey}) async {
+    calls.add('budgetAdmin');
+    budgetAdminCalls++;
+    lastFetchedAdminKey = adminKey;
+    final error = budgetAdminError;
+    if (error != null) throw error;
+    return budgetAdmin;
+  }
+
+  @override
+  Future<BudgetAdminResponse> saveBudget(BudgetConfig budget, {String? adminKey}) async {
+    calls.add('saveBudget');
+    saveBudgetCalls++;
+    savedBudget = budget;
+    lastSavedAdminKey = adminKey;
+    final error = saveBudgetError;
+    if (error != null) throw error;
+    final updated = BudgetAdminResponse(
+      config: budget,
+      updatedAt: DateTime(2026, 3, 15, 10, 30),
+      alerts: budgetAdmin.alerts,
+    );
+    budgetAdmin = updated;
+    return updated;
+  }
+
+  @override
+  Future<BudgetTestResponse> testBudgetWebhook({String? webhookId, BudgetWebhookConfig? webhook, String? adminKey}) async {
+    calls.add('testBudgetWebhook');
+    testWebhookCalls++;
+    testWebhookRequests.add((webhookId: webhookId, webhook: webhook, adminKey: adminKey));
+    final error = testWebhookError;
+    if (error != null) throw error;
+    final handler = testWebhookHandler;
+    if (handler != null) return handler();
+    return testWebhookResult;
   }
 
   @override

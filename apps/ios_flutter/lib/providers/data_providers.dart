@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/errors/api_exception.dart';
 import '../core/formatters/formatters.dart';
 import '../core/storage/config_store.dart';
+import '../data/models/budget.dart';
 import '../data/models/catalog.dart';
 import '../data/models/devices.dart';
 import '../data/models/harness_overview.dart';
@@ -260,6 +261,15 @@ final catalogProvider = FutureProvider<RepositoryResult<CatalogConfig>>((ref) as
   requireConfig(ref);
   final repository = ref.watch(repositoryProvider);
   return repository.fetchCatalog();
+});
+
+/// Read-only budget progress, burn rate and spike state. Invalidated by SSE
+/// `budget` events and dashboard refreshes so the Hero/island stay live.
+final budgetStatusProvider = FutureProvider<RepositoryResult<BudgetStatusResponse>>((ref) async {
+  requireConfig(ref);
+  ref.watch(timezoneOffsetProvider);
+  final repository = ref.watch(repositoryProvider);
+  return repository.fetchBudgetStatus();
 });
 
 @immutable

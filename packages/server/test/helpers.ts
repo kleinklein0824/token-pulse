@@ -14,6 +14,8 @@ export interface HarnessOptions {
   now?: Date;
   config?: Partial<ServerConfig>;
   startHeartbeat?: boolean;
+  /** Fake fetch used for webhook delivery; records calls when provided by the test. */
+  webhookFetch?: typeof fetch;
 }
 
 export interface TestHarness {
@@ -28,6 +30,8 @@ export interface TestHarness {
   json<T = unknown>(path: string, init?: RequestInit): Promise<{ status: number; body: T; res: Response }>;
   createDeviceToken(deviceName?: string, label?: string): Promise<{ token: string; tokenId: string; deviceId: string | null }>;
   createReadToken(label?: string): Promise<{ token: string; tokenId: string }>;
+  /** Resolves once every in-flight webhook delivery has settled. */
+  waitForBudgetIdle(): Promise<void>;
   close(): void;
 }
 
@@ -47,6 +51,7 @@ export function createHarness(options: HarnessOptions = {}): TestHarness {
   const ctx = createServerContext(config, {
     now: () => state.now,
     startHeartbeat: options.startHeartbeat ?? false,
+    ...(options.webhookFetch ? { webhookFetch: options.webhookFetch } : {}),
   });
   const adminHeaders: Record<string, string> = {
     'X-Admin-Key': TEST_ADMIN_KEY,
@@ -107,6 +112,9 @@ export function createHarness(options: HarnessOptions = {}): TestHarness {
       });
       if (created.status !== 201) throw new Error('Failed to create read token: ' + String(created.status));
       return { token: created.body.token, tokenId: created.body.token_info.id };
+    },
+    waitForBudgetIdle() {
+      return ctx.deps.budget.waitForIdle();
     },
     close() {
       ctx.close();

@@ -1,4 +1,5 @@
 import type { ProviderType, TimeRange, TokenKind } from './constants.js';
+import type { BudgetStatusResponse } from './budget.js';
 
 /** Resolved query range returned alongside every read response. Dates are inclusive local dates (YYYY-MM-DD). */
 export interface RangeInfo {
@@ -315,7 +316,14 @@ export interface LiveHeartbeatEvent {
   at: string;
 }
 
-export type LiveStreamEvent = LiveUsageEvent | LiveHeartbeatEvent;
+export interface LiveBudgetEvent {
+  type: 'budget';
+  at: string;
+  /** Sanitized status for the subscriber's timezone offset (never includes webhook URLs/secrets). */
+  status: BudgetStatusResponse;
+}
+
+export type LiveStreamEvent = LiveUsageEvent | LiveHeartbeatEvent | LiveBudgetEvent;
 
 /** Admin token management. */
 export interface CreateTokenRequest {

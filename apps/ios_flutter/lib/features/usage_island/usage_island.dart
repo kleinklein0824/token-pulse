@@ -15,6 +15,7 @@ import '../../providers/liuli_provider.dart';
 import '../../providers/feedback_provider.dart';
 import '../../services/card_exporter.dart';
 import '../../widgets/rim_wave.dart';
+import '../budget/budget_widgets.dart';
 
 /// Which usage card the island currently shows.
 enum UsageIslandTab { day, month }
@@ -107,7 +108,9 @@ class _UsageIslandState extends State<UsageIsland>
               widget.onInteraction();
               widget.onOpen();
             },
-            child: _IslandChrome(
+            child: Stack(
+              children: <Widget>[
+                _IslandChrome(
               color: color,
               radius: 22,
               sweep: _sweep,
@@ -171,6 +174,20 @@ class _UsageIslandState extends State<UsageIsland>
                   ),
                 ],
               ),
+                ),
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 2,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.vertical(
+                      bottom: Radius.circular(22),
+                    ),
+                    child: BudgetCompactLine(),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -743,6 +760,7 @@ class _UsageIslandOverlayState extends ConsumerState<UsageIslandOverlay>
           _IslandStatRow(label: '调用次数', value: '$calls 次', color: color),
           _IslandStatRow(label: '缓存命中', value: cacheRate, color: color),
           _IslandStatRow(label: '输出 Token', value: output, color: color),
+          const BudgetIslandSection(),
           const SizedBox(height: 6),
           const _IslandHairline(),
           const SizedBox(height: 10),

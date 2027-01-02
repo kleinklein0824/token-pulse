@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:token_pulse/core/network/sse.dart';
+import 'package:token_pulse/data/models/budget.dart';
 
 void main() {
   group('SseParser', () {
@@ -108,6 +109,79 @@ void main() {
       expect(LiveStreamClient.parseEvent(SseEvent(event: 'usage', data: jsonEncode(<String, dynamic>{'type': 'other'}))), isNull);
       final typed = LiveStreamClient.parseEvent(SseEvent(event: 'usage', data: jsonEncode(<String, dynamic>{'type': 'usage', 'inserted': 1})));
       expect(typed!.kind, LiveEventKind.usage);
+    });
+
+    test('budget events carry the sanitized status and reject malformed payloads', () {
+      final event = LiveStreamClient.parseEvent(SseEvent(event: 'budget', data: jsonEncode(<String, dynamic>{
+        'type': 'budget',
+        'at': '2026-03-15T02:00:00.000Z',
+        'status': <String, dynamic>{
+          'configured': true,
+          'has_limits': true,
+          'tz_offset_minutes': -420,
+          'day': <String, dynamic>{
+            'period': 'day',
+            'spent_tokens': 320000,
+            'spent_usd': 3.2,
+            'token_limit': 1000000,
+            'cost_limit_usd': 10,
+            'used_pct': 32,
+            'level': 'ok',
+            'projected_tokens': 500000,
+            'projected_usd': 5,
+          },
+          'month': <String, dynamic>{
+            'period': 'month',
+            'spent_tokens': 640000,
+            'spent_usd': 6.4,
+            'token_limit': 1000000,
+            'cost_limit_usd': 10,
+            'used_pct': 64,
+            'level': 'warning',
+          },
+          'burn_rate': <String, dynamic>{
+            'window_15m_tokens': 18000,
+            'window_15m_tokens_per_min': 1200,
+            'window_15m_usd_per_hour': 2.4,
+            'window_60m_tokens': 54000,
+            'window_60m_tokens_per_min': 900,
+            'window_60m_usd_per_hour': 1.8,
+          },
+          'spike': <String, dynamic>{
+            'enabled': true,
+            'multiplier': 3,
+            'active': false,
+            'current_tokens_per_min': 1200,
+            'baseline_tokens_per_min': 400,
+            'ratio': 3,
+          },
+        },
+      })));
+      expect(event, isNotNull);
+      expect(event!.kind, LiveEventKind.budget);
+      final status = event.budgetStatus!;
+      expect(status.configured, isTrue);
+      expect(status.hasLimits, isTrue);
+      expect(status.tzOffsetMinutes, -420);
+      expect(status.day.usedPct, 32);
+      expect(status.day.level, BudgetLevel.ok);
+      expect(status.day.spentTokens, 320000);
+      expect(status.day.costLimitUsd, 10);
+      expect(status.month.usedPct, 64);
+      expect(status.month.level, BudgetLevel.warning);
+      expect(status.burnRate.window15mTokensPerMin, 1200);
+      expect(status.burnRate.window60mUsdPerHour, 1.8);
+      expect(status.spike.enabled, isTrue);
+      expect(status.spike.multiplier, 3);
+      expect(status.spike.active, isFalse);
+
+      // Non-budget types, missing status and malformed JSON are dropped.
+      expect(
+        LiveStreamClient.parseEvent(SseEvent(event: 'budget', data: jsonEncode(<String, dynamic>{'type': 'other', 'status': <String, dynamic>{}}))),
+        isNull,
+      );
+      expect(LiveStreamClient.parseEvent(SseEvent(event: 'budget', data: jsonEncode(<String, dynamic>{'type': 'budget'}))), isNull);
+      expect(LiveStreamClient.parseEvent(const SseEvent(event: 'budget', data: 'not json')), isNull);
     });
 
     test('unknown event names and malformed payloads are dropped', () {

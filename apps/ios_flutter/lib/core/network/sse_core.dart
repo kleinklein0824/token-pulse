@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../constants/app_constants.dart';
 import '../errors/api_exception.dart';
+import '../../data/models/budget.dart';
 
 /// One Server-Sent Event frame (`event:` + `data:` lines, dispatched on a blank line).
 class SseEvent {
@@ -113,14 +114,15 @@ class LiveUsageEvent {
   }
 }
 
-enum LiveEventKind { hello, usage, heartbeat, reconnecting, unauthorized, error }
+enum LiveEventKind { hello, usage, heartbeat, budget, reconnecting, unauthorized, error }
 
 /// Event surfaced to the UI layer. Unknown SSE event names are dropped.
 class LiveEvent {
-  const LiveEvent(this.kind, {this.usage, this.error, this.retryIn});
+  const LiveEvent(this.kind, {this.usage, this.budgetStatus, this.error, this.retryIn});
 
   final LiveEventKind kind;
   final LiveUsageEvent? usage;
+  final BudgetStatusResponse? budgetStatus;
   final ApiException? error;
   final Duration? retryIn;
 }
@@ -146,6 +148,20 @@ LiveEvent? parseLiveSseFrame(SseEvent raw) {
         if (decoded is! Map<String, dynamic>) return null;
         if (decoded['type'] != null && decoded['type'] != 'usage') return null;
         return LiveEvent(LiveEventKind.usage, usage: LiveUsageEvent.fromJson(decoded));
+      } catch (_) {
+        return null;
+      }
+    case 'budget':
+      try {
+        final decoded = jsonDecode(raw.data);
+        if (decoded is! Map<String, dynamic>) return null;
+        if (decoded['type'] != null && decoded['type'] != 'budget') return null;
+        final status = decoded['status'];
+        if (status is! Map) return null;
+        return LiveEvent(
+          LiveEventKind.budget,
+          budgetStatus: BudgetStatusResponse.fromJson(status.cast<String, dynamic>()),
+        );
       } catch (_) {
         return null;
       }

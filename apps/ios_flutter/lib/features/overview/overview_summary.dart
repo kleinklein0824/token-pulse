@@ -11,6 +11,7 @@ import '../../widgets/pulse_trace.dart';
 import '../../widgets/share_bar.dart';
 import '../../widgets/state_views.dart';
 import '../../widgets/tabular_number.dart';
+import '../budget/budget_widgets.dart';
 import 'overview_metrics_panel.dart';
 
 /// Hero + instrument cluster of the Overview tab: today's pulse (tokens,
@@ -239,6 +240,7 @@ class OverviewSummarySections extends StatelessWidget {
                   ),
                 ],
               ),
+              const BudgetHeroStrip(),
             ],
           ),
         ),

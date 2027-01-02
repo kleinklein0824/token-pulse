@@ -318,6 +318,15 @@ node packages/collector/dist/cli.js local          # 或 pnpm local
 - **云端模式**：填写云端地址与 Read Token。
 - 纯本机模式下，同一 Wi‑Fi 内的手机 IPA 可通过上文「局域网模式」直连电脑；外出或跨网络查看请使用混合同步到已部署的云端，或按下一节部署云端联动。
 
+## 预算守护、烧钱速率与 Webhook 预警
+
+在设置页「预算与预警」可配置日/月 Token 或美元限额、预警/严重阈值（默认 80% / 100%）、突增监测倍数（近 15 分钟速率对比过去 7 天同时段均值）以及最多 20 个通知渠道（通用 Webhook、飞书、钉钉、Telegram、Bark）。配置限额后，概览页 Hero 卡片与灵动岛会显示克制的今日/本月进度条与当前烧钱速率（近 15 分钟 tokens/min 与折算 USD/h）；未配置时界面不出现任何预算元素。
+
+- **只读状态**：`GET /api/v1/budget/status?tz_offset_minutes=-420`（Read Token）返回当日/当月消耗、限额、百分比、级别、近 15 分钟与近 1 小时速率及预计当日总额；响应只含脱敏进度与速率，绝不包含 Webhook URL、签名密钥或 Chat ID。
+- **管理接口**：`GET /api/v1/admin/budget`、`PUT /api/v1/admin/budget`、`POST /api/v1/admin/budget/test` 需要 `X-Admin-Key`（`ADMIN_KEY` 环境变量）；本机模式（`TOKEN_PULSE_LOCAL_MODE=1`）下来自环回地址且 Origin 合法的请求可直接管理，云端看板需在预算页输入 Admin Key 解锁编辑，否则仅可查看状态。
+- **触发与冷却**：`POST /api/v1/ingest/batch` 入库后异步评估预算与突增阈值，达到预警/严重/突增条件且不在冷却期（每个 Webhook 的 `cooldown_minutes`，默认 60）时发送通知，并通过 SSE 广播 `budget` 事件让看板即时刷新；发送历史（成功/失败）保存在 SQLite 中，可在预算页「最近告警」查看。
+- **负载脱敏**：Webhook 正文只含汇总 Token、估算花费、阈值比例、时间窗口与聚合 Top Harness / Model 名称，不包含文件路径、会话哈希、设备名称或任何密钥；飞书/钉钉使用 HMAC 签名，Telegram 使用 `chat_id`，Bark 使用标题/正文/分组。
+
 ## 云端联动部署：Server ↔ Collector ↔ 看板 全链路
 
 > 在一台云服务器上部署自托管 Server，让多台电脑上的 Collector 自动上报用量，iOS / Windows / Web 看板随时查看。下面按联动顺序给出完整步骤；宝塔面板逐步细节见 [`deploy/baota/DEPLOY_BAOTA.md`](deploy/baota/DEPLOY_BAOTA.md)，日常操作与排障见 [`docs/RUNBOOK.md`](docs/RUNBOOK.md)。

@@ -52,6 +52,7 @@ class CacheKeys {
   static const String devices = 'devices';
   static const String catalog = 'catalog';
   static const String heatmapYears = 'heatmap_years';
+  static const String budgetStatus = 'budget_status';
 }
 
 /// Persistent last-known-good snapshots stored as JSON in SharedPreferences
