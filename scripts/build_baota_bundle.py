@@ -36,6 +36,7 @@ ROOT_FILES = [
 BAOTA_FILES = [
     "DEPLOY_BAOTA.md",
     "deploy.sh",
+    "upgrade.sh",
     "create-token.sh",
     "nginx-baota-snippet.conf",
     "repair-history.sh",
@@ -103,11 +104,26 @@ def build(output: Path) -> int:
             info.external_attr = (stat.S_IFREG | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, src.read_bytes())
+    verify_bundle(tmp)
     os.replace(tmp, output)
     print(f"built {output.relative_to(ROOT) if output.is_relative_to(ROOT) else output}")
     print(f"files: {len(entries)}, size: {output.stat().st_size} bytes")
     print(f"top-level directory: {TOP_DIR}/")
     return 0
+
+
+def verify_bundle(archive: Path) -> None:
+    """Fail the build if upgrade.sh is missing or loses its executable bit."""
+    expected = f"{TOP_DIR}/upgrade.sh"
+    with zipfile.ZipFile(archive) as zf:
+        try:
+            info = zf.getinfo(expected)
+        except KeyError as exc:
+            raise SystemExit(f"bundle is missing required entry: {expected}") from exc
+        unix_mode = (info.external_attr >> 16) & 0o777
+        if not stat.S_ISREG(info.external_attr >> 16) or unix_mode != 0o755:
+            raise SystemExit(f"{expected} must be a regular file with mode 0755 (got {oct(unix_mode)})")
+    print(f"verified {expected} mode 0755")
 
 
 def main() -> int:

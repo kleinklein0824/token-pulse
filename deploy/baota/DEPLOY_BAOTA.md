@@ -1,6 +1,6 @@
 # TokenPulse 云端部署指南（阿里云 + 宝塔面板）
 
-这个压缩包只包含 **TokenPulse 云端 Server（Hono + SQLite WAL）**、Docker Compose 配置、一键部署/签发 Token 脚本和本指南。它**不包含**你电脑上的 Collector，也不包含 iOS App / IPA；也不包含任何真实密钥或域名。
+这个压缩包只包含 **TokenPulse 云端 Server（Hono + SQLite WAL）**、Docker Compose 配置、一键部署/在线升级/签发 Token 脚本和本指南。它**不包含**你电脑上的 Collector，也不包含 iOS App / IPA；也不包含任何真实密钥或域名。
 
 > 文档里的 `pulse.example.com` 是占位示例，请全部替换成你自己的域名。
 
@@ -45,6 +45,8 @@
    ```
 
    脚本会：检查 Docker Compose → 首次运行时自动生成 `.env` 并写入一个随机 Admin Key（权限 600）→ 执行 `docker compose up -d --build` → 等待容器健康检查通过。
+
+   之后升级版本可直接使用部署包自带的 `upgrade.sh` 一键在线升级（见第 7 节「更新到新版本」）。
 
 4. 首次构建需要拉取 `node:22-bookworm-slim` 基础镜像、安装依赖并编译（含 better-sqlite3 原生模块），通常 **3–10 分钟**，取决于服务器网络。看到下面的输出即成功：
 
@@ -200,9 +202,34 @@ docker compose logs -f token-pulse-server       # 实时跟踪，Ctrl+C 退出
 docker compose restart token-pulse-server
 ```
 
-### 更新到新版本的部署包
+### 更新到新版本（一键在线升级，推荐）
 
-1. 上传新的 `tokenpulse-server-baota.zip`，解压覆盖到 `/www/wwwroot/token-pulse-server/`。**不要删除 `.env`**（脚本也会保留已有 `.env`，不会重新生成 Admin Key）。
+新版部署包根目录内置 `upgrade.sh`。如果当前目录还没有该脚本（例如从尚未包含它的旧版部署包升级），请先按本节末尾「备选：手动上传部署包更新」上传一次新版 zip；此后所有云端版本更新都可以在服务器上直接执行：
+
+```bash
+cd /www/wwwroot/token-pulse-server
+bash upgrade.sh --dry-run          # 仅检查版本差异、下载 URL 与即将执行的步骤，不修改文件、不重启容器
+bash upgrade.sh                    # 升级到 GitHub Releases 最新版本
+bash upgrade.sh v0.3.5             # 升级到指定版本（也接受 0.3.5）
+bash upgrade.sh --force            # 当前已是目标版本也强制重新下载、备份并重建
+GITHUB_PROXY=https://gh-proxy.com/ bash upgrade.sh   # 国内服务器可给 API 与压缩包下载加代理前缀
+```
+
+`upgrade.sh` 的安全流程：
+
+1. **版本检查**：读取 `.env` 的 `TOKEN_PULSE_PORT`（默认 `8787`），查询 `http://127.0.0.1:<port>/health` 获取当前运行版本；若已等于目标版本且未传 `--force`，直接友好退出，不做任何改动。
+2. **下载与校验**：从 GitHub Releases 下载 `tokenpulse-server-baota-<tag>.zip` 到临时目录，校验 zip 完整性、目录结构（必须包含 `token-pulse-server/deploy.sh` 与 `token-pulse-server/docker-compose.yml`）和路径安全（拒绝 `..` 目录穿越、绝对路径、反斜杠、符号链接或顶层目录之外的文件），校验在停止容器与备份之前完成。
+3. **停写 + 只读备份**：执行 `docker compose stop token-pulse-server` 停止写入，再用一次性容器只读挂载卷 `token-pulse-data:/data:ro`，将 `/data/tokenpulse.sqlite*` 打包到 `./backups/tokenpulse-<old_version>-YYYYMMDD-HHMMSS.tar.gz`，完成后恢复旧容器运行（随后由 `deploy.sh` 重建）。`upgrade.sh` 生成的 `tokenpulse-*.tar.gz` 只保留最近 **7** 份，更旧的自动清理，`backups/` 中的其它文件不受影响。
+4. **解压覆盖**：覆盖当前目录的部署文件（可执行权限随 zip 保留），但**严格跳过并绝不覆盖 `.env` 与 `backups/` 目录**（`.env.example` 模板允许更新）。
+5. **重建与验证**：自动执行 `bash deploy.sh` 重建镜像并启动，然后轮询 `/health` 直到返回目标版本号；若 `deploy.sh` 失败或健康检查超时，会打印恢复上一份数据库备份的回滚命令和备份文件路径。
+
+> 升级前会短暂停止服务以完成一致性备份；数据卷 `token-pulse-data`、`.env`、`backups/` 以及已签发的 Token 都会保留。`GITHUB_PROXY` 只作为 GitHub API 与 Release 压缩包地址的前缀（例如 `https://gh-proxy.com/`），不改变其它请求。下载失败或无法访问 GitHub 时可直接使用下面的手动备选方案。
+
+### 备选：手动上传部署包更新
+
+如果部署包尚未包含 `upgrade.sh`（旧版本目录）或服务器无法访问 GitHub，仍可按原方式手动更新：
+
+1. 上传新的 `tokenpulse-server-baota.zip`，解压覆盖到 `/www/wwwroot/token-pulse-server/`。**不要删除或覆盖 `.env`**（脚本也会保留已有 `.env`，不会重新生成 Admin Key）；手动解压时请确认压缩包没有替换你的 `.env`，也不要删除 `backups/`。
 2. 执行 `bash deploy.sh` 重新构建并启动；数据在命名卷 `token-pulse-data` 中不受影响。
 
 ### 更新到 2026-12-31 归因/官方定价版本后：重刷历史用量
@@ -288,6 +315,15 @@ docker run --rm -v token-pulse-data:/data -v "$PWD/backups:/backup" alpine sh -c
 docker compose start token-pulse-server
 ```
 
+如果使用 `upgrade.sh` 在线升级，脚本会自动生成 `backups/tokenpulse-<old_version>-YYYYMMDD-HHMMSS.tar.gz`（内部是 `/data/tokenpulse.sqlite*` 的 tar.gz 包），失败时也会直接打印带真实文件名的回滚命令。手动恢复这一份自动备份时执行：
+
+```bash
+cd /www/wwwroot/token-pulse-server
+docker compose stop token-pulse-server
+docker run --rm -v token-pulse-data:/data -v "$PWD/backups:/restore:ro" alpine sh -c "rm -f /data/tokenpulse.sqlite* && tar -xzf /restore/<填实际备份文件名>.tar.gz -C /data && chown 1000:1000 /data/tokenpulse.sqlite*"
+docker compose start token-pulse-server
+```
+
 ### 修改环境变量 / 重置 Admin Key
 
 编辑 `.env` 后执行 `docker compose up -d` 即可生效（无需 `--build`）。修改 `TOKEN_PULSE_ADMIN_KEY` 只影响后续的管理端请求；已签发的 device/read Token 仍保存在数据库中继续有效。
@@ -338,6 +374,12 @@ docker compose start token-pulse-server
 
 **Q10：Web 看板出现 CORS 错误？**
 在 `.env` 设置 `CORS_ORIGIN` 为浏览器地址栏里的来源（`协议://主机[:端口]`，不带路径和末尾 `/`），然后 `docker compose up -d`；不要填错成 API 域名自身（同源不需要）。
+
+**Q11：`bash upgrade.sh` 下载慢、查询 GitHub API 失败或提示 404？**
+先执行 `bash upgrade.sh --dry-run` 查看目标版本与下载 URL；国内服务器可加代理前缀重试：`GITHUB_PROXY=https://gh-proxy.com/ bash upgrade.sh`。若仍失败或指定版本不存在，请使用第 7 节「备选：手动上传部署包更新」。`--dry-run` 不会下载或修改任何文件。
+
+**Q12：`bash upgrade.sh` 提示「不安全的路径」「缺少必需文件」或 zip 校验失败？**
+这些是部署包完整性/路径安全校验：会在覆盖任何部署文件、停止容器或备份之前中止，现有服务与 `.env` 不受影响。请重新下载或重新上传官方 `tokenpulse-server-baota.zip` 后重试；不要绕过脚本手动解压来源不明的压缩包。
 
 ## 10. 附录：不用 Docker 的 Node 直装方案（可选）
 
