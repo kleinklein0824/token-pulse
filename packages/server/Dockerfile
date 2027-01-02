@@ -5,9 +5,15 @@
 FROM node:22-bookworm-slim AS builder
 ARG APT_MIRROR=deb.debian.org
 ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG NODE_MIRROR=https://npmmirror.com/mirrors/node
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+# Build better-sqlite3 with the Node headers already bundled in the official
+# image, so node-gyp never needs to download from nodejs.org (blocked or slow
+# on some mainland China servers). NODE_MIRROR is the fallback header source.
+ENV npm_config_nodedir=/usr/local \
+    npm_config_disturl=${NODE_MIRROR}
 RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; fi \
  && if [ -f /etc/apt/sources.list ]; then sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list; fi \
  && apt-get update \

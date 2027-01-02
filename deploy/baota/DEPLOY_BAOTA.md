@@ -310,6 +310,7 @@ docker compose start token-pulse-server
 **Q2：`bash deploy.sh` 卡在 `apt-get` / `pnpm install` 很久，或构建失败？**
 - **卡在 `apt-get` 下载 `python3 make g++` 等**：通常是服务器访问 `deb.debian.org` 太慢（不是卡死，但可能要几十分钟）。当前版本部署包的 Docker 构建已默认使用阿里云 Debian 软件源（`mirrors.aliyun.com`）与 npmmirror（`https://registry.npmmirror.com`），无需改 `.env`。如果你正在用旧包构建到这一步：在宝塔终端里按一次 `Ctrl+C` 中止，把新版 `tokenpulse-server-baota.zip` 重新上传并解压覆盖（**保留 `.env`**），再执行 `bash deploy.sh`。
 - 若使用其他网络环境，可以在 `.env` 中显式设置 `APT_MIRROR=mirrors.aliyun.com`、`NPM_REGISTRY=https://registry.npmmirror.com`（或换成你需要的源）后重试。若 npm 镜像暂时缺少某个新版本包，把 `NPM_REGISTRY` 改为 `https://registry.npmjs.org`。
+- **卡在 `better-sqlite3 install: gyp http GET https://nodejs.org/...` 并报 `ConnectTimeoutError`**：这是 node-gyp 下载 Node 头文件超时。新版 Dockerfile 已让编译直接使用官方 Node 镜像自带的 `/usr/local/include/node` 头文件，并把 `npm_config_disturl` 指向 npmmirror，不再访问 `nodejs.org`。若使用旧部署包，可在服务器上执行 `sed -i '/^WORKDIR \/repo/i ENV npm_config_nodedir=/usr/local' packages/server/Dockerfile`，再执行 `bash deploy.sh`；或重新上传包含该修复的部署包覆盖解压（保留 `.env`）后再构建。
 - **卡在拉取 `node:22-bookworm-slim` 基础镜像**：这是 Docker Hub 的问题，请在宝塔 Docker 设置里配置镜像加速（或修改 `/etc/docker/daemon.json` 后重启 Docker），再重新执行 `bash deploy.sh`。
 - 查看详细构建日志：`docker compose build --progress=plain`；查看运行日志：`docker compose logs --tail=100 token-pulse-server`。
 - 如果服务器访问外网受限严重，也可以直接使用第 10 节 Node 直装方案。
